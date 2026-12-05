@@ -40,11 +40,11 @@ h1 { margin: 0; font-size: 20px; letter-spacing: 0.08em; }
 
 .tracks { display: grid; gap: 8px; }
 .track, .master {
-  display: grid; grid-template-columns: 340px 1fr; gap: 16px; align-items: center;
+  display: grid; grid-template-columns: 360px 1fr; gap: 16px; align-items: center;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px;
 }
 .track-head { display: flex; align-items: center; gap: 8px; }
-.track-name { width: 72px; font-weight: 600; white-space: nowrap; }
+.track-name { width: 88px; font-weight: 600; white-space: nowrap; }
 .track-head .toggle { padding: 2px 8px; }
 label { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
 .track-head input[type='range'] { width: 72px; }
@@ -57,9 +57,49 @@ label { display: flex; align-items: center; gap: 4px; color: var(--muted); font-
 .step.on { background: var(--accent); border-color: transparent; }
 .step.current { outline: 2px solid var(--text); outline-offset: 1px; }
 
-.master { grid-template-columns: 72px 1fr; }
+.master { grid-template-columns: 88px 1fr; }
 .master input[type='range'] { width: 200px; }
 
 @media (max-width: 760px) {
   .track { grid-template-columns: 1fr; }
+}
+
+/* Layout with the Claude panel on the right */
+.layout { display: grid; grid-template-columns: 1fr 360px; min-height: 100vh; }
+.layout .daw { margin: 0 auto; width: 100%; align-content: start; }
+.history { display: flex; gap: 6px; margin-left: auto; }
+.history button { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; }
+button:disabled { opacity: 0.4; cursor: default; }
+.pending {
+  background: #2b2614; border: 1px solid #5c4d1c; color: #f3d98b; border-radius: 6px; padding: 6px 10px; font-size: 13px;
+}
+.track-name { overflow: hidden; text-overflow: ellipsis; }
+
+.claude {
+  display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #1a1c22;
+  height: 100vh; position: sticky; top: 0;
+}
+.claude-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 8px; }
+.claude-head h2 { margin: 0; font-size: 16px; }
+.link { background: none; border: none; color: var(--muted); font-size: 12px; padding: 0; }
+.link:not(:disabled):hover { color: var(--text); }
+.claude-log { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 8px 16px; display: grid; gap: 8px; align-content: start; }
+.msg { font-size: 14px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-user { background: #2a3d52; border-radius: 10px 10px 2px 10px; padding: 8px 10px; justify-self: end; max-width: 90%; }
+.msg-claude { background: var(--panel); border-radius: 10px 10px 10px 2px; padding: 8px 10px; max-width: 95%; }
+.msg-action { color: var(--solo); font-size: 12px; font-family: ui-monospace, monospace; }
+.msg-action.failed { color: var(--stop); }
+.msg-error { color: var(--stop); font-size: 13px; }
+.msg-thinking { color: var(--muted); font-size: 13px; font-style: italic; }
+.hint { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.claude-input { display: flex; gap: 8px; padding: 12px 16px 16px; border-top: 1px solid var(--line); }
+.claude-input textarea {
+  flex: 1; resize: none; font: inherit; font-size: 14px; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px;
+}
+.claude-input button { background: var(--accent); color: #0b1620; border: none; border-radius: 8px; padding: 0 14px; font-weight: 600; }
+
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: 1fr; }
+  .claude { height: 60vh; position: static; border-left: none; border-top: 1px solid var(--line); }
 }

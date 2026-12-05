@@ -1,12 +1,23 @@
-import type { Project } from '../project'
-import { rampParam } from './mixer'
+import { STEPS_PER_BAR, type Project } from '../project'
 import { createMix, scheduleStep, syncMix, type Mix } from './render'
-import { collectDueSteps, type StepCursor } from './timing'
+import { collectDueSteps, secondsPerStep, type StepCursor } from './timing'
 
 /** How often the scheduler wakes up, in ms */
 const TICK_MS = 25
 /** How far ahead of the audio clock to queue sounds, in seconds */
 const LOOKAHEAD = 0.1
+/** Time constant for mixer moves, in seconds */
+const RAMP = 0.01
+
+export interface EngineHooks {
+  /** The project to play, read fresh for every step */
+  getProject(): Project
+  /**
+   * Called just before each bar is scheduled; apply queued edits here so
+   * they land exactly on the downbeat. Return true if the project changed.
+   */
+  onBarStart?(): boolean
+}
 
 /**
  * Real-time playback. A JS timer wakes up every TICK_MS and queues the
@@ -16,23 +27,36 @@ const LOOKAHEAD = 0.1
 export class AudioEngine {
   private ctx: AudioContext | null = null
   private mix: Mix | null = null
-  private project: Project
   private cursor: StepCursor = { step: 0, time: 0 }
   private timer: ReturnType<typeof setInterval> | null = null
   /** Steps queued but maybe not yet heard; used to drive the playhead */
   private queued: StepCursor[] = []
+  private readonly hooks: EngineHooks
+  /** True while onBarStart runs, so store listeners can't move the mixer early */
+  private flushing = false
 
-  constructor(project: Project) {
-    this.project = project
+  constructor(hooks: EngineHooks) {
+    this.hooks = hooks
   }
 
   get isPlaying(): boolean {
     return this.timer !== null
   }
 
-  setProject(project: Project): void {
-    this.project = project
-    if (this.ctx && this.mix) syncMix(this.ctx, this.mix, project, (p, v) => rampParam(p, v, this.ctx!))
+  /** Move the mixer to match the project, starting now or at a given audio time. */
+  syncMix(at?: number): void {
+    if (this.flushing) return
+    this.applyMix(at)
+  }
+
+  private applyMix(at?: number): void {
+    const ctx = this.ctx
+    if (!ctx || !this.mix) return
+    const start = Math.max(at ?? 0, ctx.currentTime)
+    syncMix(ctx, this.mix, this.hooks.getProject(), (param, value) => {
+      param.cancelScheduledValues(start)
+      param.setTargetAtTime(value, start, RAMP)
+    })
   }
 
   async play(): Promise<void> {
@@ -42,9 +66,9 @@ export class AudioEngine {
     if (!this.ctx) {
       this.ctx = new AudioContext({ latencyHint: 'interactive' })
       this.mix = createMix(this.ctx, this.ctx.destination)
-      this.setProject(this.project)
     }
     await this.ctx.resume()
+    this.applyMix()
     this.cursor = { step: 0, time: this.ctx.currentTime + 0.05 }
     this.queued = []
     this.tick()
@@ -66,13 +90,42 @@ export class AudioEngine {
     return head && head.time <= now ? head.step : null
   }
 
+  /**
+   * Seconds until queued edits will be heard: the next bar the scheduler
+   * has not reached yet. Null when stopped.
+   */
+  secondsUntilNextBar(): number | null {
+    if (!this.ctx || !this.isPlaying) return null
+    const { step, time } = this.cursor
+    const nextBar = Math.ceil(step / STEPS_PER_BAR) * STEPS_PER_BAR
+    const barTime = time + (nextBar - step) * secondsPerStep(this.hooks.getProject().bpm)
+    return Math.max(0, barTime - this.ctx.currentTime)
+  }
+
   private tick(): void {
     const ctx = this.ctx
     const mix = this.mix
     if (!ctx || !mix) return
-    const { due, next } = collectDueSteps(this.cursor, this.project.bpm, ctx.currentTime + LOOKAHEAD)
-    for (const { step, time } of due) scheduleStep(ctx, mix, this.project, step, time)
-    this.queued.push(...due)
-    this.cursor = next
+    const horizon = ctx.currentTime + LOOKAHEAD
+    // Schedule one step at a time so an edit at a bar line takes effect
+    // from that step on, including a tempo change.
+    for (;;) {
+      if (this.cursor.time >= horizon) break
+      if (this.cursor.step % STEPS_PER_BAR === 0 && this.hooks.onBarStart) {
+        this.flushing = true
+        let changed = false
+        try {
+          changed = this.hooks.onBarStart()
+        } finally {
+          this.flushing = false
+        }
+        if (changed) this.applyMix(this.cursor.time)
+      }
+      const project = this.hooks.getProject()
+      const { due, next } = collectDueSteps(this.cursor, project.bpm, Math.min(horizon, this.cursor.time + 1e-6))
+      for (const { step, time } of due) scheduleStep(ctx, mix, project, step, time)
+      this.queued.push(...due)
+      this.cursor = next
+    }
   }
 }
