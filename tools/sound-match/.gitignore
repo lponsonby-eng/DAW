@@ -1,0 +1,5 @@
+.venv/
+renders/
+vendor/
+__pycache__/
+.pytest_cache/
