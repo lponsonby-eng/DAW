@@ -155,3 +155,16 @@ TEST_CASE ("snapshots are shared, not copied", "[store]")
     rig.store.undo();
     CHECK (rig.store.presentSnapshot() == a);  // undo hands back the very same snapshot
 }
+
+TEST_CASE ("reset replaces the song and clears history and queue", "[store]")
+{
+    Rig rig;
+    rig.store.dispatch (SetTempo { 90 }, "Tempo 90");
+    rig.store.enqueue ({ SetMetronome { true } }, "Metronome on");
+    auto other = defaultSong();
+    other.title = "Other";
+    rig.store.reset (other);
+    CHECK (rig.store.present().title == "Other");
+    CHECK_FALSE (rig.store.undoLabel().has_value());
+    CHECK_FALSE (rig.store.hasPending());
+}

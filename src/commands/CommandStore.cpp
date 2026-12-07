@@ -11,6 +11,15 @@ CommandStore::CommandStore (Song initial, Clock clock)
         now = [] { return std::chrono::duration<double, std::milli> (std::chrono::steady_clock::now().time_since_epoch()).count(); };
 }
 
+void CommandStore::reset (Song song)
+{
+    past.clear();
+    future.clear();
+    queue.clear();
+    coalesceKey.reset();
+    setPresent (std::move (song));
+}
+
 Song CommandStore::projected() const
 {
     Song s = *current;

@@ -27,6 +27,9 @@ public:
 
     explicit CommandStore (Song initial, Clock now = {});
 
+    /** Replaces the song (e.g. opening a file): clears undo history and the queue. */
+    void reset (Song);
+
     const Song& present() const noexcept { return *current; }
     SongPtr presentSnapshot() const noexcept { return current; }
     /** The song as it will be once every queued edit lands. */
