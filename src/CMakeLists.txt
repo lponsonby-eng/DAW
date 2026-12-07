@@ -1,6 +1,7 @@
 # --- Core: plain C++20, no JUCE, so it is quick to build and easy to test.
 # Engine, commands and other real-time code will live here as phases land.
 add_library(livedaw_core STATIC
+    commands/CommandStore.cpp
     commands/Song.cpp
     commands/Tools.cpp
     common/BuildInfo.cpp
@@ -103,6 +104,7 @@ if(LIVEDAW_BUILD_TESTS)
 
     add_executable(livedaw_tests
         tests/BuildInfoTests.cpp
+        tests/CommandStoreTests.cpp
         tests/CommandTests.cpp
         tests/ToolTests.cpp
         tests/EnginePluginTests.cpp
