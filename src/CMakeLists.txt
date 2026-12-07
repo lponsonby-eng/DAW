@@ -66,7 +66,8 @@ if(LIVEDAW_BUILD_APP)
 
     target_sources(LiveDAW PRIVATE
         app/Main.cpp
-        app/MainComponent.cpp)
+        app/MainComponent.cpp
+        app/TrackRow.cpp)
 
     target_compile_definitions(LiveDAW PRIVATE
         JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LiveDAW,JUCE_PRODUCT_NAME>"
@@ -96,7 +97,8 @@ if(LIVEDAW_BUILD_APP)
     add_dependencies(LiveDAW LiveDAWPluginHost)
     add_custom_command(TARGET LiveDAW POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:LiveDAWPluginHost> $<TARGET_FILE_DIR:LiveDAW>
-        COMMENT "Copying the plugin host next to the app")
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/songs $<TARGET_FILE_DIR:LiveDAW>/songs
+        COMMENT "Copying the plugin host and example songs next to the app")
 endif()
 
 # --- Unit tests.

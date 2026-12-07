@@ -1,4 +1,5 @@
 #include "app/MainComponent.h"
+#include "commands/SongFile.h"
 #include "common/BuildInfo.h"
 
 namespace livedaw
@@ -140,8 +141,22 @@ MainComponent::MainComponent()
         addAndMakeVisible (*label);
         label->setColour (juce::Label::textColourId, juce::Colours::white);
         label->setJustificationType (juce::Justification::topLeft);
-        label->setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 14.0f, juce::Font::plain));
+        label->setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain));
     }
+
+    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton })
+        addAndMakeVisible (*b);
+    newButton.onClick = [this] { newSong(); };
+    openButton.onClick = [this] { openSong(); };
+    saveButton.onClick = [this] { saveSong (false); };
+    saveAsButton.onClick = [this] { saveSong (true); };
+    addAndMakeVisible (songTitleLabel);
+    songTitleLabel.setColour (juce::Label::textColourId, juce::Colours::white);
+    songTitleLabel.setFont (juce::FontOptions (18.0f, juce::Font::bold));
+    addAndMakeVisible (trackViewport);
+    trackViewport.setViewedComponent (&trackList, false);
+    trackViewport.setScrollBarsShown (true, false);
+    trackViewport.setWantsKeyboardFocus (false);
 
     // Buttons would otherwise take focus and swallow Space; keys must always reach PANIC, play and undo.
     for (auto* child : getChildren())
@@ -152,7 +167,13 @@ MainComponent::MainComponent()
         }
 
     setWantsKeyboardFocus (true);
-    setSize (1000, 900);
+    setSize (1280, 820);
+
+    // The last song, if it's still there; otherwise a new one.
+    if (const juce::File last (settings->getValue ("songFile")); last.existsAsFile())
+        openSongFile (last);
+    else
+        savedVersion = store.version();
 
     syncSong();
     refreshSongControls();
@@ -299,12 +320,12 @@ juce::String MainComponent::pluginStatusText()
     const auto name = path.isEmpty() ? juce::String ("built-in test synth") : juce::File (path).getFileName();
 
     juce::String text;
-    text << "Plugin:          " << name << " - ";
+    text << "Plugin:          " << name << "\nHost:            ";
     switch (s.state)
     {
         case HostSupervisor::State::stopped:  text << "stopped"; break;
         case HostSupervisor::State::starting: text << "starting..."; break;
-        case HostSupervisor::State::running:  text << "running (host pid " << juce::String (s.processId) << ")"; break;
+        case HostSupervisor::State::running:  text << "running, pid " << juce::String (s.processId); break;
         case HostSupervisor::State::failed:   text << "FAILED: " << juce::String (s.error); break;
     }
     text << "\n";
@@ -319,10 +340,10 @@ juce::String MainComponent::pluginStatusText()
          << "   late blocks " << juce::String (static_cast<juce::int64> (stats.lateBlocks)) << "\n"
          << "Host render:     last " << juce::String (static_cast<int> (shm.lastRenderMicros.load())) << " us"
          << "   peak " << juce::String (static_cast<int> (shm.peakRenderMicros.load())) << " us"
-         << "   startup " << ms (s.startupMs) << "\n"
+         << "\nHost startup:    " << ms (s.startupMs) << "\n"
          << "Host restarts:   " << juce::String (static_cast<juce::int64> (s.restarts));
     if (s.restarts > 0)
-        text << "   last recovery " << ms (s.lastRecoveryMs) << "   worst " << ms (s.worstRecoveryMs)
+        text << "\nRecovery:        last " << ms (s.lastRecoveryMs) << "   worst " << ms (s.worstRecoveryMs)
              << "\n                 (" << juce::String (s.lastFailure) << ")";
     return text;
 }
@@ -359,6 +380,122 @@ void MainComponent::refreshSongControls()
     undoButton.setEnabled (undoLabel.has_value());
     redoButton.setEnabled (redoLabel.has_value());
     cancelQueuedButton.setEnabled (store.hasPending());
+
+    // The grid shows the song as it will be once queued edits land.
+    const auto projected = store.projected();
+    rebuildTrackRows (projected);
+    for (std::size_t i = 0; i < trackRows.size(); ++i)
+        trackRows[i]->show (projected.tracks[i]);
+
+    const bool dirty = store.version() != savedVersion;
+    songTitleLabel.setText (juce::String (song.title) + (songFile != juce::File() ? "   (" + songFile.getFileName() + ")" : juce::String())
+                                + (dirty ? "  *" : ""), juce::dontSendNotification);
+}
+
+void MainComponent::rebuildTrackRows (const commands::Song& song)
+{
+    std::vector<std::string> ids;
+    for (const auto& t : song.tracks)
+        ids.push_back (t.id);
+    if (ids == shownTrackIds)
+        return;
+    shownTrackIds = ids;
+    trackRows.clear();
+    for (std::size_t i = 0; i < ids.size(); ++i)
+    {
+        auto row = std::make_unique<TrackRow> ([this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) {
+            edit (c, label, key);
+        });
+        trackList.addAndMakeVisible (*row);
+        trackRows.push_back (std::move (row));
+    }
+    trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
+    for (std::size_t i = 0; i < trackRows.size(); ++i)
+        trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);
+}
+
+// --- Song files ---------------------------------------------------------------------------------
+
+juce::File MainComponent::songFolder() const
+{
+    if (const juce::File saved (settings->getValue ("songFolder")); saved.isDirectory())
+        return saved;
+    // The example songs are copied next to the app at build time.
+    const auto bundled = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("songs");
+    if (bundled.isDirectory())
+        return bundled;
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
+}
+
+void MainComponent::newSong()
+{
+    store.reset (commands::defaultSong());
+    songFile = juce::File();
+    savedVersion = store.version();
+    settings->setValue ("songFile", juce::String());
+    syncSong();
+    refreshSongControls();
+}
+
+void MainComponent::openSong()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Open a song", songFolder(), "*.json");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc) {
+                              if (const auto file = fc.getResult(); file != juce::File())
+                                  openSongFile (file);
+                          });
+}
+
+void MainComponent::openSongFile (const juce::File& file)
+{
+    const auto loaded = commands::loadSongFile (file.getFullPathName().toStdString());
+    if (! loaded.song)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open the song",
+                                                juce::String (loaded.error));
+        return;
+    }
+    store.reset (*loaded.song);
+    songFile = file;
+    savedVersion = store.version();
+    settings->setValue ("songFile", file.getFullPathName());
+    settings->setValue ("songFolder", file.getParentDirectory().getFullPathName());
+    settings->saveIfNeeded();
+    syncSong();
+    refreshSongControls();
+}
+
+void MainComponent::saveSong (bool chooseFile)
+{
+    if (! chooseFile && songFile != juce::File())
+    {
+        writeSong (songFile);
+        return;
+    }
+    const auto suggested = songFolder().getChildFile (juce::File::createLegalFileName (juce::String (store.present().title)) + ".json");
+    chooser = std::make_unique<juce::FileChooser> ("Save the song", suggested, "*.json");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc) {
+                              if (auto file = fc.getResult(); file != juce::File())
+                                  writeSong (file.withFileExtension ("json"));
+                          });
+}
+
+void MainComponent::writeSong (const juce::File& file)
+{
+    if (const auto error = commands::saveSongFile (file.getFullPathName().toStdString(), store.present()); ! error.empty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't save the song", juce::String (error));
+        return;
+    }
+    songFile = file;
+    savedVersion = store.version();
+    settings->setValue ("songFile", file.getFullPathName());
+    settings->setValue ("songFolder", file.getParentDirectory().getFullPathName());
+    settings->saveIfNeeded();
+    refreshSongControls();
 }
 
 void MainComponent::togglePlay()
@@ -404,6 +541,16 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
     const auto cmd = juce::ModifierKeys::commandModifier;
+    if (key == juce::KeyPress ('s', cmd, 0))
+    {
+        saveSong (false);
+        return true;
+    }
+    if (key == juce::KeyPress ('o', cmd, 0))
+    {
+        openSong();
+        return true;
+    }
     if (key == juce::KeyPress ('z', cmd, 0))
     {
         undo();
@@ -427,7 +574,7 @@ void MainComponent::refreshStatus()
         const auto latencyMs = 1000.0 * (buffer + device->getOutputLatencyInSamples()) / rate;
         text << device->getTypeName() << ": " << device->getName() << "\n"
              << juce::String (rate / 1000.0, 1) << " kHz, buffer " << buffer << " samples ("
-             << juce::String (1000.0 * buffer / rate, 2) << " ms), output latency "
+             << juce::String (1000.0 * buffer / rate, 2) << " ms)\nOutput latency:  "
              << juce::String (latencyMs, 1) << " ms";
         if (buffer > preferredBufferSize)
             text << "\nBuffer is above the " << preferredBufferSize << "-sample target";
@@ -469,6 +616,9 @@ void MainComponent::timerCallback()
         song << (i > 0 ? ", " : "") << juce::String (pending[i]);
     songLabel.setText (song, juce::dontSendNotification);
     playButton.setButtonText (engine.isPlaying() ? "Stop  (Space)" : "Play  (Space)");
+    const int playhead = engine.isPlaying() ? static_cast<int> (engine.beatInBar() * commands::stepsPerBeat) : -1;
+    for (auto& row : trackRows)
+        row->setPlayhead (playhead);
 
     const auto s = engine.stats();
     juce::String text;
@@ -507,7 +657,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 3: commands, undo, next-bar queue",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 4: sequencer, mixer, songs",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)
@@ -531,12 +681,23 @@ void MainComponent::resized()
     auto area = getLocalBounds().reduced (24);
     area.removeFromTop (64);
 
+    // Right column: status, stats and plugin panels.
+    auto right = area.removeFromRight (420);
+    area.removeFromRight (24);
+    statusLabel.setBounds (right.removeFromTop (80).reduced (8, 0));
+    statsLabel.setBounds (right.removeFromTop (80).reduced (8, 0));
+    right.removeFromTop (24);
+    pluginLabel.setBounds (right.removeFromTop (150).reduced (8, 0));
+    right.removeFromTop (24);
+    songLabel.setBounds (right.removeFromTop (40).reduced (8, 0));
+
+    // Left column: controls, transport, song.
     auto controls = area.removeFromTop (48);
     audioSettingsButton.setBounds (controls.removeFromLeft (160).reduced (0, 6));
     controls.removeFromLeft (16);
     toneButton.setBounds (controls.removeFromLeft (120).reduced (0, 6));
     controls.removeFromLeft (130);
-    levelSlider.setBounds (controls.removeFromLeft (260));
+    levelSlider.setBounds (controls.removeFromLeft (220));
 
     auto pluginRow = area.removeFromTop (48);
     loadPluginButton.setBounds (pluginRow.removeFromLeft (160).reduced (0, 6));
@@ -548,10 +709,10 @@ void MainComponent::resized()
     killHostButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
 
     area.removeFromTop (12);
-    auto panicRow = area.removeFromTop (72);
+    auto panicRow = area.removeFromTop (64);
     panicButton.setBounds (panicRow.removeFromLeft (260));
     panicRow.removeFromLeft (16);
-    unmuteButton.setBounds (panicRow.removeFromLeft (120).reduced (0, 14));
+    unmuteButton.setBounds (panicRow.removeFromLeft (120).reduced (0, 12));
 
     area.removeFromTop (12);
     auto transportRow = area.removeFromTop (48);
@@ -562,21 +723,27 @@ void MainComponent::resized()
     metronomeButton.setBounds (transportRow.removeFromLeft (120).reduced (0, 6));
 
     auto editRow = area.removeFromTop (48);
-    waitForBarToggle.setBounds (editRow.removeFromLeft (230).reduced (0, 6));
-    cancelQueuedButton.setBounds (editRow.removeFromLeft (130).reduced (0, 6));
-    editRow.removeFromLeft (16);
-    undoButton.setBounds (editRow.removeFromLeft (240).reduced (0, 6));
-    editRow.removeFromLeft (16);
-    redoButton.setBounds (editRow.removeFromLeft (240).reduced (0, 6));
+    waitForBarToggle.setBounds (editRow.removeFromLeft (220).reduced (0, 6));
+    cancelQueuedButton.setBounds (editRow.removeFromLeft (120).reduced (0, 6));
+    editRow.removeFromLeft (12);
+    undoButton.setBounds (editRow.removeFromLeft (210).reduced (0, 6));
+    editRow.removeFromLeft (12);
+    redoButton.setBounds (editRow.removeFromLeft (210).reduced (0, 6));
 
-    area.removeFromTop (16);
-    songLabel.setBounds (area.removeFromTop (40).reduced (8, 0));
+    area.removeFromTop (12);
+    auto fileRow = area.removeFromTop (40);
+    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton })
+    {
+        b->setBounds (fileRow.removeFromLeft (90).reduced (0, 4));
+        fileRow.removeFromLeft (8);
+    }
+    fileRow.removeFromLeft (8);
+    songTitleLabel.setBounds (fileRow);
 
-    area.removeFromTop (24);
     area.removeFromBottom (52);
-    statusLabel.setBounds (area.removeFromTop (70).reduced (8, 0));
-    statsLabel.setBounds (area.removeFromTop (80).reduced (8, 0));
-    area.removeFromTop (24);
-    pluginLabel.setBounds (area.removeFromTop (100).reduced (8, 0));
+    trackViewport.setBounds (area.removeFromTop (std::min (area.getHeight(), 8 * TrackRow::height + 4)));
+    trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
+    for (std::size_t i = 0; i < trackRows.size(); ++i)
+        trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);
 }
 }

@@ -4,6 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "app/AudioHost.h"
+#include "app/TrackRow.h"
 #include "commands/CommandStore.h"
 #include "commands/SongSync.h"
 #include "engine/Engine.h"
@@ -51,6 +52,13 @@ private:
     void syncSong();
     void refreshSongControls();
     void togglePlay();
+    void rebuildTrackRows (const commands::Song&);
+    void newSong();
+    void openSong();
+    void openSongFile (const juce::File&);
+    void saveSong (bool chooseFile);
+    void writeSong (const juce::File&);
+    juce::File songFolder() const;
     void undo();
     void redo();
 
@@ -84,6 +92,14 @@ private:
     juce::TextButton undoButton { "Undo" };
     juce::TextButton redoButton { "Redo" };
     juce::Label songLabel;
+    juce::TextButton newButton { "New" }, openButton { "Open..." }, saveButton { "Save" }, saveAsButton { "Save as..." };
+    juce::Label songTitleLabel;
+    juce::Component trackList;
+    juce::Viewport trackViewport;
+    std::vector<std::unique_ptr<TrackRow>> trackRows;
+    std::vector<std::string> shownTrackIds;
+    juce::File songFile;
+    std::uint64_t savedVersion = 0;
     juce::Label statusLabel;
     juce::Label statsLabel;
     juce::Label pluginLabel;
