@@ -101,6 +101,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - The app asks the sidecar over a local socket on a background thread; results become commands, such as "load this preset".
 - Tests: Python tests and evaluation; manual script for the round trip.
 
+**Phase 8: CLAP plugins** — design `docs/phase8-clap.md`
+- The plugin host loads `.clap` instruments through the official CLAP SDK (decision 2), behind the same shared-memory slot, watchdog, presets and PANIC as VST3.
+- Tests: a test CLAP plugin built in the repo, for process and real-time-safety tests on Linux and Windows CI; manual script for Surge XT's CLAP on Windows.
+
 ## Decisions (agreed 2026-12-07)
 
 1. **JUCE licence: free (AGPLv3).** Fine for personal use. If the app is ever distributed, its source must be released under an AGPL-compatible licence, or a commercial JUCE licence bought first.
