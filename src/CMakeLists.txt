@@ -6,6 +6,7 @@ add_library(livedaw_core STATIC
     commands/SongSync.cpp
     commands/Tools.cpp
     common/BuildInfo.cpp
+    engine/DrumVoice.cpp
     engine/Engine.cpp
     engine/Realtime.cpp
     plugins/ChildProcess.cpp
@@ -109,6 +110,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/CommandTests.cpp
         tests/ToolTests.cpp
         tests/TransportTests.cpp
+        tests/DrumVoiceTests.cpp
         tests/EnginePluginTests.cpp
         tests/EngineTests.cpp
         tests/IpcTests.cpp
