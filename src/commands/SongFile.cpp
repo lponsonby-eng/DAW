@@ -264,12 +264,10 @@ SongLoad songFromJson (std::string_view text)
 
 SongLoad loadSongFile (const std::filesystem::path& file)
 {
-    std::ifstream in (file, std::ios::binary);
-    if (! in)
+    const auto text = json::readTextFile (file);
+    if (! text)
         return { std::nullopt, "couldn't open " + file.string() };
-    std::ostringstream text;
-    text << in.rdbuf();
-    auto result = songFromJson (text.str());
+    auto result = songFromJson (*text);
     if (! result.song)
         result.error = file.filename().string() + ": " + result.error;
     return result;
@@ -277,24 +275,6 @@ SongLoad loadSongFile (const std::filesystem::path& file)
 
 std::string saveSongFile (const std::filesystem::path& file, const Song& song)
 {
-    auto temp = file;
-    temp += ".saving";
-    {
-        std::ofstream out (temp, std::ios::binary | std::ios::trunc);
-        if (! out)
-            return "couldn't write " + temp.string();
-        out << songToJson (song);
-        out.flush();
-        if (! out)
-            return "couldn't write " + temp.string() + " (disk full?)";
-    }
-    std::error_code ec;
-    std::filesystem::rename (temp, file, ec);
-    if (ec)
-    {
-        std::filesystem::remove (temp, ec);
-        return "couldn't save " + file.string() + ": " + ec.message();
-    }
-    return {};
+    return json::writeTextFileAtomically (file, songToJson (song));
 }
 }

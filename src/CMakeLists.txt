@@ -9,6 +9,7 @@ add_library(livedaw_core STATIC
     commands/Tools.cpp
     common/BuildInfo.cpp
     common/JsonFile.cpp
+    controllers/Mapping.cpp
     engine/DrumVoice.cpp
     engine/Engine.cpp
     engine/Realtime.cpp
@@ -129,13 +130,15 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SequencerTests.cpp
         tests/ClipTests.cpp
         tests/ClipLoaderTests.cpp
+        tests/MappingTests.cpp
         tests/SongFileTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)
     target_compile_definitions(livedaw_tests PRIVATE
         LIVEDAW_IPC_PEER="$<TARGET_FILE:livedaw_ipc_peer>"
-        LIVEDAW_SONGS_DIR="${PROJECT_SOURCE_DIR}/songs")
+        LIVEDAW_SONGS_DIR="${PROJECT_SOURCE_DIR}/songs"
+        LIVEDAW_CONTROLLERS_DIR="${PROJECT_SOURCE_DIR}/controllers")
     add_dependencies(livedaw_tests livedaw_ipc_peer)
     if(LIVEDAW_BUILD_APP)
         # End-to-end tests against the real host process.

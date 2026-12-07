@@ -4,6 +4,8 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <fstream>
+#include <sstream>
 
 namespace livedaw::json
 {
@@ -89,5 +91,38 @@ std::string print (const Json& j)
     std::string out;
     print (j, out, 0);
     return out + "\n";
+}
+
+std::optional<std::string> readTextFile (const std::filesystem::path& file)
+{
+    std::ifstream in (file, std::ios::binary);
+    if (! in)
+        return std::nullopt;
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+std::string writeTextFileAtomically (const std::filesystem::path& file, const std::string& text)
+{
+    auto temp = file;
+    temp += ".saving";
+    {
+        std::ofstream out (temp, std::ios::binary | std::ios::trunc);
+        if (! out)
+            return "couldn't write " + temp.string();
+        out << text;
+        out.flush();
+        if (! out)
+            return "couldn't write " + temp.string() + " (disk full?)";
+    }
+    std::error_code ec;
+    std::filesystem::rename (temp, file, ec);
+    if (ec)
+    {
+        std::filesystem::remove (temp, ec);
+        return "couldn't save " + file.string() + ": " + ec.message();
+    }
+    return {};
 }
 }
