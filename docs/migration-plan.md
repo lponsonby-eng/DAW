@@ -1,6 +1,6 @@
 # Migration plan: browser prototype → native live DAW
 
-Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows. Each phase below is a handful of small commits, and each ends with something you can run or test.
+Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 in progress (design: `docs/phase2-plugin-host.md`, exit criteria agreed as written below). Each phase below is a handful of small commits, and each ends with something you can run or test.
 
 ## Why change
 
@@ -105,7 +105,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 
 1. **JUCE licence: free (AGPLv3).** Fine for personal use. If the app is ever distributed, its source must be released under an AGPL-compatible licence, or a commercial JUCE licence bought first.
 2. **Plugin formats: VST3 and CLAP.** JUCE hosts VST3 itself; it doesn't host CLAP, so the plugin host process (phase 2) will load CLAP plugins through the official CLAP SDK. VST3 comes first.
-3. **Controllers: two Akai controllers.** Exact models still needed before phase 5.
+3. **Controllers: Akai MPK mini Plus.** Phase 5 maps its pads, knobs and transport buttons, with PANIC on a dedicated control.
 4. **Claude calls go through the Python sidecar**, using the official Anthropic Python SDK. The app sends requests over a local socket from a background thread; credentials and network code stay out of the performance app.
 5. **The prototype stays in `/prototype/web/`**, runnable, until the native app replaces it.
 6. **Songs hold patterns, audio clips and stems.** Phase 4 starts with patterns, then adds clips and stems; streaming audio from disk must happen off the audio thread (pre-loaded or read ahead by a background thread).
