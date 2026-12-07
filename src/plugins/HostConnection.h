@@ -29,6 +29,12 @@ public:
         new config, and render if a request is waiting. Returns true if it rendered a block. */
     bool serviceOnce (Renderer&, int timeoutMs);
 
+    /** Host main thread (never the real-time one): loads the preset the app asked for, if it
+        asked for a new one, and reports the outcome. Returns true if it tried one. Call it once
+        before markReady (with startup = true) so a restarted host comes back with the same sound,
+        then regularly. */
+    bool servicePreset (Renderer&, bool startup = false);
+
 private:
     void applyConfigIfChanged (Renderer&);
 

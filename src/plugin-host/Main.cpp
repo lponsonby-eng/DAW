@@ -3,20 +3,23 @@
 //   LiveDAWPluginHost --slot NAME [--plugin PATH]
 //
 // Opens the slot the app created, loads the plugin (or the built-in test synth when no
-// --plugin is given), reports ready, then renders blocks on a real-time thread whenever the app
-// asks. Exits by itself if the app's heartbeat stops for 2 s, so no orphans are left behind.
+// --plugin is given) and the preset the app last chose, reports ready, then renders blocks on a
+// real-time thread whenever the app asks. Presets the app asks for later are loaded on the main
+// thread. Exits by itself if the app's heartbeat stops for 2 s, so no orphans are left behind.
 //
 // Test hooks: --test-hang-after-blocks N, --test-crash-after-blocks N.
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "plugins/HostConnection.h"
+#include "plugins/Presets.h"
 #include "plugins/TestSynth.h"
 
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
 #include <string>
 
@@ -56,7 +59,10 @@ namespace
     class PluginRenderer final : public Renderer
     {
     public:
-        explicit PluginRenderer (std::unique_ptr<juce::AudioPluginInstance> p) : plugin (std::move (p)) {}
+        explicit PluginRenderer (std::unique_ptr<juce::AudioPluginInstance> p) : plugin (std::move (p))
+        {
+            plugin->getStateInformation (initialState);  // for loadPreset (""): the sound it came with
+        }
 
         void prepare (double sampleRate, int maxSamplesPerBlock) override
         {
@@ -89,8 +95,40 @@ namespace
             }
         }
 
+        /** Message thread, as VST3 requires for state. A Surge XT .fxp becomes the plugin's state:
+            the patch data after the file's header, which is what Surge's own loader uses. A VST3
+            plugin's state, as JUCE hosts it, is XML holding the component state in base64. */
+        bool loadPreset (const std::string& path, std::string& error) override
+        {
+            if (path.empty())
+            {
+                plugin->setStateInformation (initialState.getData(), static_cast<int> (initialState.getSize()));
+                return true;
+            }
+            const auto bytes = presets::readFile (presets::pathFromUtf8 (path), error);
+            if (! bytes)
+                return false;
+            const auto chunk = presets::surgeFxpChunk (*bytes, error);
+            if (! chunk)
+                return false;
+            juce::MemoryBlock state;
+            if (plugin->getPluginDescription().pluginFormatName == "VST3")
+            {
+                juce::XmlElement xml ("VST3PluginState");
+                xml.createNewChildElement ("IComponent")->addTextElement (juce::MemoryBlock (chunk->data(), chunk->size()).toBase64Encoding());
+                juce::AudioProcessor::copyXmlToBinary (xml, state);
+            }
+            else
+            {
+                state.append (chunk->data(), chunk->size());
+            }
+            plugin->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+            return true;
+        }
+
     private:
         std::unique_ptr<juce::AudioPluginInstance> plugin;
+        juce::MemoryBlock initialState;
         juce::AudioBuffer<float> scratch;
         juce::MidiBuffer midi;
     };
@@ -209,7 +247,17 @@ namespace
             renderer = std::make_unique<TestSynth>();
         }
 
+        connection->servicePreset (*renderer, true);  // a restarted host comes back with the same sound
         connection->markReady (*renderer);
+
+        struct PresetTimer final : juce::Timer
+        {
+            PresetTimer (HostConnection& c, Renderer& r) : connection (c), renderer (r) {}
+            void timerCallback() override { connection.servicePreset (renderer); }
+            HostConnection& connection;
+            Renderer& renderer;
+        } presetTimer (*connection, *renderer);
+        presetTimer.startTimer (20);
 
         ProcessingThread thread (*connection, *renderer,
                                  argAfter ("--test-hang-after-blocks").getLargeIntValue(),
@@ -219,6 +267,7 @@ namespace
             thread.startThread (juce::Thread::Priority::highest);
 
         juce::MessageManager::getInstance()->runDispatchLoop();
+        presetTimer.stopTimer();
         thread.stopThread (2000);
         return 0;
     }

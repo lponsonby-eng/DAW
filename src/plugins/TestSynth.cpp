@@ -1,5 +1,7 @@
 #include "plugins/TestSynth.h"
 
+#include "plugins/Presets.h"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -69,6 +71,7 @@ void TestSynth::handle (const ipc::MidiEvent& e)
 
 void TestSynth::render (const ipc::MidiEvent* midi, int numMidi, float* const* output, int numChannels, int numSamples)
 {
+    const bool square = wave.load (std::memory_order_relaxed) == static_cast<int> (presets::TestWave::square);
     int next = 0;
     for (int i = 0; i < numSamples; ++i)
     {
@@ -93,7 +96,8 @@ void TestSynth::render (const ipc::MidiEvent* midi, int numMidi, float* const* o
             {
                 v.level = std::min (v.target, v.level + attackStep * maxLevel);
             }
-            sample += v.level * static_cast<float> (std::sin (2.0 * std::numbers::pi * v.phase));
+            const auto s = static_cast<float> (std::sin (2.0 * std::numbers::pi * v.phase));
+            sample += v.level * (square ? (s >= 0.0f ? 1.0f : -1.0f) : s);
             v.phase += v.increment;
             v.phase -= std::floor (v.phase);
         }
@@ -102,5 +106,27 @@ void TestSynth::render (const ipc::MidiEvent* midi, int numMidi, float* const* o
     }
     while (next < numMidi)
         handle (midi[next++]);
+}
+
+bool TestSynth::loadPreset (const std::string& path, std::string& error)
+{
+    if (path.empty())
+    {
+        wave.store (static_cast<int> (presets::TestWave::sine));
+        return true;
+    }
+    const auto bytes = presets::readFile (presets::pathFromUtf8 (path), error);
+    if (! bytes)
+        return false;
+    if (bytes->size() >= 4 && std::equal (bytes->begin(), bytes->begin() + 4, "CcnK"))
+    {
+        error = "The built-in test synth can't play Surge patches. Load Surge XT with Load plugin..., and the preset follows.";
+        return false;
+    }
+    const auto parsed = presets::parseTestSynthPreset (std::string_view (reinterpret_cast<const char*> (bytes->data()), bytes->size()), error);
+    if (! parsed)
+        return false;
+    wave.store (static_cast<int> (*parsed));
+    return true;
 }
 }

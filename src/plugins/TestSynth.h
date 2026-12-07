@@ -3,11 +3,13 @@
 #include "plugins/Renderer.h"
 
 #include <array>
+#include <atomic>
 
 namespace livedaw
 {
-/** The built-in instrument the host runs when no plugin is given: one sine voice per note,
-    a 2 ms attack and 20 ms release. Simple and deterministic, so tests can check the whole path. */
+/** The built-in instrument the host runs when no plugin is given: one sine (or square) voice per
+    note, a 2 ms attack and 20 ms release. Simple and deterministic, so tests can check the whole
+    path. Its presets are text files: "wave=square" (see presets::parseTestSynthPreset). */
 class TestSynth final : public Renderer
 {
 public:
@@ -16,6 +18,7 @@ public:
 
     void prepare (double sampleRate, int maxSamplesPerBlock) override;
     void render (const ipc::MidiEvent* midi, int numMidi, float* const* output, int numChannels, int numSamples) override;
+    bool loadPreset (const std::string& path, std::string& error) override;
 
     int activeVoices() const noexcept;
 
@@ -36,5 +39,6 @@ private:
     std::array<Voice, maxVoices> voices {};
     double rate = 48000.0;
     float attackStep = 0.0f, releaseStep = 0.0f;
+    std::atomic<int> wave { 0 };  // presets::TestWave
 };
 }

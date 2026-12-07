@@ -46,6 +46,36 @@ void HostConnection::markFailed (const std::string& reason) noexcept
     shm->hostState.store (ipc::HostState::failed, std::memory_order_release);
 }
 
+bool HostConnection::servicePreset (Renderer& renderer, bool startup)
+{
+    auto seq = shm->presetSeq.load (std::memory_order_acquire);
+    if (! startup && seq == shm->presetAck.load (std::memory_order_relaxed))
+        return false;
+    // Copy the path, then check the app didn't write a new one meanwhile.
+    std::string path;
+    for (;;)
+    {
+        char copy[ipc::presetPathSize];
+        std::memcpy (copy, shm->presetPath, sizeof copy);
+        copy[ipc::presetPathSize - 1] = '\0';
+        path = copy;
+        const auto again = shm->presetSeq.load (std::memory_order_acquire);
+        if (again == seq)
+            break;
+        seq = again;
+    }
+    std::string error;
+    if (startup && path.empty())
+        error.clear();  // nothing chosen: keep the plugin's own sound
+    else if (! renderer.loadPreset (path, error) && error.empty())
+        error = "the preset didn't load";
+    const auto n = std::min (error.size(), static_cast<std::size_t> (ipc::errorTextSize - 1));
+    std::memcpy (shm->presetError, error.data(), n);
+    shm->presetError[n] = '\0';
+    shm->presetAck.store (seq, std::memory_order_release);
+    return true;
+}
+
 bool HostConnection::serviceOnce (Renderer& renderer, int timeoutMs)
 {
     const auto pending = [this] {

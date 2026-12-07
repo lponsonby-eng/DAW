@@ -32,6 +32,17 @@ public:
     // --- Not the audio thread; call while audio is stopped (e.g. audioDeviceAboutToStart).
     void prepare (double sampleRate, int maxSamplesPerBlock) noexcept;
 
+    // --- Message thread.
+    /** Asks the host to load a preset (a file path; "" for the plugin's own sound). Returns the
+        request's number. The host loads it on its main thread; see presetStatus(). */
+    std::uint64_t requestPreset (const std::string& path) noexcept;
+    struct PresetStatus
+    {
+        std::uint64_t requested = 0, done = 0;  // done == requested: the host has finished with it
+        std::string error;                       // set when the last one didn't load
+    };
+    PresetStatus presetStatus() const;
+
     // --- Watchdog / control thread.
     void setOnline (bool) noexcept;
     bool isOnline() const noexcept { return online.load (std::memory_order_acquire); }

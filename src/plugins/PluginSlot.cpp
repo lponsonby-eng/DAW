@@ -1,5 +1,7 @@
 #include "plugins/PluginSlot.h"
 
+#include <cstring>
+
 #include <algorithm>
 #include <new>
 
@@ -21,6 +23,26 @@ void PluginSlot::prepare (double sampleRate, int maxSamplesPerBlock) noexcept
     shm->maxSamplesPerBlock = std::clamp (maxSamplesPerBlock, 1, ipc::maxBlockSize);
     shm->configSeq.fetch_add (1, std::memory_order_release);
     resetAudioState (true);
+}
+
+std::uint64_t PluginSlot::requestPreset (const std::string& path) noexcept
+{
+    const auto n = std::min (path.size(), static_cast<std::size_t> (ipc::presetPathSize - 1));
+    std::memcpy (shm->presetPath, path.data(), n);
+    shm->presetPath[n] = '\0';
+    return shm->presetSeq.fetch_add (1, std::memory_order_acq_rel) + 1;
+}
+
+PluginSlot::PresetStatus PluginSlot::presetStatus() const
+{
+    PresetStatus s;
+    s.requested = shm->presetSeq.load (std::memory_order_acquire);
+    s.done = shm->presetAck.load (std::memory_order_acquire);
+    char copy[ipc::errorTextSize];
+    std::memcpy (copy, shm->presetError, sizeof copy);
+    copy[ipc::errorTextSize - 1] = '\0';
+    s.error = copy;
+    return s;
 }
 
 void PluginSlot::setOnline (bool shouldBeOnline) noexcept

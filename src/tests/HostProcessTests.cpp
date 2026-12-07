@@ -15,6 +15,8 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -44,6 +46,8 @@ public:
 
     void noteOn() { noteRequested = true; }
     float lastPeak() const { return peak.load(); }
+    /** RMS over peak of the last block: about 1 for a square wave, about 0.7 for a sine. */
+    float lastShape() const { return shape.load(); }
 
 private:
     void run()
@@ -61,10 +65,14 @@ private:
             }
             std::fill (l.begin(), l.end(), 0.0f);
             slot.process (out.data(), 2, blockSize);
-            float p = 0.0f;
+            float p = 0.0f, sum = 0.0f;
             for (auto s : l)
+            {
                 p = std::max (p, std::abs (s));
+                sum += s * s;
+            }
             peak = p;
+            shape = p > 0.0f ? std::sqrt (sum / blockSize) / p : 0.0f;
             next += std::chrono::duration_cast<std::chrono::steady_clock::duration> (period);
             std::this_thread::sleep_until (next);
         }
@@ -73,7 +81,7 @@ private:
     PluginSlot& slot;
     std::thread thread;
     std::atomic<bool> stop { false }, noteRequested { false };
-    std::atomic<float> peak { 0.0f };
+    std::atomic<float> peak { 0.0f }, shape { 0.0f };
 };
 
 bool waitFor (const std::function<bool()>& condition, std::chrono::milliseconds timeout)
@@ -140,6 +148,47 @@ TEST_CASE ("a killed host is restarted in under 2 s and plays again", "[host]")
     CHECK (waitFor ([&] { return audio.lastPeak() == 0.0f; }, 1s));
     audio.noteOn();
     CHECK (waitFor ([&] { return audio.lastPeak() > 0.1f; }, 2s));
+}
+
+TEST_CASE ("presets load over shared memory, and a restarted host keeps the sound", "[host]")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "livedaw-host-preset-tests";
+    std::filesystem::create_directories (dir);
+    std::ofstream (dir / "square.txt", std::ios::trunc) << "wave=square\n";
+    std::ofstream (dir / "bad.txt", std::ios::trunc) << "wave=saw\n";
+
+    PluginSlot slot;
+    slot.prepare (rate, blockSize);
+    HostSupervisor supervisor (slot, hostOptions());
+    supervisor.start();
+    REQUIRE (waitFor ([&] { return running (supervisor); }, 10s));
+    FakeAudioThread audio (slot);
+    audio.noteOn();
+    REQUIRE (waitFor ([&] { return audio.lastPeak() > 0.1f; }, 2s));
+    CHECK (waitFor ([&] { return audio.lastShape() > 0.0f && audio.lastShape() < 0.85f; }, 1s));  // sine
+
+    const auto loaded = [&slot] (std::uint64_t seq) { return slot.presetStatus().done >= seq; };
+    const auto square = slot.requestPreset ((dir / "square.txt").string());
+    REQUIRE (waitFor ([&] { return loaded (square); }, 2s));
+    CHECK (slot.presetStatus().error.empty());
+    CHECK (waitFor ([&] { return audio.lastShape() > 0.95f; }, 1s));
+
+    supervisor.killHost();
+    REQUIRE (waitFor ([&] { return supervisor.status().restarts == 1 && running (supervisor); }, 5s));
+    audio.noteOn();
+    REQUIRE (waitFor ([&] { return audio.lastPeak() > 0.1f; }, 2s));
+    CHECK (waitFor ([&] { return audio.lastShape() > 0.95f; }, 1s));  // still square
+    CHECK (slot.presetStatus().done == square);
+
+    const auto bad = slot.requestPreset ((dir / "bad.txt").string());
+    REQUIRE (waitFor ([&] { return loaded (bad); }, 2s));
+    CHECK (slot.presetStatus().error == "line 1: wave must be sine or square");
+    CHECK (audio.lastShape() > 0.95f);  // unchanged
+
+    const auto none = slot.requestPreset ("");
+    REQUIRE (waitFor ([&] { return loaded (none); }, 2s));
+    CHECK (slot.presetStatus().error.empty());
+    CHECK (waitFor ([&] { return audio.lastShape() > 0.0f && audio.lastShape() < 0.85f; }, 1s));  // sine again
 }
 
 TEST_CASE ("a crashing host is restarted", "[host]")

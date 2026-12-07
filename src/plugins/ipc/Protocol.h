@@ -14,11 +14,12 @@ namespace livedaw::ipc
       host: requestSeq.load(acquire) > doneSeq → render into output, then doneSeq.store(n, release)
       app:  doneSeq.load(acquire) == requestSeq → read output                                         */
 inline constexpr std::uint32_t protocolMagic = 0x4C444157;  // "LDAW"
-inline constexpr std::uint32_t protocolVersion = 1;
+inline constexpr std::uint32_t protocolVersion = 2;  // 2: presets
 inline constexpr int maxBlockSize = 4096;
 inline constexpr int maxChannels = 2;
 inline constexpr int maxMidiEvents = 256;
 inline constexpr int errorTextSize = 256;
+inline constexpr int presetPathSize = 1024;
 
 struct MidiEvent
 {
@@ -65,6 +66,16 @@ struct SlotShared
     std::atomic<std::uint32_t> peakRenderMicros { 0 };
 
     char errorText[errorTextSize] {};
+
+    // The preset, chosen on the app's message thread and loaded on the host's main thread (never
+    // its real-time thread). The app writes presetPath (UTF-8; "" means the sound the plugin had
+    // when it loaded), then bumps presetSeq. The host copies the path, checks presetSeq didn't
+    // move meanwhile, loads it, writes presetError ("" if it loaded), then stores presetAck.
+    // The memory outlives the host, so a restarted host loads presetPath before it reports ready.
+    char presetPath[presetPathSize] {};
+    std::atomic<std::uint64_t> presetSeq { 0 };
+    std::atomic<std::uint64_t> presetAck { 0 };
+    char presetError[errorTextSize] {};
 };
 
 static_assert (std::atomic<std::uint64_t>::is_always_lock_free, "shared atomics must be lock-free");

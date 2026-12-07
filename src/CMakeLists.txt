@@ -24,6 +24,7 @@ add_library(livedaw_core STATIC
     plugins/HostConnection.cpp
     plugins/HostSupervisor.cpp
     plugins/PluginSlot.cpp
+    plugins/Presets.cpp
     plugins/TestSynth.cpp
     plugins/ipc/SharedMemory.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -153,6 +154,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp
         tests/ClaudeSessionTests.cpp
+        tests/PresetsTests.cpp
         tests/PromptTests.cpp
         tests/SidecarClientTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)
