@@ -170,6 +170,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SynthTrackTests.cpp
         tests/SynthEngineTests.cpp
         tests/NoteRecorderTests.cpp
+        tests/RecordingEngineTests.cpp
         tests/SoundMatchTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp

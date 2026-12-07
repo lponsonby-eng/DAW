@@ -319,3 +319,14 @@ TEST_CASE ("playing a synth pattern is real-time safe", "[engine][synth][realtim
     CHECK (v.deallocations == 0);
     CHECK (v.locks == 0);
 }
+
+TEST_CASE ("after a count-in, the synth's first note lands exactly on bar 1", "[engine][synth][recording]")
+{
+    const int blockSize = GENERATE (64, 113, 128);
+    CAPTURE (blockSize);
+    SynthRig rig (blockSize);
+    rig.publishNow (songWith ({ synth ({ note (0, 33), note (12, 36) }) }));
+    rig.engine.playWithCountIn();
+    rig.runUntil (2 * barSamples + 2 * blockSize);
+    CHECK (rig.plugin.times (0x90) == std::vector<std::int64_t> { barSamples, barSamples + 12 * stepSamples, 2 * barSamples });
+}

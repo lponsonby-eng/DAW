@@ -72,9 +72,18 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
 
     // MIDI input goes to the plugin, unless muted after a PANIC.
     const bool isMuted = muted.load();
-    midiIn.drain ([this, isMuted] (const MidiQueue::Message& m) {
+    const bool stamping = playing && ! isMuted && recording.load();
+    const double stampPosition = stamping ? songPosition (recordLatency.load()) : 0.0;
+    midiIn.drain ([this, isMuted, stamping, stampPosition] (const MidiQueue::Message& m) {
         if (pluginSlot != nullptr && ! isMuted)
             pluginSlot->queueMidi (m.bytes, m.size, 0);
+        const int kind = m.size >= 3 ? (m.bytes[0] & 0xf0) : 0;
+        if (stamping && (kind == 0x90 || kind == 0x80))
+        {
+            const commands::KeyStamp k { stampPosition, m.bytes[1] & 0x7f, m.bytes[2] & 0x7f, kind == 0x90 && m.bytes[2] > 0 };
+            if (! keyStamps.push (k))
+                keyStampsDropped.fetch_add (1, std::memory_order_relaxed);
+        }
     });
 
     // Songs and transport.
@@ -85,13 +94,15 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         mapTracks (song);
     else if (bankExchange.get() != mappedBank)
         resolveClipAudio();  // before any sample is read: the old bank may be freed at any time now
-    switch (transportRequest.exchange (requestNone))
+    switch (const int request = transportRequest.exchange (requestNone))
     {
         case requestPlay:
+        case requestPlayCountIn:
             if (! playing)
             {
                 playing = true;
                 barStartPending = true;
+                countInPending = request == requestPlayCountIn;
                 lastSynthStep = -1;
             }
             break;
@@ -181,6 +192,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         phase = 0.0;  // reset so the next tone starts cleanly
 
     playingNow.store (playing, std::memory_order_relaxed);
+    countingInNow.store (playing && songBar < 1, std::memory_order_relaxed);
+    positionBits.store (toBits (playing ? songPosition (recordLatency.load()) : 0.0), std::memory_order_relaxed);
     beatInBarBits.store (toBits (playing ? static_cast<double> (tick) / static_cast<double> (ticksPerBeat) : 0.0), std::memory_order_relaxed);
 
     // The next block's pattern notes go with this block's request (see the class comment).
@@ -496,7 +509,8 @@ void Engine::transportSample (const commands::Song*& song) noexcept
     const std::int64_t barTicks = commands::beatsPerBar * ticksPerBeat;
     if (barStartPending || tick >= barTicks)
     {
-        songBar = barStartPending ? 1 : songBar + 1;
+        songBar = barStartPending ? (countInPending ? 0 : 1) : songBar + 1;
+        countInPending = false;
         currentBarNow.store (songBar, std::memory_order_relaxed);
         tick = barStartPending ? 0 : tick - barTicks;  // keep the remainder: no drift
         barStartPending = false;
@@ -505,7 +519,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
         if (song != mappedSong)
             mapTracks (song);
         startBar();
-        if (song != nullptr)
+        if (song != nullptr && songBar >= 1)  // nothing but clicks in the count-in
             startClips (*song);
     }
 
@@ -513,7 +527,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
     if (beat != lastBeat)
     {
         lastBeat = beat;
-        if (song != nullptr && song->metronome)
+        if (songBar < 1 || (song != nullptr && song->metronome))
         {
             clickRemaining = clickLength;
             clickPhase = 0.0;
@@ -526,7 +540,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
     if (step != lastStep)
     {
         lastStep = step;
-        if (song != nullptr)
+        if (song != nullptr && songBar >= 1)
             for (int i = 0; i < mappedTracks; ++i)
             {
                 const auto& track = song->tracks[static_cast<std::size_t> (i)];
@@ -551,7 +565,7 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
     // A step the transport reached in this block whose notes weren't sent yet (play was just
     // pressed, or a tempo change moved a step boundary): send it now, at the next block's start.
     releaseSynthNotesDue (windowStart, 0);
-    if (lastStep >= 0 && absoluteStep (songBar, lastStep) > lastSynthStep)
+    if (lastStep >= 0 && songBar >= 1 && absoluteStep (songBar, lastStep) > lastSynthStep)
     {
         triggerSynthStep (song, songBar, lastStep, 0, windowStart);
         lastSynthStep = absoluteStep (songBar, lastStep);
@@ -575,7 +589,7 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
         }
         releaseSynthNotesDue (at, i);
         const auto step = simTick / ticksPerStep;
-        if (absoluteStep (simBar, step) > lastSynthStep)
+        if (simBar >= 1 && absoluteStep (simBar, step) > lastSynthStep)
         {
             triggerSynthStep (simSong, simBar, step, i, at);
             lastSynthStep = absoluteStep (simBar, step);
@@ -645,6 +659,23 @@ void Engine::releaseSynthNotes() noexcept
         if (synthOffAt[key] >= 0)
             synthOffAt[key] = 0;  // due now
     releaseSynthNotesDue (std::numeric_limits<std::int64_t>::max(), 0);
+}
+
+double Engine::songPosition (std::int64_t latencySamples) const noexcept
+{
+    // Where the transport is at the start of the next sample; a bar about to start (play was just
+    // pressed) counts as its first sample.
+    const int bar = barStartPending ? (countInPending ? 0 : 1) : songBar;
+    const double ticks = barStartPending ? 0.0 : static_cast<double> (tick);
+    const auto* song = songExchange.get();
+    const double ticksPerSample = std::round ((song != nullptr ? song->bpm : 120.0) * 100.0);
+    const double ticksPerStep = static_cast<double> (ticksPerBeat / commands::stepsPerBeat);
+    return static_cast<double> (bar - 1) * commands::stepsPerBar + (ticks - static_cast<double> (latencySamples) * ticksPerSample) / ticksPerStep;
+}
+
+double Engine::recordPosition() const noexcept
+{
+    return fromBits (positionBits.load (std::memory_order_relaxed));
 }
 
 double Engine::beatInBar() const noexcept

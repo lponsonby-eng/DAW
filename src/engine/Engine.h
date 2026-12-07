@@ -1,10 +1,12 @@
 #pragma once
 
+#include "commands/NoteRecorder.h"
 #include "commands/Song.h"
 #include "engine/ClipBank.h"
 #include "engine/DrumVoice.h"
 #include "engine/MidiQueue.h"
 #include "engine/SnapshotExchange.h"
+#include "engine/SpscQueue.h"
 #include "plugins/ipc/Protocol.h"
 
 #include <array>
@@ -79,6 +81,9 @@ public:
     SnapshotExchange<ClipBank>& clipBanks() noexcept { return bankExchange; }
     /** Starts from the top of a bar. Play and stop are not song edits, so they aren't undoable. */
     void play() noexcept { transportRequest.store (requestPlay); }
+    /** Like play(), after one bar of metronome clicks and nothing else (bar 0); then bar 1 as play() starts it. */
+    void playWithCountIn() noexcept { transportRequest.store (requestPlayCountIn); }
+    bool isCountingIn() const noexcept { return countingInNow.load (std::memory_order_relaxed); }
     void stop() noexcept { transportRequest.store (requestStop); }
     bool isPlaying() const noexcept { return playingNow.load(); }
     /** Bar lines passed since the app started (the first bar of each play counts). */
@@ -87,6 +92,18 @@ public:
     int currentBar() const noexcept { return playingNow.load() ? currentBarNow.load (std::memory_order_relaxed) : 0; }
     /** Beats into the current bar, for display. */
     double beatInBar() const noexcept;
+
+    // --- Recording (phase 10) ------------------------------------------------
+    /** While on and playing (count-in included), every key-down and key-up the engine takes from
+        its MIDI input is stamped with the song position and queued for the message thread. */
+    void setRecording (bool on) noexcept { recording.store (on); }
+    /** Taken off every stamp: what the musician hears is this late (output latency, plugin block). */
+    void setRecordLatency (int samples) noexcept { recordLatency.store (std::max (0, samples)); }
+    /** Message thread: the next key stamp, if any. */
+    bool popKeyStamp (commands::KeyStamp& out) noexcept { return keyStamps.pop (out); }
+    /** The song position a key played now would get, in 16ths from bar 1 (as stamps count). */
+    double recordPosition() const noexcept;
+    std::uint64_t droppedKeyStamps() const noexcept { return keyStampsDropped.load (std::memory_order_relaxed); }
 
     /** MIDI input threads. Played at the start of the next block. Dropped while muted. */
     bool pushMidi (const std::uint8_t* bytes, int size) { return midiIn.push (bytes, size); }
@@ -127,13 +144,20 @@ private:
     void releaseSynthNotesDue (std::int64_t at, int offset) noexcept;
     void releaseSynthNotes() noexcept;
 
-    static constexpr int requestNone = 0, requestPlay = 1, requestStop = 2;
+    static constexpr int requestNone = 0, requestPlay = 1, requestStop = 2, requestPlayCountIn = 3;
+    double songPosition (std::int64_t latencySamples) const noexcept;  // in 16ths from bar 1
 
     MidiQueue midiIn;
     SnapshotExchange<commands::Song> songExchange;
     SnapshotExchange<ClipBank> bankExchange;
     std::atomic<int> transportRequest { requestNone };
     std::atomic<bool> playingNow { false };
+    std::atomic<bool> countingInNow { false };
+    std::atomic<bool> recording { false };
+    std::atomic<int> recordLatency { 0 };
+    std::atomic<std::uint64_t> positionBits { 0 };  // recordPosition(), double
+    std::atomic<std::uint64_t> keyStampsDropped { 0 };
+    SpscQueue<commands::KeyStamp, 1024> keyStamps;
     std::atomic<std::uint64_t> barsPassed { 0 };
     std::atomic<int> currentBarNow { 0 };
     std::atomic<std::uint64_t> beatInBarBits { 0 };  // double, for the UI
@@ -155,6 +179,7 @@ private:
     // tempo with 0.01 BPM resolution, with no drift over a long set.
     bool playing = false;
     bool barStartPending = false;  // the next sample starts a bar (play was just pressed)
+    bool countInPending = false;   // ...and it's the count-in bar (bar 0)
     std::int64_t ticksPerBeat = 6000LL * 48000;
     std::int64_t tick = 0;         // position within the current bar
     std::int64_t lastBeat = -1;
