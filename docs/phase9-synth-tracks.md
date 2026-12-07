@@ -54,14 +54,14 @@ This answers the open question in `docs/phase4-sequencer-songs.md` ("should a pa
 - **Claude**: tool schema tests, and a scripted (no API calls) conversation that writes a bassline and undoes it.
 - **Manual script** `docs/tests/phase9-synth-tracks.md` for Windows: Surge playing the example bassline in time with the drums, the editor, next-bar edits, Claude writing a part, PANIC from the MPK mid-pattern, and kill host mid-pattern (no hung notes when it's back).
 
-## Status
+## As built
 
-Steps 1–4 are built. Steps 3 and 4 went in as one commit, because they change the same engine code:
-- `PluginSlot::process` is split into `pullAudio` (this block's sound, rendered last block) and `pushRequest` (the next block's MIDI);
-- after each block, the engine runs the bar clock on through the next block and sends that block's pattern notes with their sample offsets;
-- a note that can't be sent ahead (the first one after Play) sounds one block late; every later one lands on its step's exact sample (`src/tests/SynthEngineTests.cpp`).
-
-Next: step 5 (the app), then step 6.
+- **Timing**: `PluginSlot::process` is split into `pullAudio` (this block's sound, rendered last block) and `pushRequest` (the next block's MIDI). After each block, the engine runs the bar clock on through the next block and sends that block's pattern notes with their sample offsets. The one note that can't be sent ahead, the first after Play, sounds one block late; every later note lands on its step's exact sample (`src/tests/SynthEngineTests.cpp`, at block sizes 64, 113, 128 and 480).
+- **Edits queued for the next bar** are seen ahead too: the engine peeks the song waiting for the bar line, so the new pattern's first note is on the downbeat.
+- **Steps 3 and 4 were one commit**: they change the same engine code.
+- **Muting the synth track mutes the live keys as well**, since the plugin's whole output goes through the track. A song without a synth track plays the plugin at full level outside the mixer, as before.
+- **The note editor** is a separate window. The synth row's strip opens it. It starts on the octave of the lowest note, and says how many notes are out of view above or below. **Pattern** made longer repeats the notes to fill; made shorter, it keeps the first bars (`resizePattern`). The click rule (remove the note sounding on that cell, else add one) is `clickNote`. Both are in `/src/commands` and unit tested.
+- **The example song** has a 2-bar riff in A minor (A2 to E3) on a synth track named "Synth riff", over the bass loop.
 
 ## Steps (one commit each)
 

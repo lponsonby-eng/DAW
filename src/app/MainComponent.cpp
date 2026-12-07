@@ -1202,7 +1202,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 8: CLAP",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 9: synth tracks",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)

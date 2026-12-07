@@ -1,6 +1,6 @@
 {
   "format": "livedaw-song",
-  "version": 1,
+  "version": 2,
   "title": "Example: four on the floor",
   "bpm": 124,
   "metronome": false,
@@ -60,6 +60,30 @@
       "solo": false,
       "clips": [
         { "file": "audio/bass-loop.wav", "bar": 1, "loopBars": 1 }
+      ]
+    },
+    {
+      "id": "synth",
+      "name": "Synth riff",
+      "type": "synth",
+      "volume": 0.6,
+      "pan": 0,
+      "mute": false,
+      "solo": false,
+      "bars": 2,
+      "notes": [
+        { "step": 1, "key": "A2", "length": 2, "velocity": 110 },
+        { "step": 4, "key": "A2", "length": 1, "velocity": 80 },
+        { "step": 6, "key": "C3", "length": 1, "velocity": 90 },
+        { "step": 9, "key": "E3", "length": 2, "velocity": 100 },
+        { "step": 12, "key": "D3", "length": 1, "velocity": 80 },
+        { "step": 14, "key": "C3", "length": 2, "velocity": 90 },
+        { "step": 17, "key": "A2", "length": 2, "velocity": 110 },
+        { "step": 20, "key": "A2", "length": 1, "velocity": 80 },
+        { "step": 22, "key": "G2", "length": 1, "velocity": 90 },
+        { "step": 25, "key": "E2", "length": 2, "velocity": 100 },
+        { "step": 28, "key": "G2", "length": 1, "velocity": 80 },
+        { "step": 30, "key": "B2", "length": 2, "velocity": 90 }
       ]
     }
   ]

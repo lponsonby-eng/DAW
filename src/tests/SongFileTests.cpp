@@ -47,10 +47,16 @@ TEST_CASE ("the example song round-trips byte for byte", "[songfile]")
     REQUIRE (loaded.song.has_value());
     CHECK (loaded.song->title == "Example: four on the floor");
     CHECK (loaded.song->bpm == 124);
-    REQUIRE (loaded.song->tracks.size() == 5);
+    REQUIRE (loaded.song->tracks.size() == 6);
     CHECK (loaded.song->tracks[0].volume == 0.9f);
     CHECK (loaded.song->tracks[4].type == TrackType::audio);
     CHECK (loaded.song->tracks[4].clips == std::vector<Clip> { { "audio/bass-loop.wav", 1, 1 } });
+    // A 2-bar riff for the synth plugin (phase 9), in A minor like the bass loop.
+    const auto& synth = loaded.song->tracks[5];
+    CHECK (synth.type == TrackType::synth);
+    CHECK (synth.bars == 2);
+    REQUIRE (synth.notes.size() == 12);
+    CHECK (synth.notes[0] == Note { 0, 45, 2, 110 });  // A2 on step 1
     CHECK (songToJson (*loaded.song) == text);
 }
 
