@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include <string>
 
 namespace livedaw
 {
@@ -27,7 +28,11 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     clickRemaining = 0;
     tick = 0;
     lastBeat = -1;
+    lastStep = -1;
     barStartPending = playing;
+    gainStep = 1.0f / static_cast<float> (fadeSamples);
+    for (auto& t : trackStates)
+        t.voice.prepare (sampleRate);
     phase = 0.0;
     gain = 0.0f;
     masterGain = muted.load() ? 0.0f : 1.0f;
@@ -49,6 +54,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         if (pluginSlot != nullptr)
             pluginSlot->queueAllNotesOff();
         transportRequest.store (requestStop);
+        for (auto& t : trackStates)
+            t.voice.stop();
     }
 
     // MIDI input goes to the plugin, unless muted after a PANIC.
@@ -61,6 +68,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     // Songs and transport.
     songExchange.receive();
     const commands::Song* song = songExchange.get();
+    if (song != mappedSong)
+        mapTracks (song);
     switch (transportRequest.exchange (requestNone))
     {
         case requestPlay:
@@ -93,25 +102,42 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         else if (gain > target)
             gain = std::max (target, gain - step);
 
-        float sample = gain > 0.0f ? gain * static_cast<float> (std::sin (2.0 * std::numbers::pi * phase)) : 0.0f;
+        const float tone = gain > 0.0f ? gain * static_cast<float> (std::sin (2.0 * std::numbers::pi * phase)) : 0.0f;
         phase += increment;
         phase -= std::floor (phase);
 
         if (playing)
             transportSample (song);
+
+        // Song: tracks through the mixer, then the metronome, all under the song's master volume.
+        songGain = songGain < songGainTarget ? std::min (songGainTarget, songGain + gainStep)
+                                             : std::max (songGainTarget, songGain - gainStep);
+        float left = 0.0f, right = 0.0f;
+        mixTracks (left, right);
         if (clickRemaining > 0)
         {
-            const float level = metronomeLevel * (song != nullptr ? song->masterVolume : 1.0f);
-            sample += level * clickAmplitude * static_cast<float> (std::cos (2.0 * std::numbers::pi * clickPhase));
+            const float click = metronomeLevel * clickAmplitude * static_cast<float> (std::cos (2.0 * std::numbers::pi * clickPhase));
+            left += click;
+            right += click;
             clickPhase += clickIncrement;
             clickPhase -= std::floor (clickPhase);
             clickAmplitude *= clickDecay;
             --clickRemaining;
         }
+        left = left * songGain + tone;
+        right = right * songGain + tone;
 
-        for (int ch = 0; ch < numChannels; ++ch)
-            if (output[ch] != nullptr)  // the driver may pass null for inactive channels
-                output[ch][i] = sample;
+        if (numChannels == 1)
+        {
+            if (output[0] != nullptr)
+                output[0][i] = 0.5f * (left + right);
+        }
+        else
+        {
+            for (int ch = 0; ch < numChannels; ++ch)
+                if (output[ch] != nullptr)  // the driver may pass null for inactive channels
+                    output[ch][i] = (ch % 2 == 0) ? left : right;
+        }
     }
 
     if (gain == 0.0f)
@@ -149,9 +175,107 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         peakLoadBits.store (toBits (load), std::memory_order_relaxed);
 }
 
+namespace
+{
+    std::uint64_t hashId (const std::string& id) noexcept  // FNV-1a: reads the string, never allocates
+    {
+        std::uint64_t h = 1469598103934665603ULL;
+        for (unsigned char c : id)
+            h = (h ^ c) * 1099511628211ULL;
+        return h == 0 ? 1 : h;
+    }
+}
+
+void Engine::mapTracks (const commands::Song* song) noexcept
+{
+    const bool first = mappedSong == nullptr;
+    mappedSong = song;
+    mappedTracks = song == nullptr ? 0 : static_cast<int> (std::min<std::size_t> (song->tracks.size(), maxTracks));
+
+    // 1. Keep the state of tracks that are still there (matched by id), wherever they moved.
+    std::array<bool, maxTracks> kept {};
+    std::array<bool, maxTracks> matched {};
+    for (int i = 0; i < mappedTracks; ++i)
+    {
+        const auto h = hashId (song->tracks[static_cast<std::size_t> (i)].id);
+        for (std::size_t j = 0; j < trackStates.size(); ++j)
+            if (trackStates[j].used && ! kept[j] && trackStates[j].idHash == h)
+            {
+                kept[j] = true;
+                matched[static_cast<std::size_t> (i)] = true;
+                trackSlot[static_cast<std::size_t> (i)] = static_cast<int> (j);
+                break;
+            }
+    }
+    // 2. Free the state of tracks that have gone.
+    for (std::size_t j = 0; j < trackStates.size(); ++j)
+        if (trackStates[j].used && ! kept[j])
+        {
+            trackStates[j].used = false;
+            trackStates[j].voice.stop();
+        }
+    // 3. New tracks take free state.
+    for (int i = 0; i < mappedTracks; ++i)
+    {
+        if (matched[static_cast<std::size_t> (i)])
+            continue;
+        for (std::size_t j = 0; j < trackStates.size(); ++j)
+            if (! trackStates[j].used)
+            {
+                auto& t = trackStates[j];
+                t.used = true;
+                t.idHash = hashId (song->tracks[static_cast<std::size_t> (i)].id);
+                t.voice.stop();
+                trackSlot[static_cast<std::size_t> (i)] = static_cast<int> (j);
+                break;
+            }
+    }
+
+    // 4. Mixer targets: volume, equal-power pan, mute and solo.
+    bool anySolo = false;
+    for (int i = 0; i < mappedTracks; ++i)
+        anySolo = anySolo || song->tracks[static_cast<std::size_t> (i)].solo;
+    for (int i = 0; i < mappedTracks; ++i)
+    {
+        const auto& track = song->tracks[static_cast<std::size_t> (i)];
+        auto& t = trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])];
+        const bool audible = ! track.mute && (! anySolo || track.solo);
+        const float g = audible ? track.volume : 0.0f;
+        const double angle = (static_cast<double> (track.pan) + 1.0) * std::numbers::pi / 4.0;
+        t.targetL = g * static_cast<float> (std::cos (angle));
+        t.targetR = g * static_cast<float> (std::sin (angle));
+        if (! matched[static_cast<std::size_t> (i)])
+        {
+            t.gainL = t.targetL;  // a new track is silent anyway: start at its level, don't fade in
+            t.gainR = t.targetR;
+        }
+    }
+
+    songGainTarget = song != nullptr ? song->masterVolume : 0.0f;
+    if (first)
+        songGain = songGainTarget;
+}
+
+void Engine::mixTracks (float& left, float& right) noexcept
+{
+    const auto approach = [this] (float& g, float target) {
+        g = g < target ? std::min (target, g + gainStep) : std::max (target, g - gainStep);
+    };
+    for (int i = 0; i < mappedTracks; ++i)
+    {
+        auto& t = trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])];
+        approach (t.gainL, t.targetL);
+        approach (t.gainR, t.targetR);
+        const float s = t.voice.next();
+        left += s * t.gainL;
+        right += s * t.gainR;
+    }
+}
+
 void Engine::startBar() noexcept
 {
     lastBeat = -1;
+    lastStep = -1;
     barsPassed.fetch_add (1, std::memory_order_relaxed);
 }
 
@@ -164,6 +288,8 @@ void Engine::transportSample (const commands::Song*& song) noexcept
         barStartPending = false;
         songExchange.applyPendingBar();  // queued edits land on this exact sample
         song = songExchange.get();
+        if (song != mappedSong)
+            mapTracks (song);
         startBar();
     }
 
@@ -178,6 +304,19 @@ void Engine::transportSample (const commands::Song*& song) noexcept
             clickIncrement = (beat == 0 ? 1760.0 : 880.0) / sampleRate;  // accent the downbeat
             clickAmplitude = 1.0f;
         }
+    }
+
+    const auto step = tick / (ticksPerBeat / commands::stepsPerBeat);
+    if (step != lastStep)
+    {
+        lastStep = step;
+        if (song != nullptr)
+            for (int i = 0; i < mappedTracks; ++i)
+            {
+                const auto& track = song->tracks[static_cast<std::size_t> (i)];
+                if (track.steps[static_cast<std::size_t> (step)])
+                    trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])].voice.trigger (track.instrument);
+            }
     }
 
     const double bpm = song != nullptr ? song->bpm : 120.0;

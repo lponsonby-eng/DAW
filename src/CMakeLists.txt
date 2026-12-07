@@ -117,6 +117,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/PluginSlotTests.cpp
         tests/RealtimeGuard.cpp
         tests/RealtimeGuardTests.cpp
+        tests/SequencerTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)

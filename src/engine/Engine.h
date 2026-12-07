@@ -1,9 +1,11 @@
 #pragma once
 
 #include "commands/Song.h"
+#include "engine/DrumVoice.h"
 #include "engine/MidiQueue.h"
 #include "engine/SnapshotExchange.h"
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 
@@ -22,10 +24,9 @@ struct EngineStats
 };
 
 /**
- * The real-time audio engine. For now it plays a test tone, one
- * out-of-process plugin slot and the song's metronome, keeps a
- * sample-accurate bar clock, and handles PANIC. The sequencer and mixer
- * arrive in phase 4.
+ * The real-time audio engine: the song's tracks (16-step patterns on
+ * built-in drum voices) through a mixer, the metronome, a test tone, one
+ * out-of-process plugin slot, a sample-accurate bar clock, and PANIC.
  *
  * Songs arrive through songs(): a snapshot published "now" is used from the
  * next block; one published "at bar" is swapped in at the first sample of
@@ -44,6 +45,7 @@ public:
     static constexpr double fadeSeconds = 0.002;      // click-free on/off and PANIC fade
     static constexpr float metronomeLevel = 0.3f;     // before the song's master volume
     static constexpr double clickSeconds = 0.03;
+    static constexpr int maxTracks = 64;              // tracks beyond this are not played
 
     /** Before audio starts: the plugin slot to play (nullptr for none). It must outlive the engine's use of it. */
     void setPluginSlot (PluginSlot* slot) noexcept { pluginSlot = slot; }
@@ -98,6 +100,8 @@ private:
     std::atomic<bool> muted { false };
 
     void transportSample (const commands::Song*& song) noexcept;
+    void mapTracks (const commands::Song* song) noexcept;
+    void mixTracks (float& left, float& right) noexcept;
     void startBar() noexcept;
 
     static constexpr int requestNone = 0, requestPlay = 1, requestStop = 2;
@@ -129,6 +133,23 @@ private:
     std::int64_t ticksPerBeat = 6000LL * 48000;
     std::int64_t tick = 0;         // position within the current bar
     std::int64_t lastBeat = -1;
+
+    // Tracks: engine-side state for each song track, matched by id so tracks can be added,
+    // removed or reordered without allocating. Gains ramp per sample toward their targets.
+    struct TrackState
+    {
+        std::uint64_t idHash = 0;
+        bool used = false;
+        DrumVoice voice;
+        float gainL = 0.0f, gainR = 0.0f, targetL = 0.0f, targetR = 0.0f;
+    };
+    std::array<TrackState, maxTracks> trackStates {};
+    std::array<int, maxTracks> trackSlot {};  // song track index -> trackStates index
+    int mappedTracks = 0;
+    const commands::Song* mappedSong = nullptr;
+    float songGain = 0.0f, songGainTarget = 0.0f;  // the song's master volume, ramped
+    float gainStep = 1.0f / 96.0f;                 // per sample: a full swing takes fadeSeconds
+    std::int64_t lastStep = -1;
 
     // Metronome click.
     int clickRemaining = 0;
