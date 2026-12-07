@@ -112,7 +112,8 @@ if(LIVEDAW_BUILD_TESTS)
         tests/IpcTests.cpp
         tests/PluginSlotTests.cpp
         tests/RealtimeGuard.cpp
-        tests/RealtimeGuardTests.cpp)
+        tests/RealtimeGuardTests.cpp
+        tests/SnapshotExchangeTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)
     target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_IPC_PEER="$<TARGET_FILE:livedaw_ipc_peer>")
     add_dependencies(livedaw_tests livedaw_ipc_peer)
