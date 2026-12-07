@@ -30,7 +30,7 @@ Adjust the path if Surge is installed elsewhere. It loads Surge in a host proces
 | 1 | Start `Live DAW.exe`. | The plugin box shows **built-in test synth - running**. Device ASIO at 128 samples, as in phase 1. **MIDI in** lists the MPK mini Plus. (If not: Audio settings → tick it under MIDI inputs.) | |
 | 2 | Hold **Hold: test note**. | A plain sine tone while held, stopping shortly after release. | |
 | 3 | Play the MPK keys. | Sine tones follow the keys. | |
-| 4 | Click **Load plugin...**, pick `C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT.vst3`. | The plugin box shows **Surge XT.vst3 - starting...**, then **running** with a host pid. Startup time: ______ ms | |
+| 4 | Click **Load plugin...**, pick `C:\Program Files\Common Files\VST3\Surge Synth Team\Surge XT.vst3`. | The plugin box shows **Surge XT (VST3)** (before phase 8: **Surge XT.vst3**), **starting...**, then **running** with a host pid. Startup time: ______ ms | |
 | 5 | Play the MPK keys. | Surge's default patch plays. It feels as immediate as the test synth. **Added latency** reads 1 block (2.67 ms at 128 / 48 kHz). | |
 | 6 | Turn the test tone on as well, and play the keys. | Both together; nothing distorts. | |
 | 7 | **30-minute run.** Play, or leave a key held down (a pad patch is easiest), for 30 minutes. Use the machine normally. | No clicks or dropouts heard. Afterwards: **late blocks** 0, **Driver dropouts** 0 (or n/a), **Engine overruns** 0. Host render peak: ______ us | |

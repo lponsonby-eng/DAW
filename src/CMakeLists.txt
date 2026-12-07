@@ -24,6 +24,7 @@ add_library(livedaw_core STATIC
     plugins/ClapRenderer.cpp
     plugins/HostConnection.cpp
     plugins/HostSupervisor.cpp
+    plugins/PluginFiles.cpp
     plugins/PluginSlot.cpp
     plugins/Presets.cpp
     plugins/TestSynth.cpp
@@ -152,6 +153,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/EnginePluginTests.cpp
         tests/EngineTests.cpp
         tests/IpcTests.cpp
+        tests/PluginFilesTests.cpp
         tests/PluginSlotTests.cpp
         tests/RealtimeGuard.cpp
         tests/RealtimeGuardTests.cpp

@@ -1,5 +1,6 @@
 #include "app/MainComponent.h"
 
+#include "plugins/PluginFiles.h"
 #include "plugins/Presets.h"
 #include "soundmatch/SoundMatch.h"
 #include "claude/Prompt.h"
@@ -40,8 +41,16 @@ namespace
 #endif
     }
 
-    juce::File defaultPluginFolder()
+    /** Where Load plugin... starts: next to the current plugin, else the standard VST3 folder
+        (CLAP plugins are in the CLAP folder beside it). */
+    juce::File defaultPluginFolder (const juce::String& currentPlugin)
     {
+        if (currentPlugin.isNotEmpty())
+        {
+            const juce::File current (currentPlugin);
+            if (current.getParentDirectory().isDirectory())
+                return current.getParentDirectory();
+        }
 #if JUCE_WINDOWS
         return juce::File ("C:\\Program Files\\Common Files\\VST3");
 #else
@@ -454,7 +463,8 @@ void MainComponent::startPluginHost()
 
 void MainComponent::choosePlugin()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Choose a VST3 instrument", defaultPluginFolder(), "*.vst3");
+    chooser = std::make_unique<juce::FileChooser> ("Choose a VST3 or CLAP instrument", defaultPluginFolder (settings->getValue ("pluginPath")),
+                                                   "*.vst3;*.clap");
     const auto chooserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
                      | juce::FileBrowserComponent::canSelectDirectories;  // VST3 plugins are usually folders
     chooser->launchAsync (chooserFlags, [this] (const juce::FileChooser& fc) {
@@ -553,7 +563,7 @@ juce::String MainComponent::pluginStatusText()
 
     const auto s = supervisor->status();
     const auto path = settings->getValue ("pluginPath");
-    const auto name = path.isEmpty() ? juce::String ("built-in test synth") : juce::File (path).getFileName();
+    const auto name = juce::String::fromUTF8 (plugins::displayName (path.toStdString()).c_str());
 
     juce::String text;
     text << "Plugin:          " << name << "\nHost:            ";
@@ -1142,7 +1152,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 7: sound match",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 8: CLAP",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)
