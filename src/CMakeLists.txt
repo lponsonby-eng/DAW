@@ -8,6 +8,7 @@ add_library(livedaw_core STATIC
     commands/SongSync.cpp
     commands/Tools.cpp
     common/BuildInfo.cpp
+    common/JsonFile.cpp
     engine/DrumVoice.cpp
     engine/Engine.cpp
     engine/Realtime.cpp

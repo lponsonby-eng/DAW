@@ -1,4 +1,5 @@
 #include "commands/SongFile.h"
+#include "common/JsonFile.h"
 
 #include <nlohmann/json.hpp>
 
@@ -15,82 +16,6 @@ using Json = nlohmann::ordered_json;
 
 namespace
 {
-    // --- Writing ------------------------------------------------------------------------------
-
-    /** Whole numbers as integers; floats by their shortest exact decimal (0.9f is written 0.9). */
-    Json number (double v)
-    {
-        if (std::floor (v) == v && std::abs (v) < 1e15)
-            return static_cast<std::int64_t> (v);
-        return v;
-    }
-
-    Json number (float v)
-    {
-        char buf[32];
-        const auto result = std::to_chars (buf, buf + sizeof buf, v);
-        return number (std::stod (std::string (buf, result.ptr)));
-    }
-
-    bool isScalar (const Json& j) { return ! j.is_object() && ! j.is_array(); }
-
-    /** Two-space indent; arrays of plain values on one line, so step lists read naturally. */
-    void print (const Json& j, std::string& out, int indent)
-    {
-        const std::string pad (static_cast<std::size_t> (indent), ' ');
-        const std::string inner (static_cast<std::size_t> (indent + 2), ' ');
-        if (j.is_object())
-        {
-            if (j.empty()) { out += "{}"; return; }
-            out += "{\n";
-            bool first = true;
-            for (const auto& [key, value] : j.items())
-            {
-                out += (first ? "" : ",\n") + inner + Json (key).dump() + ": ";
-                print (value, out, indent + 2);
-                first = false;
-            }
-            out += "\n" + pad + "}";
-        }
-        else if (j.is_array())
-        {
-            if (std::all_of (j.begin(), j.end(), isScalar))
-            {
-                out += "[";
-                for (std::size_t i = 0; i < j.size(); ++i)
-                    out += (i > 0 ? ", " : "") + j[i].dump();
-                out += "]";
-                return;
-            }
-            out += "[\n";
-            for (std::size_t i = 0; i < j.size(); ++i)
-            {
-                out += (i > 0 ? ",\n" : "") + inner;
-                if (j[i].is_object() && ! j[i].empty() && std::all_of (j[i].begin(), j[i].end(), isScalar))
-                {
-                    // Small flat objects (clips) on one line.
-                    out += "{ ";
-                    bool first = true;
-                    for (const auto& [key, value] : j[i].items())
-                    {
-                        out += (first ? "" : ", ") + Json (key).dump() + ": " + value.dump();
-                        first = false;
-                    }
-                    out += " }";
-                }
-                else
-                {
-                    print (j[i], out, indent + 2);
-                }
-            }
-            out += "\n" + pad + "]";
-        }
-        else
-        {
-            out += j.dump();
-        }
-    }
-
     // --- Reading ------------------------------------------------------------------------------
 
     struct Invalid
@@ -279,9 +204,9 @@ std::string songToJson (const Song& song)
     j["format"] = songFormat;
     j["version"] = songFormatVersion;
     j["title"] = song.title;
-    j["bpm"] = number (song.bpm);
+    j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
-    j["masterVolume"] = number (song.masterVolume);
+    j["masterVolume"] = json::number (song.masterVolume);
     j["tracks"] = Json::array();
     for (const auto& t : song.tracks)
     {
@@ -291,8 +216,8 @@ std::string songToJson (const Song& song)
         track["type"] = t.type == TrackType::drum ? "drum" : "audio";
         if (t.type == TrackType::drum)
             track["instrument"] = toString (t.instrument);
-        track["volume"] = number (t.volume);
-        track["pan"] = number (t.pan);
+        track["volume"] = json::number (t.volume);
+        track["pan"] = json::number (t.pan);
         track["mute"] = t.mute;
         track["solo"] = t.solo;
         if (t.type == TrackType::drum)
@@ -310,9 +235,7 @@ std::string songToJson (const Song& song)
         }
         j["tracks"].push_back (track);
     }
-    std::string out;
-    print (j, out, 0);
-    return out + "\n";
+    return json::print (j);
 }
 
 SongLoad songFromJson (std::string_view text)
