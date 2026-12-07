@@ -6,6 +6,7 @@
 #include "app/AudioHost.h"
 #include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
+#include "app/SoundMatcher.h"
 #include "app/TrackRow.h"
 #include "clips/AudioFileDecoder.h"
 #include "clips/ClipLoader.h"
@@ -53,6 +54,13 @@ private:
     void usePlugin (const juce::String& path);
     void sendTestNote (bool on);
     juce::String pluginStatusText();
+
+    // Sound match (phase 7): find presets like an audio file, and keep the synth on the song's preset.
+    void matchSound (const juce::File& audio);
+    void showMatches (const SoundMatcher::Reply&);
+    juce::File patchesFolder() const;
+    void syncSynthPreset();
+    juce::String presetStatusText();
 
     /** Sends a song edit through the command store: now, or queued for the next bar. */
     void edit (const commands::Command&, const juce::String& label, const std::optional<std::string>& coalesceKey = {});
@@ -111,6 +119,7 @@ private:
     juce::TextButton testSynthButton { "Use test synth" };
     juce::TextButton testNoteButton { "Hold: test note" };
     juce::TextButton killHostButton { "Kill host (test)" };
+    juce::TextButton matchButton { "Match a sound..." };
     juce::TextButton playButton { "Play  (Space)" };
     juce::Slider tempoSlider;
     juce::Label tempoLabel { {}, "Tempo" };
@@ -145,6 +154,9 @@ private:
     std::optional<Learning> learning;
 
     std::unique_ptr<ClaudePanel> claudePanel;  // after the store and settings it uses
+    std::unique_ptr<SoundMatcher> soundMatcher;
+    std::optional<std::string> presetSent;      // the song's preset the slot was last asked for
+    std::uint64_t presetRequest = 0;
     std::uint64_t panicsSeen = 0;
 
     bool mutedShown = false;

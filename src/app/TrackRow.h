@@ -26,8 +26,9 @@ public:
     };
     using ClipStateFn = std::function<ClipState (const std::string& file)>;
     using AddClipFn = std::function<void (const std::string& trackId, int bar)>;
+    using MatchClipFn = std::function<void (const std::string& file)>;  // a clip's file, relative to the song
 
-    TrackRow (EditFn onEdit, ClipStateFn clipState, AddClipFn onAddClip);
+    TrackRow (EditFn onEdit, ClipStateFn clipState, AddClipFn onAddClip, MatchClipFn onMatchClip);
 
     void show (const commands::Track&);
     void setPlayhead (int step);  // -1 for none
@@ -46,6 +47,7 @@ private:
 
     ClipStateFn clipState;
     AddClipFn addClip;
+    MatchClipFn matchClip;
     std::string id;
     juce::String name;
     bool audio = false;

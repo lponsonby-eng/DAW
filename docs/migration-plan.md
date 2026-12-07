@@ -96,7 +96,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Text first (voice later). Claude calls go out on a background thread; every tool call becomes a command and goes through phase 3's validation and undo.
 - Tests: tool loop against a scripted fake Claude (as in the prototype); manual script "ask for a change during playback, it lands on the next bar, one undo reverts it".
 
-**Phase 7: analysis sidecar**
+**Phase 7: analysis sidecar** — built; design `docs/phase7-sound-match.md`, results in `analysis/README.md`; manual script `docs/tests/phase7-sound-match.md` to run
 - Finish sound-match (render 50 presets, embed, query); build `/library` from it.
 - The app asks the sidecar over a local socket on a background thread; results become commands, such as "load this preset".
 - Tests: Python tests and evaluation; manual script for the round trip.

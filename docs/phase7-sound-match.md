@@ -43,7 +43,7 @@ One vector per render, built to compare **tone, not waveforms**. Step 1 showed t
 | Movement | how much the spectrum changes over the note | static vs filter sweeps and LFOs |
 | Width | side/mid energy | mono vs wide stereo |
 
-Each feature is standardised over the library, and each group gets the same say, so that 40 MFCC numbers don't drown out the envelope. (Step 4 then tuned the group weights on a dev set; see `analysis/README.md`.) A query is compared with each preset's render closest to its own pitch, and the distance is turned into a 0–100 % match score for the UI.
+Each feature is standardised over the library, and each group gets the same say, so that 40 MFCC numbers don't drown out the envelope. (Step 4 then tuned the group weights on a dev set; see `analysis/README.md`.) A query is compared with each preset's render closest to its own pitch, and the distance is turned into a 0–100 % match score for the UI. (As built: the query is also read an octave either side, because pitch detection is often an octave out on basses and pads, and the score is 50 % at a typical nearest neighbour's distance, about 70 % for a held-out render of the right preset.)
 
 **The query clip.** A clip may be a loop rather than one held note. The sidecar finds the onsets, takes the longest clear note (at least 0.2 s, so a kick counts), measures its pitch, and uses up to 2.5 s from that note's start. It works best on one synth part on its own: a stem, not a full mix. The results say what was analysed ("1.8 s from 0:04.2, sounding A2"), so a poor match can be explained.
 
@@ -94,8 +94,8 @@ The library is loaded once at start. A match takes well under a second, and noth
 
 - `Song` gains `synthPreset`: a library id, or empty for whatever the plugin has. The new command is `SetSynthPreset { preset }`, labelled "Synth: Bass 1". It is saved in the song file as an optional `"synth": { "preset": "Basses/Bass 1.fxp" }`; files without it load as before.
 - When the present song's preset changes (the command lands, Undo, opening a song), the message thread asks the plugin host to load it. Queued edits land at the bar, so the sound changes at the bar line; Surge loads a patch in well under a bar.
-- **Plugin host:** the shared memory gains a preset request (path, sequence number, acknowledgement, error text). The host's main thread loads it, so the real-time thread doesn't. The watchdog passes the current preset as `--preset` when it restarts a crashed host, so a crash doesn't lose the sound.
-- **Getting a `.fxp` into Surge XT** goes through the VST3 component state, which for Surge is the patch data after the 60-byte `.fxp` header. **I can't confirm this here:** Surge XT's VST3 can't run in this environment. The manual script checks it on Windows; if it fails, the host reports why and the song is unaffected.
+- **Plugin host:** the shared memory gains a preset request (path, sequence number, acknowledgement, error text; protocol version 2). The host's main thread loads it, so the real-time thread doesn't. The app owns the shared memory and it outlives a crashed host, so a restarted host loads the preset already there before it reports ready, and a crash doesn't lose the sound. (As built; the plan was a `--preset` argument, which would also have needed Windows paths quoted on a command line.) An empty path brings back the state the plugin had when it loaded, so undoing to "no preset" really does.
+- **Getting a `.fxp` into Surge XT** goes through the VST3 component state, which for Surge is the patch data after the 60-byte `.fxp` header. Surge's source supports this: its own patch loader passes exactly those bytes to `loadRaw`, its `setStateInformation` passes its data to the same `loadRaw`, and it's built with `JUCE_VST3_CAN_REPLACE_VST2=0`, so its VST3 state is the plain processor state. JUCE hosts VST3 state as XML holding the component state in base64, so the host wraps the chunk that way. **I still can't confirm it end to end here:** Surge XT's VST3 can't run in this environment. The manual script checks it on Windows; if it fails, the host reports why and the song is unaffected.
 - The built-in test synth gets a two-line preset format (`wave=sine|square`), so CI tests the whole round trip from command to host to sound.
 
 ## 7. In the app
@@ -103,7 +103,7 @@ The library is loaded once at start. A match takes well under a second, and noth
 - Each audio clip's menu gets **Find a matching synth sound**. There is also **Match a sound...** for any audio file.
 - The results appear as a menu: name, category and match score, plus what was analysed. Choosing one sends `SetSynthPreset`.
 - The status panel shows the synth's preset and any error from loading it.
-- The sidecar starts on first use, like the Claude one, and runs only in the analysis venv: `analysis/.venv` if it's there, otherwise the Python found on the PATH, or the `analysisPython` setting.
+- The sidecar starts on first use, like the Claude one. Its Python is the `analysisPython` setting, else `analysis/.venv` next to the app, else the Python found on the PATH. The build copies `analysis/run.py`, `analysis/sound_match` and `/library` next to the app.
 
 ## Tests
 

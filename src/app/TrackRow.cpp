@@ -7,8 +7,8 @@ namespace
     const juce::Colour stepOn (0xffe8a33d), stepOff (0xff2a2e38), stepOffBeat (0xff353a46), playheadColour (0xff6f7bd6);
 }
 
-TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip)
-    : edit (std::move (onEdit)), clipState (std::move (state)), addClip (std::move (onAddClip))
+TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, MatchClipFn onMatchClip)
+    : edit (std::move (onEdit)), clipState (std::move (state)), addClip (std::move (onAddClip)), matchClip (std::move (onMatchClip))
 {
     addChildComponent (addClipButton);
     addClipButton.setTooltip ("Add an audio file to this track, starting after its last clip");
@@ -178,6 +178,7 @@ void TrackRow::showClipMenu (std::size_t index)
     juce::PopupMenu menu;
     menu.addSubMenu ("Loop", loop);
     menu.addSubMenu ("Start at", start);
+    menu.addItem ("Find a matching synth sound", [this, file = clip.file] { matchClip (file); });
     menu.addSeparator();
     menu.addItem ("Remove clip", [this, index, label] {
         auto changed = clips;

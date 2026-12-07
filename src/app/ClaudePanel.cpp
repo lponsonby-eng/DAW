@@ -1,5 +1,7 @@
 #include "app/ClaudePanel.h"
 
+#include "app/FindPython.h"
+
 #include "claude/Prompt.h"
 #include "commands/Tools.h"
 
@@ -12,27 +14,6 @@ namespace
     const juce::Colour good (0xff3fb950);
     const juce::Colour bad (0xffe5484d);
     const juce::Colour you (0xff9ecbff);
-
-    /** Python from the settings, else the first python3.11 / python3 / python on the PATH. */
-    juce::String findPython (const juce::String& configured)
-    {
-        if (configured.isNotEmpty())
-            return configured;
-#if JUCE_WINDOWS
-        const juce::StringArray names { "python3.11.exe", "python.exe", "python3.exe" };
-        const auto separator = ";";
-#else
-        const juce::StringArray names { "python3.11", "python3", "python" };
-        const auto separator = ":";
-#endif
-        const auto path = juce::SystemStats::getEnvironmentVariable ("PATH", {});
-        for (const auto& name : names)
-            for (const auto& dir : juce::StringArray::fromTokens (path, separator, {}))
-                if (const auto f = juce::File::isAbsolutePath (dir) ? juce::File (dir).getChildFile (name) : juce::File();
-                    f.existsAsFile())
-                    return f.getFullPathName();
-        return {};
-    }
 
     std::string tokensText (std::uint64_t in, std::uint64_t out)
     {

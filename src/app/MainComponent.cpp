@@ -1,4 +1,7 @@
 #include "app/MainComponent.h"
+
+#include "plugins/Presets.h"
+#include "soundmatch/SoundMatch.h"
 #include "claude/Prompt.h"
 #include "commands/SongFile.h"
 #include "common/BuildInfo.h"
@@ -106,6 +109,16 @@ MainComponent::MainComponent()
             supervisor->killHost();
     };
 
+    addAndMakeVisible (matchButton);
+    matchButton.setTooltip ("Find the Surge XT presets that sound most like an audio file (a stem or a loop of one synth part)");
+    matchButton.onClick = [this] {
+        chooser = std::make_unique<juce::FileChooser> ("A sound to match", songFolder(), "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc) {
+            if (fc.getResult().existsAsFile())
+                matchSound (fc.getResult());
+        });
+    };
+
     addAndMakeVisible (freezeButton);
     freezeButton.setTooltip ("Blocks the UI for 5 seconds, to check that PANIC and transport on the controller still work");
     freezeButton.onClick = [] { juce::Thread::sleep (5000); };
@@ -179,6 +192,7 @@ MainComponent::MainComponent()
         }
 
     claudePanel = std::make_unique<ClaudePanel> (static_cast<claude::SessionHost&> (*this), *settings);
+    soundMatcher = std::make_unique<SoundMatcher> (*settings);
     addAndMakeVisible (*claudePanel);
 
     setWantsKeyboardFocus (true);
@@ -458,6 +472,78 @@ void MainComponent::usePlugin (const juce::String& path)
         supervisor->setPlugin (path.toStdString());
 }
 
+void MainComponent::matchSound (const juce::File& audio)
+{
+    if (! soundMatcher->match (audio))
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Sound match", soundMatcher->problem());
+}
+
+void MainComponent::showMatches (const SoundMatcher::Reply& reply)
+{
+    if (! reply.result)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No match for " + reply.file.getFileName(), reply.error);
+        return;
+    }
+    const auto current = store.projected().synthPreset;
+    juce::PopupMenu menu;
+    menu.addSectionHeader (reply.file.getFileName() + ": " + juce::String::fromUTF8 (soundmatch::describeQuery (*reply.result).c_str()));
+    for (const auto& m : reply.result->matches)
+        menu.addItem (juce::String::fromUTF8 (soundmatch::menuLabel (m).c_str()), true, m.id == current, [this, m] {
+            edit (commands::SetSynthPreset { m.id }, "Synth: " + juce::String::fromUTF8 (m.name.c_str()));
+        });
+    if (! current.empty())
+    {
+        menu.addSeparator();
+        menu.addItem ("The plugin's own sound", [this] { edit (commands::SetSynthPreset { "" }, "Synth: the plugin's own sound"); });
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&matchButton));
+}
+
+juce::File MainComponent::patchesFolder() const
+{
+    if (const auto configured = settings->getValue ("surgePatchesFolder"); configured.isNotEmpty())
+        return juce::File (configured);
+#if JUCE_WINDOWS
+    return juce::File ("C:\\ProgramData\\Surge XT\\patches_factory");
+#elif JUCE_MAC
+    return juce::File ("/Library/Application Support/Surge XT/patches_factory");
+#else
+    return juce::File ("/usr/share/surge-xt/patches_factory");
+#endif
+}
+
+void MainComponent::syncSynthPreset()
+{
+    if (slot == nullptr)
+        return;
+    const auto& id = store.present().synthPreset;  // the present song: queued changes land at the bar
+    if (presetSent && *presetSent == id)
+        return;
+    presetSent = id;
+    std::string path;
+    if (! id.empty())
+    {
+        const auto file = soundmatch::presetFile (presets::pathFromUtf8 (patchesFolder().getFullPathName().toStdString()), id).u8string();
+        path.assign (file.begin(), file.end());
+    }
+    presetRequest = slot->requestPreset (path);
+}
+
+juce::String MainComponent::presetStatusText()
+{
+    const auto& id = store.present().synthPreset;
+    const juce::String name = id.empty() ? juce::String ("none (the plugin's own sound)") : juce::String::fromUTF8 (commands::presetName (id).c_str());
+    if (slot == nullptr || presetRequest == 0)
+        return name;
+    const auto status = slot->presetStatus();
+    if (status.done < presetRequest)
+        return name + " (loading...)";
+    if (! status.error.empty())
+        return name + " - couldn't load: " + juce::String::fromUTF8 (status.error.c_str());
+    return name;
+}
+
 juce::String MainComponent::pluginStatusText()
 {
     if (slot == nullptr)
@@ -491,7 +577,9 @@ juce::String MainComponent::pluginStatusText()
          << "Host render:     last " << juce::String (static_cast<int> (shm.lastRenderMicros.load())) << " us"
          << "   peak " << juce::String (static_cast<int> (shm.peakRenderMicros.load())) << " us"
          << "\nHost startup:    " << ms (s.startupMs) << "\n"
-         << "Host restarts:   " << juce::String (static_cast<juce::int64> (s.restarts));
+         << "Host restarts:   " << juce::String (static_cast<juce::int64> (s.restarts))
+         << "\nSynth preset:    " << presetStatusText()
+         << "\n" << soundMatcher->statusText();
     if (s.restarts > 0)
         text << "\nRecovery:        last " << ms (s.lastRecoveryMs) << "   worst " << ms (s.worstRecoveryMs)
              << "\n                 (" << juce::String (s.lastFailure) << ")";
@@ -558,7 +646,8 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
         auto row = std::make_unique<TrackRow> (
             [this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) { edit (c, label, key); },
             [this] (const std::string& file) { return clipStateFor (file); },
-            [this] (const std::string& trackId, int bar) { addClip (trackId, bar); });
+            [this] (const std::string& trackId, int bar) { addClip (trackId, bar); },
+            [this] (const std::string& file) { matchSound (songFolder().getChildFile (juce::String::fromUTF8 (file.c_str()))); });
         trackList.addAndMakeVisible (*row);
         trackRows.push_back (std::move (row));
     }
@@ -954,6 +1043,8 @@ void MainComponent::timerCallback()
         syncSong();
     }
     claudePanel->tick();
+    if (SoundMatcher::Reply reply; soundMatcher->poll (reply))
+        showMatches (reply);
     if (learning && juce::Time::getMillisecondCounterHiRes() > learning->until)
     {
         monitorLines.add ("Learning " + learning->what + ": timed out");
@@ -965,6 +1056,7 @@ void MainComponent::timerCallback()
         controllerHub.refresh();
     }
     syncSong();
+    syncSynthPreset();
     sendClipBank();
     for (auto& row : trackRows)
         row->refreshClipStates();
@@ -1050,7 +1142,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 6: Claude panel",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 7: sound match",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)
@@ -1107,6 +1199,8 @@ void MainComponent::resized()
     testNoteButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
     pluginRow.removeFromLeft (16);
     killHostButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
+    pluginRow.removeFromLeft (16);
+    matchButton.setBounds (pluginRow.removeFromLeft (160).reduced (0, 6));
     pluginRow.removeFromLeft (16);
     freezeButton.setBounds (pluginRow.removeFromLeft (170).reduced (0, 6));
 
