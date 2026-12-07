@@ -1,20 +1,24 @@
-# sound-match
+# Analysis sidecar
 
-Prototype: render Surge XT presets, embed them, and find the presets closest to an audio clip. A standalone Python tool, separate from the browser DAW, because Surge is native code the browser can't load.
+Python 3.11. Offline analysis for the live DAW; never runs in the live audio path. It will also make the Claude API calls for the app's Claude panel (see `docs/migration-plan.md`).
+
+## sound-match
+
+Prototype: render Surge XT presets, embed them, and find the presets closest to an audio clip. Runs offline only, never in the live audio path.
 
 **Status:** step 1 of 4, rendering presets headlessly, works. Embedding, querying and evaluation come next.
 
-## Setup
+### Setup
 
 ```bash
 ./setup.sh
 ```
 
-This fetches Surge XT at a pinned commit into `vendor/surge` (for its factory presets) and compiles **surgepy**, Surge's own Python bindings, into `.venv`. It needs git, cmake, a C++17 compiler and Python 3.11+, and takes about 10–20 minutes.
+This fetches Surge XT at a pinned commit into `vendor/surge` (for its factory presets) and compiles **surgepy**, Surge's own Python bindings, into `.venv`. It needs git, cmake, a C++17 compiler and Python 3.11 (set `PYTHON=` to point at a different 3.11 interpreter), and takes about 10–20 minutes.
 
 Surge XT is GPL-3. Using it as a local tool is fine; shipping it inside the DAW would require the DAW to be GPL-compatible.
 
-## Render presets
+### Render presets
 
 ```bash
 .venv/bin/python -m sound_match.render --out renders/test "Basses/Bass 1.fxp" "Pads/Alias Pornography.fxp"
@@ -31,13 +35,13 @@ Patch paths are relative to Surge's `patches_factory` folder (override with `--p
 
 Rendering takes about 15 ms per note; the pitch measurement takes about 0.4 s.
 
-## Tests
+### Tests
 
 ```bash
 .venv/bin/python -m pytest
 ```
 
-## What step 1 showed
+### What step 1 showed
 
 - surgepy renders without a display or sound card, and is fast.
 - Some presets are deterministic (same samples every time); others, like most pads, use random detune and phase, so two renders differ sample by sample while sounding the same. The matcher must compare tone, not waveforms, and the evaluation should measure how far two renders of one preset drift apart.

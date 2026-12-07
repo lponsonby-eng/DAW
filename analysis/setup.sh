@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds surgepy (Surge XT's Python bindings) into ./.venv and fetches the
 # Surge source, whose factory presets the renderer uses. Takes ~10-20 min.
-# Needs: git, cmake, a C++17 compiler, python3 with venv.
+# Needs: git, cmake, a C++17 compiler, Python 3.11 with venv.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -16,7 +16,9 @@ git -C vendor/surge fetch -q --depth 1 origin "$SURGE_COMMIT"
 git -C vendor/surge checkout -q "$SURGE_COMMIT"
 git -C vendor/surge submodule update -q --init --recursive --depth 1
 
-[ -d .venv ] || python3 -m venv .venv
+PYTHON="${PYTHON:-python3.11}"
+"$PYTHON" -c 'import sys; assert sys.version_info[:2] == (3, 11), f"Python 3.11 required, got {sys.version}"'
+[ -d .venv ] || "$PYTHON" -m venv .venv
 .venv/bin/pip install -q --upgrade pip wheel
 CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL:-4}" .venv/bin/pip install ./vendor/surge/src/surge-python
 .venv/bin/pip install -r requirements.txt

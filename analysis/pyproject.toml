@@ -1,0 +1,9 @@
+[project]
+name = "livedaw-analysis"
+version = "0.1.0"
+description = "Offline analysis sidecar for the live DAW"
+requires-python = "==3.11.*"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
