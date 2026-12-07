@@ -58,7 +58,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         phase -= std::floor (phase);
 
         for (int ch = 0; ch < numChannels; ++ch)
-            output[ch][i] = sample;
+            if (output[ch] != nullptr)  // the driver may pass null for inactive channels
+                output[ch][i] = sample;
     }
 
     if (gain == 0.0f)

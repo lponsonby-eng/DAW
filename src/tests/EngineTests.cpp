@@ -168,3 +168,17 @@ TEST_CASE ("engine never allocates or locks on the audio thread", "[engine][real
     INFO ("allocations " << v.allocations << ", deallocations " << v.deallocations << ", locks " << v.locks);
     REQUIRE_FALSE (v.any());
 }
+
+TEST_CASE ("engine skips null output channels and copes with none", "[engine]")
+{
+    PreparedEngine e;
+    e.setToneEnabled (true);
+    std::vector<float> right (256, 0.0f);
+    std::array<float*, 2> channels { nullptr, right.data() };
+    for (int b = 0; b < 4; ++b)
+        e.process (channels.data(), 2, 256);
+    CHECK (peak (right) > 0.05f);
+
+    e.process (nullptr, 0, 256);  // a device with no outputs open
+    CHECK (e.stats().blocks == 5);
+}
