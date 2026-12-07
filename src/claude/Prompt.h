@@ -1,0 +1,23 @@
+#pragma once
+
+#include "commands/Song.h"
+
+#include <string>
+#include <vector>
+
+namespace livedaw::claude
+{
+/** The system prompt: fixed, so it stays in the prompt cache. */
+const std::string& systemPrompt();
+
+struct SongContext
+{
+    bool playing = false;
+    int bar = 0;                          // the bar playing now, 1-based; 0 when stopped
+    bool editsWaitForBar = true;          // the app's "Edits wait for the next bar"
+    std::vector<std::string> audioFiles;  // usable files, relative to the song's folder
+};
+
+/** The song as Claude sees it, sent with every message (inside <song_state>). */
+std::string describeSong (const commands::Song& song, const SongContext& context);
+}

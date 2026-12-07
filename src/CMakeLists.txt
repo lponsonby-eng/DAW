@@ -1,6 +1,9 @@
 # --- Core: plain C++20, no JUCE, so it is quick to build and easy to test.
 # Engine, commands and other real-time code will live here as phases land.
 add_library(livedaw_core STATIC
+    claude/LocalSocket.cpp
+    claude/Prompt.cpp
+    claude/SidecarClient.cpp
     clips/ClipLoader.cpp
     commands/CommandStore.cpp
     commands/Song.cpp
@@ -25,6 +28,9 @@ add_library(livedaw_core STATIC
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
 target_link_libraries(livedaw_core PUBLIC Threads::Threads nlohmann_json::nlohmann_json)
+if(WIN32)
+    target_link_libraries(livedaw_core PUBLIC ws2_32)  # the local socket to the Claude sidecar
+endif()
 target_compile_definitions(livedaw_core PRIVATE
     LIVEDAW_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -110,7 +116,9 @@ if(LIVEDAW_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:LiveDAWPluginHost> $<TARGET_FILE_DIR:LiveDAW>
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/songs $<TARGET_FILE_DIR:LiveDAW>/songs
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/controllers $<TARGET_FILE_DIR:LiveDAW>/controllers
-        COMMENT "Copying the plugin host, example songs and controller mappings next to the app")
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/sidecar/claude_sidecar $<TARGET_FILE_DIR:LiveDAW>/sidecar/claude_sidecar
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_SOURCE_DIR}/sidecar/run.py ${PROJECT_SOURCE_DIR}/sidecar/requirements.txt $<TARGET_FILE_DIR:LiveDAW>/sidecar
+        COMMENT "Copying the plugin host, example songs, controller mappings and the Claude sidecar next to the app")
 endif()
 
 # --- Unit tests.
@@ -141,12 +149,20 @@ if(LIVEDAW_BUILD_TESTS)
         tests/LearnTests.cpp
         tests/SongFileTests.cpp
         tests/SnapshotExchangeTests.cpp
-        tests/SongSyncTests.cpp)
+        tests/SongSyncTests.cpp
+        tests/PromptTests.cpp
+        tests/SidecarClientTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)
     target_compile_definitions(livedaw_tests PRIVATE
         LIVEDAW_IPC_PEER="$<TARGET_FILE:livedaw_ipc_peer>"
         LIVEDAW_SONGS_DIR="${PROJECT_SOURCE_DIR}/songs"
-        LIVEDAW_CONTROLLERS_DIR="${PROJECT_SOURCE_DIR}/controllers")
+        LIVEDAW_CONTROLLERS_DIR="${PROJECT_SOURCE_DIR}/controllers"
+        LIVEDAW_SIDECAR_DIR="${PROJECT_SOURCE_DIR}/sidecar")
+    # End-to-end tests against the real Claude sidecar in scripted mode (no API calls), if Python 3.11+ is here.
+    find_package(Python3 3.11 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_PYTHON="${Python3_EXECUTABLE}")
+    endif()
     add_dependencies(livedaw_tests livedaw_ipc_peer)
     if(LIVEDAW_BUILD_APP)
         # End-to-end tests against the real host process.

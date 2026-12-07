@@ -1,0 +1,103 @@
+#include "claude/Prompt.h"
+
+#include <cmath>
+#include <cstdio>
+
+namespace livedaw::claude
+{
+using namespace commands;
+
+const std::string& systemPrompt()
+{
+    static const std::string prompt =
+        R"(You are Claude, built into a live-performance DAW. The musician talks to you while they play, and you change the song with the tools you have.
+
+How the song works:
+- Drum tracks play a one-bar loop of 16 steps (16th notes). Beats start on steps 1, 5, 9 and 13; step 1 is the downbeat. Their instruments are the built-in kick, snare and hat.
+- Audio tracks play audio files (stems, loops, one-shots) from the song's folder, placed on bars. Bar 1 is the first bar after play. A clip can loop every N bars. Audio plays at its own speed: tempo changes don't stretch it. You can only use the files listed in the song state.
+- You cannot load plugins, record, or design new sounds yet; say so if asked, and offer the closest thing you can do.
+- Volume and master volume are linear gain from 0 to 1. Pan runs from -1 (left) to 1 (right).
+- You cannot hear the audio. Work from the song state you are given.
+
+How to work:
+- Every message includes the current song state. Use the track ids exactly as listed.
+- While the song is playing, your edits usually wait and land together on the next bar line, so the music never glitches; otherwise they apply at once. Each tool result tells you which. The musician can undo all the edits that landed together with one press of Undo.
+- Make every change needed in one go, calling several tools in the same turn where you can, so they land together.
+- If a request is ambiguous ("every 4th beat"), pick the most musical reading, do it, and say in a few words which reading you chose, so the musician can correct you.
+- Leave anything the musician did not ask about alone.
+- The musician is performing: reply in one or two short sentences, plain text, no lists or markdown. Describe what changed, not how you did it.)";
+    return prompt;
+}
+
+namespace
+{
+    std::string fixed (double v, int decimals)
+    {
+        char buf[32];
+        std::snprintf (buf, sizeof buf, "%.*f", decimals, v);
+        return buf;
+    }
+
+    std::string bpmText (double bpm)
+    {
+        return std::abs (bpm - std::round (bpm)) < 0.005 ? fixed (bpm, 0) : fixed (bpm, 2);
+    }
+
+    std::string pattern (const Pattern& steps)
+    {
+        std::string out;
+        for (std::size_t i = 0; i < steps.size(); ++i)
+            if (steps[i])
+                out += (out.empty() ? "" : " ") + std::to_string (i + 1);
+        return out.empty() ? "empty" : out;
+    }
+
+    std::string clips (const std::vector<Clip>& list)
+    {
+        if (list.empty())
+            return "no clips";
+        std::string out;
+        for (const auto& c : list)
+        {
+            if (! out.empty())
+                out += "; ";
+            out += "bar " + std::to_string (c.bar) + ": " + c.file;
+            if (c.loopBars > 0)
+                out += " looping every " + std::to_string (c.loopBars) + (c.loopBars == 1 ? " bar" : " bars");
+        }
+        return out;
+    }
+}
+
+std::string describeSong (const Song& song, const SongContext& context)
+{
+    std::string transport = context.playing ? "playing, bar " + std::to_string (context.bar) : std::string ("stopped");
+    if (context.playing)
+        transport += context.editsWaitForBar ? " (edits wait for the next bar)" : " (edits apply at once)";
+
+    std::string out = "Song: \"" + song.title + "\"\n";
+    out += "Transport: " + transport + ", " + bpmText (song.bpm) + " BPM, metronome " + (song.metronome ? "on" : "off")
+         + ", master volume " + fixed (song.masterVolume, 2) + "\n";
+    out += "Tracks (id: name, type, volume, pan, flags, what plays):\n";
+    for (const auto& t : song.tracks)
+    {
+        std::string flags;
+        if (t.mute) flags += "muted";
+        if (t.solo) flags += std::string (flags.empty() ? "" : " ") + "soloed";
+        if (flags.empty()) flags = "-";
+        out += "- " + t.id + ": \"" + t.name + "\", ";
+        out += t.type == TrackType::drum ? "drum " + std::string (toString (t.instrument)) : std::string ("audio");
+        out += ", vol " + fixed (t.volume, 2) + ", pan " + fixed (t.pan, 2) + ", " + flags + ", ";
+        out += t.type == TrackType::drum ? "steps " + pattern (t.steps) : clips (t.clips);
+        out += "\n";
+    }
+    if (song.tracks.empty())
+        out += "- (no tracks)\n";
+    out += "Audio files in the song's folder: ";
+    if (context.audioFiles.empty())
+        out += "none";
+    for (std::size_t i = 0; i < context.audioFiles.size(); ++i)
+        out += (i ? ", " : "") + context.audioFiles[i];
+    return out;
+}
+}
