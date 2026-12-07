@@ -442,6 +442,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
     if (barStartPending || tick >= barTicks)
     {
         songBar = barStartPending ? 1 : songBar + 1;
+        currentBarNow.store (songBar, std::memory_order_relaxed);
         tick = barStartPending ? 0 : tick - barTicks;  // keep the remainder: no drift
         barStartPending = false;
         songExchange.applyPendingBar();  // queued edits land on this exact sample

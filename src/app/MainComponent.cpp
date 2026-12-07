@@ -1,4 +1,5 @@
 #include "app/MainComponent.h"
+#include "claude/Prompt.h"
 #include "commands/SongFile.h"
 #include "common/BuildInfo.h"
 
@@ -177,8 +178,11 @@ MainComponent::MainComponent()
             child->setMouseClickGrabsKeyboardFocus (false);
         }
 
+    claudePanel = std::make_unique<ClaudePanel> (static_cast<claude::SessionHost&> (*this), *settings);
+    addAndMakeVisible (*claudePanel);
+
     setWantsKeyboardFocus (true);
-    setSize (1280, 820);
+    setSize (1700, 820);
 
     // The last song, if it's still there; otherwise a new one.
     if (const juce::File last (settings->getValue ("songFile")); last.existsAsFile())
@@ -806,12 +810,70 @@ void MainComponent::redo()
     syncSong();
 }
 
+// --- The Claude panel's host -------------------------------------------------------------------
+
+std::vector<std::string> MainComponent::audioFilesInSongFolder() const
+{
+    // Clip paths are relative to the saved song's folder; an unsaved song has none to offer.
+    std::vector<std::string> files;
+    if (songFile == juce::File())
+        return files;
+    const auto folder = songFile.getParentDirectory();
+    for (const auto& entry : juce::RangedDirectoryIterator (folder, true, "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3", juce::File::findFiles))
+    {
+        const auto relative = entry.getFile().getRelativePathFrom (folder).replaceCharacter ('\\', '/').toStdString();
+        if (commands::isSafeClipPath (relative))
+            files.push_back (relative);
+        if (files.size() >= 200)
+            break;
+    }
+    std::sort (files.begin(), files.end());
+    return files;
+}
+
+std::string MainComponent::songState()
+{
+    claude::SongContext context;
+    context.playing = engine.isPlaying();
+    context.bar = engine.currentBar();
+    context.editsWaitForBar = waitForBarToggle.getToggleState();
+    context.audioFiles = audioFilesInSongFolder();
+    return claude::describeSong (store.projected(), context);
+}
+
+std::string MainComponent::applyEdit (const std::vector<commands::Command>& commands, const std::string& label)
+{
+    std::string note;
+    if (waitForBarToggle.getToggleState() && engine.isPlaying())
+    {
+        store.enqueue (commands, label);
+        note = "Queued for the next bar.";
+    }
+    else
+    {
+        note = store.commit (commands, label) ? "Applied." : "No change: it was already like that.";
+    }
+    syncSong();
+    updateWantedClips();
+    return note;
+}
+
+std::string MainComponent::undoLatest()
+{
+    const auto label = store.undoLatest();
+    syncSong();
+    updateWantedClips();
+    return label ? "Undid: " + *label + "." : "Nothing to undo.";
+}
+
 // --- UI -----------------------------------------------------------------------------------------
 
 void MainComponent::panic()
 {
     engine.panic();
     while (store.cancelLastPending()) {}  // nothing queued lands after a PANIC
+    if (claudePanel != nullptr)
+        claudePanel->panic();  // nor anything Claude was about to do
     syncSong();
     toneButton.setToggleState (false, juce::dontSendNotification);
 }
@@ -883,6 +945,15 @@ void MainComponent::refreshStatus()
 void MainComponent::timerCallback()
 {
     controllerHub.drain ([this] (const ControllerHub::Event& e) { handleControl (e); });
+    // A PANIC from a controller went straight to the engine; do the rest of PANIC here.
+    if (const auto panics = engine.stats().panics; panics != panicsSeen)
+    {
+        panicsSeen = panics;
+        while (store.cancelLastPending()) {}
+        claudePanel->panic();
+        syncSong();
+    }
+    claudePanel->tick();
     if (learning && juce::Time::getMillisecondCounterHiRes() > learning->until)
     {
         monitorLines.add ("Learning " + learning->what + ": timed out");
@@ -979,7 +1050,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 5: controllers",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 6: Claude panel",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)
@@ -1003,6 +1074,10 @@ void MainComponent::resized()
 {
     auto area = getLocalBounds().reduced (24);
     area.removeFromTop (64);
+
+    // Far right: the Claude panel.
+    claudePanel->setBounds (area.removeFromRight (400));
+    area.removeFromRight (24);
 
     // Right column: status, stats and plugin panels.
     auto right = area.removeFromRight (420);

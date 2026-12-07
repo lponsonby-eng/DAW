@@ -20,7 +20,7 @@ or set `ANTHROPIC_API_KEY` in the environment instead. The app never asks for a 
 
 ## Scripted mode (no API calls)
 
-`--script replies.json` plays back canned replies instead of calling Claude, for tests and rehearsals. The format is described in `claude_sidecar/scripted.py`. The app uses it when the setting `claudeScript` names a file.
+`--script replies.json` plays back canned replies instead of calling Claude, for tests and rehearsals. The format is described in `claude_sidecar/scripted.py`. The app uses it when the setting `claudeScript` names a file; `examples/rehearsal.json` goes with the manual test `docs/tests/phase6-claude-panel.md`.
 
 ## Tests
 

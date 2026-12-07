@@ -1,0 +1,31 @@
+{
+  "replies": [
+    {
+      "content": [
+        { "type": "text", "text": "Taking the 16th hats out and the snare down a bit." },
+        { "type": "tool_use", "id": "toolu_r1", "name": "set_pattern", "input": { "track_id": "hat-16ths", "steps": [], "mode": "replace" } },
+        { "type": "tool_use", "id": "toolu_r2", "name": "set_track_mix", "input": { "track_id": "clap", "volume": 0.35 } }
+      ],
+      "stop_reason": "tool_use",
+      "usage": { "input_tokens": 1200, "output_tokens": 90 }
+    },
+    {
+      "content": [ { "type": "text", "text": "The 16th hats are out and the snare is quieter, from the next bar." } ],
+      "stop_reason": "end_turn",
+      "usage": { "input_tokens": 1350, "output_tokens": 20 }
+    },
+    {
+      "delay": 30,
+      "content": [ { "type": "text", "text": "This reply is slow on purpose, so you can press Stop." } ],
+      "stop_reason": "end_turn"
+    },
+    {
+      "delay": 30,
+      "content": [ { "type": "tool_use", "id": "toolu_r3", "name": "set_tempo", "input": { "bpm": 200 } } ],
+      "stop_reason": "tool_use"
+    },
+    {
+      "error": { "kind": "auth", "message": "Claude can't sign in. Run `ant auth login` (or set ANTHROPIC_API_KEY) where the app was started, then send again." }
+    }
+  ]
+}

@@ -80,6 +80,7 @@ if(LIVEDAW_BUILD_APP)
 
     target_sources(LiveDAW PRIVATE
         app/Main.cpp
+        app/ClaudePanel.cpp
         app/ControllerHub.cpp
         app/MainComponent.cpp
         app/TrackRow.cpp

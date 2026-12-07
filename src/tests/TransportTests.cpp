@@ -199,3 +199,21 @@ TEST_CASE ("transport and song changes are real-time safe", "[transport][realtim
     CHECK_FALSE (test::realtimeViolations().any());
     CHECK (rig.barCount() >= 9);  // about 20 s at 100-140 BPM
 }
+
+TEST_CASE ("the current bar counts from 1 at play, as clip bars do, and is 0 when stopped", "[transport]")
+{
+    Rig rig;
+    rig.publishNow (metronomeSong (120.0, false));  // 2 s a bar at 120 BPM
+    CHECK (rig.currentBar() == 0);
+    rig.play();
+    rig.render (1024, 1024);
+    CHECK (rig.currentBar() == 1);
+    rig.render (96000, 1024);
+    CHECK (rig.currentBar() == 2);
+    rig.stop();
+    rig.render (1024, 1024);
+    CHECK (rig.currentBar() == 0);
+    rig.play();
+    rig.render (1024, 1024);
+    CHECK (rig.currentBar() == 1);
+}

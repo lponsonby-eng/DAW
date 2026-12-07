@@ -12,7 +12,7 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 SIGN_IN_HELP = (
     "Claude can't sign in. Run `ant auth login` (or set ANTHROPIC_API_KEY) "
-    "where the app was started, then press Retry."
+    "where the app was started, then send again."
 )
 
 

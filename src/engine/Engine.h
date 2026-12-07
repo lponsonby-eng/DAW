@@ -74,6 +74,8 @@ public:
     bool isPlaying() const noexcept { return playingNow.load(); }
     /** Bar lines passed since the app started (the first bar of each play counts). */
     std::uint64_t barCount() const noexcept { return barsPassed.load(); }
+    /** The bar playing now, counted from 1 at play (clip bars use the same numbers); 0 when stopped. */
+    int currentBar() const noexcept { return playingNow.load() ? currentBarNow.load (std::memory_order_relaxed) : 0; }
     /** Beats into the current bar, for display. */
     double beatInBar() const noexcept;
 
@@ -120,6 +122,7 @@ private:
     std::atomic<int> transportRequest { requestNone };
     std::atomic<bool> playingNow { false };
     std::atomic<std::uint64_t> barsPassed { 0 };
+    std::atomic<int> currentBarNow { 0 };
     std::atomic<std::uint64_t> beatInBarBits { 0 };  // double, for the UI
     PluginSlot* pluginSlot = nullptr;
 

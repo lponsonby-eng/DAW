@@ -4,6 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "app/AudioHost.h"
+#include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
 #include "app/TrackRow.h"
 #include "clips/AudioFileDecoder.h"
@@ -21,7 +22,8 @@ namespace livedaw
     command store (/src/commands). */
 class MainComponent final : public juce::Component,
                             private juce::Timer,
-                            private juce::ChangeListener
+                            private juce::ChangeListener,
+                            private claude::SessionHost
 {
 public:
     MainComponent();
@@ -74,6 +76,13 @@ private:
     void copyClipsTo (const juce::File& newFolder);
     void undo();
     void redo();
+
+    // What the Claude panel's tool loop needs: the same edit path as the UI.
+    std::string songState() override;
+    commands::Song projectedSong() override { return store.projected(); }
+    std::string applyEdit (const std::vector<commands::Command>&, const std::string& label) override;
+    std::string undoLatest() override;
+    std::vector<std::string> audioFilesInSongFolder() const;
 
     std::unique_ptr<juce::PropertiesFile> settings;
     std::unique_ptr<PluginSlot> slot;  // null if shared memory couldn't be set up
@@ -134,6 +143,9 @@ private:
         double until;  // ms counter
     };
     std::optional<Learning> learning;
+
+    std::unique_ptr<ClaudePanel> claudePanel;  // after the store and settings it uses
+    std::uint64_t panicsSeen = 0;
 
     bool mutedShown = false;
     bool testNoteHeld = false;

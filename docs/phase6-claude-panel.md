@@ -60,9 +60,9 @@ Ported from the prototype's `session.ts`, with its tests:
 ## The panel
 
 A strip on the right of the main window:
-- the conversation: your messages, Claude's replies as they stream, and one line per change ("✓ Kick pattern: queued for the next bar", "✗ set_tempo: bpm must be 40–300");
+- the conversation: your messages, Claude's replies as they stream, and one line per change ("✓ Kick pattern: queued for the next bar", "✗ set_tempo: bpm must be 40–240");
 - a text box (Enter sends), **Stop** (cancels the request; changes already made stay, and Undo takes them back) and **New conversation**;
-- status: starting, ready, thinking, or what's wrong ("Claude can't sign in: run `ant auth login` or set ANTHROPIC_API_KEY, then press Retry");
+- status: starting, ready, thinking, or what's wrong ("Claude can't sign in: run `ant auth login` or set ANTHROPIC_API_KEY, then send again");
 - tokens used this session, so the cost is visible.
 
 The sidecar starts when the panel is first used, not when the app opens. If it dies, the panel says so, and the next message starts it again. The song is never affected.

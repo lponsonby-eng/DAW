@@ -1,6 +1,6 @@
 # Migration plan: browser prototype → native live DAW
 
-Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows; phase 3 built (design: `docs/phase3-commands.md`), manual script to run; phase 4 built (patterns, mixer, song files, audio clips and stems; design: `docs/phase4-sequencer-songs.md`), manual script `docs/tests/phase4-song.md` to run; phase 5 built (controllers; design: `docs/phase5-controllers.md`), manual script `docs/tests/phase5-mpk-mini-plus.md` to run. Each phase below is a handful of small commits, and each ends with something you can run or test.
+Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows; phase 3 built (design: `docs/phase3-commands.md`), manual script to run; phase 4 built (patterns, mixer, song files, audio clips and stems; design: `docs/phase4-sequencer-songs.md`), manual script `docs/tests/phase4-song.md` to run; phase 5 built (controllers; design: `docs/phase5-controllers.md`), manual script `docs/tests/phase5-mpk-mini-plus.md` to run; phase 6 built (the Claude panel; design: `docs/phase6-claude-panel.md`), manual script `docs/tests/phase6-claude-panel.md` to run (part 1 makes no API calls). Each phase below is a handful of small commits, and each ends with something you can run or test.
 
 ## Why change
 
@@ -92,7 +92,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Load mappings for your two controllers; PANIC on both; transport and mixer controls.
 - Tests: mapping unit tests; manual script per controller.
 
-**Phase 6: Claude panel**
+**Phase 6: Claude panel** — built; Claude calls go through the Python sidecar in `/sidecar`; manual script `docs/tests/phase6-claude-panel.md` to run
 - Text first (voice later). Claude calls go out on a background thread; every tool call becomes a command and goes through phase 3's validation and undo.
 - Tests: tool loop against a scripted fake Claude (as in the prototype); manual script "ask for a change during playback, it lands on the next bar, one undo reverts it".
 
