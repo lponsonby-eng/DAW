@@ -1,8 +1,11 @@
 name: CI
 
-# Manual only: run from the Actions tab with "Run workflow".
-# Automatic runs on every push used up the private repo's Actions minutes.
+# On every push to main and every pull request; also by hand from the Actions tab.
+# The repository is public, so GitHub's standard runners don't use up Actions minutes.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:
