@@ -138,6 +138,11 @@ MainComponent::MainComponent()
 
     addAndMakeVisible (playButton);
     playButton.onClick = [this] { togglePlay(); };
+    addAndMakeVisible (recordButton);
+    recordButton.setTooltip ("Record what you play on the keys into the synth track's pattern, quantised to 16ths. "
+                             "From stop: one bar of count-in first. Press again (or Stop) to end the take; one Undo takes it out.");
+    recordButton.setWantsKeyboardFocus (false);
+    recordButton.onClick = [this] { toggleRecord(); };
 
     addAndMakeVisible (tempoSlider);
     tempoSlider.setRange (commands::minBpm, commands::maxBpm, 0.1);
@@ -944,6 +949,113 @@ void MainComponent::togglePlay()
         engine.play();
 }
 
+void MainComponent::toggleRecord()
+{
+    if (take != nullptr)
+        endTake (false);
+    else
+        startTake();
+}
+
+void MainComponent::startTake()
+{
+    store.beginTake();
+    auto projected = store.projected();
+    const auto* track = projected.synthTrack();
+    if (track == nullptr)
+    {
+        commands::Track t;
+        t.type = commands::TrackType::synth;
+        t.name = "Synth";
+        t.id = commands::uniqueTrackId (projected, "synth");
+        t.volume = 0.8f;
+        t.bars = 1;
+        store.dispatchInTake (commands::AddTrack { t }, "Record take (0 notes)");
+        syncSong();
+        projected = store.projected();
+        track = projected.synthTrack();
+        if (track == nullptr)
+        {
+            store.endTake();
+            return;
+        }
+    }
+    takeTrackId = track->id;
+    take = std::make_unique<commands::NoteRecorder> (track->notes, track->bars);
+    takeVersion = store.version();
+    takeSawPlaying = false;
+    takeLastPosition = 0.0;
+
+    // What the musician hears is late by the output latency, and the plugin's own block.
+    int latency = 0;
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        latency = device->getOutputLatencyInSamples() + 2 * device->getCurrentBufferSizeSamples();
+    engine.setRecordLatency (latency);
+    commands::KeyStamp stale;
+    while (engine.popKeyStamp (stale)) {}
+    engine.setRecording (true);
+    if (! engine.isPlaying())
+        engine.playWithCountIn();
+}
+
+void MainComponent::endTake (bool dropHeld)
+{
+    if (take == nullptr)
+        return;
+    pollTake();  // keys already played
+    if (take == nullptr)
+        return;
+    if (dropHeld)
+        take->dropHeld();
+    else if (take->finish (engine.isPlaying() ? engine.recordPosition() : takeLastPosition))
+        applyTake();
+    engine.setRecording (false);
+    store.endTake();
+    take.reset();
+    syncSong();
+}
+
+void MainComponent::applyTake()
+{
+    const int n = take->recorded();
+    store.dispatchInTake (commands::SetNotes { takeTrackId, take->bars(), take->notes() },
+                          "Record take (" + std::to_string (n) + (n == 1 ? " note)" : " notes)"));
+    takeVersion = store.version();
+    syncSong();
+}
+
+void MainComponent::pollTake()
+{
+    if (take == nullptr)
+        return;
+    // Another edit changed the pattern (the editor, Claude, an undo): record on top of it.
+    if (store.version() != takeVersion)
+    {
+        takeVersion = store.version();
+        const auto* track = store.present().findTrack (takeTrackId);
+        if (track == nullptr || track->type != commands::TrackType::synth)
+        {
+            engine.setRecording (false);  // the track went: the take ends, keeping what it recorded
+            store.endTake();
+            take.reset();
+            return;
+        }
+        if (track->notes != take->notes() || track->bars != take->bars())
+            take->setPattern (track->notes, track->bars);
+    }
+    commands::KeyStamp k;
+    bool changed = false;
+    while (engine.popKeyStamp (k))
+        changed = take->add (k) || changed;
+    if (changed)
+        applyTake();
+    if (engine.isPlaying())
+    {
+        takeSawPlaying = true;
+        takeLastPosition = engine.recordPosition();
+    }
+}
+
 void MainComponent::undo()
 {
     store.undo();
@@ -1036,6 +1148,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         togglePlay();
         return true;
     }
+    if (key == juce::KeyPress ('r') || key == juce::KeyPress ('R'))
+    {
+        toggleRecord();
+        return true;
+    }
     const auto cmd = juce::ModifierKeys::commandModifier;
     if (key == juce::KeyPress ('s', cmd, 0))
     {
@@ -1099,7 +1216,17 @@ void MainComponent::timerCallback()
         claudePanel->panic();
         syncSong();
     }
+    if (take != nullptr)
+    {
+        if (engine.isMuted())
+            endTake (true);  // PANIC: finished notes stay, held ones go
+        else if (takeSawPlaying && ! engine.isPlaying())
+            endTake (false);  // stopped
+        else
+            pollTake();
+    }
     claudePanel->tick();
+
     if (SoundMatcher::Reply reply; soundMatcher->poll (reply))
         showMatches (reply);
     if (learning && juce::Time::getMillisecondCounterHiRes() > learning->until)
@@ -1142,9 +1269,21 @@ void MainComponent::timerCallback()
         if (const auto loading = clipLoader.loadingCount(); loading > 0)
             song << ", loading " << loading;
     }
+    const bool countingIn = take != nullptr && (engine.isCountingIn() || ! takeSawPlaying);
+    recordButton.setColour (juce::TextButton::buttonColourId,
+                            take == nullptr ? getLookAndFeel().findColour (juce::TextButton::buttonColourId)
+                            : countingIn    ? juce::Colour (0xffd08a2a)
+                                            : juce::Colour (0xffc8322c));
+    if (take != nullptr)
+    {
+        song << "\n" << (countingIn ? juce::String ("Count-in... then recording") : juce::String ("Recording take: ") + juce::String (take->recorded())
+                                                                                     + (take->recorded() == 1 ? " note" : " notes"));
+        if (take->dropped() > 0)
+            song << ", " << take->dropped() << " didn't fit (256 notes at most)";
+    }
     songLabel.setText (song, juce::dontSendNotification);
     playButton.setButtonText (engine.isPlaying() ? "Stop  (Space)" : "Play  (Space)");
-    const int playhead = engine.isPlaying() ? static_cast<int> (engine.beatInBar() * commands::stepsPerBeat) : -1;
+    const int playhead = engine.isPlaying() && ! engine.isCountingIn() ? static_cast<int> (engine.beatInBar() * commands::stepsPerBeat) : -1;
     const int bar = engine.currentBar();
     for (auto& row : trackRows)
         row->setPlayhead (playhead, bar);
@@ -1272,9 +1411,11 @@ void MainComponent::resized()
 
     area.removeFromTop (12);
     auto transportRow = area.removeFromTop (48);
-    playButton.setBounds (transportRow.removeFromLeft (160).reduced (0, 6));
+    playButton.setBounds (transportRow.removeFromLeft (124).reduced (0, 6));
+    transportRow.removeFromLeft (6);
+    recordButton.setBounds (transportRow.removeFromLeft (110).reduced (0, 6));
     transportRow.removeFromLeft (70);
-    tempoSlider.setBounds (transportRow.removeFromLeft (300));
+    tempoSlider.setBounds (transportRow.removeFromLeft (236));
     transportRow.removeFromLeft (16);
     metronomeButton.setBounds (transportRow.removeFromLeft (120).reduced (0, 6));
 

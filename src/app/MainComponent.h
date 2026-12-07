@@ -12,6 +12,7 @@
 #include "clips/AudioFileDecoder.h"
 #include "clips/ClipLoader.h"
 #include "commands/CommandStore.h"
+#include "commands/NoteRecorder.h"
 #include "commands/SongSync.h"
 #include "engine/Engine.h"
 #include "plugins/HostSupervisor.h"
@@ -68,6 +69,12 @@ private:
     void syncSong();
     void refreshSongControls();
     void togglePlay();
+    // Recording takes from the keys (phase 10).
+    void toggleRecord();
+    void startTake();
+    void endTake (bool dropHeld);
+    void pollTake();
+    void applyTake();
     void rebuildTrackRows (const commands::Song&);
     void newSong();
     void openSong();
@@ -137,6 +144,12 @@ private:
     juce::Label songTitleLabel;
     juce::TextButton addAudioButton { "Add audio track..." };
     juce::TextButton addSynthButton { "Add synth track" };
+    juce::TextButton recordButton { "Record  (R)" };
+    std::unique_ptr<commands::NoteRecorder> take;  // while recording
+    std::string takeTrackId;
+    bool takeSawPlaying = false;
+    double takeLastPosition = 0.0;
+    std::uint64_t takeVersion = 0;  // the store's version when the take last looked
     std::unique_ptr<NoteEditorWindow> noteWindow;
     std::string noteTrackId;  // the synth track the note editor shows
     int noteTrackBars = 1;
