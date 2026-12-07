@@ -49,6 +49,18 @@
       "mute": false,
       "solo": false,
       "steps": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    },
+    {
+      "id": "bass",
+      "name": "Bass loop",
+      "type": "audio",
+      "volume": 0.7,
+      "pan": 0,
+      "mute": false,
+      "solo": false,
+      "clips": [
+        { "file": "audio/bass-loop.wav", "bar": 1, "loopBars": 1 }
+      ]
     }
   ]
 }
