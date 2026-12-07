@@ -1,6 +1,6 @@
 # Migration plan: browser prototype → native live DAW
 
-Status: **draft for review**. Nothing here has been built yet. Each phase below is a handful of small commits, and each ends with something you can run or test.
+Status: **agreed 2026-12-07**; phase 0 in progress. Each phase below is a handful of small commits, and each ends with something you can run or test.
 
 ## Why change
 
@@ -101,14 +101,14 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - The app asks the sidecar over a local socket on a background thread; results become commands, such as "load this preset".
 - Tests: Python tests and evaluation; manual script for the round trip.
 
-## Decisions needed before phase 0
+## Decisions (agreed 2026-12-07)
 
-1. **JUCE licence.** JUCE 8 is AGPLv3 or a paid commercial licence. AGPL is fine for personal use, but if you ever distribute the app, its source must be AGPL-compatible.
-2. **Plugin formats.** VST3 only (simplest, and Surge XT ships it) or CLAP as well?
-3. **Your two controllers.** Make and model, so phase 5 can map them and put PANIC somewhere you can't hit by accident.
-4. **How the C++ app talks to Claude.** There's no official Anthropic C++ SDK. Either the C++ app calls the HTTP API directly from a background thread, or the Python sidecar makes the calls with the official Python SDK and the app sends it requests over the local socket. I recommend the sidecar: it uses the supported SDK, keeps network code out of the performance app, and the sidecar exists anyway.
-5. **Keep the prototype** in `/prototype/web/` or move it to a branch.
-6. **Song format scope** for phase 4: patterns only (like the prototype), or audio clips and stems as well?
+1. **JUCE licence: free (AGPLv3).** Fine for personal use. If the app is ever distributed, its source must be released under an AGPL-compatible licence, or a commercial JUCE licence bought first.
+2. **Plugin formats: VST3 and CLAP.** JUCE hosts VST3 itself; it doesn't host CLAP, so the plugin host process (phase 2) will load CLAP plugins through the official CLAP SDK. VST3 comes first.
+3. **Controllers: two Akai controllers.** Exact models still needed before phase 5.
+4. **Claude calls go through the Python sidecar**, using the official Anthropic Python SDK. The app sends requests over a local socket from a background thread; credentials and network code stay out of the performance app.
+5. **The prototype stays in `/prototype/web/`**, runnable, until the native app replaces it.
+6. **Songs hold patterns, audio clips and stems.** Phase 4 starts with patterns, then adds clips and stems; streaming audio from disk must happen off the audio thread (pre-loaded or read ahead by a background thread).
 
 ## What can be tested where
 
