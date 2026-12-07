@@ -45,6 +45,14 @@ Picks 50 presets by the category quotas in `presets.py` and plays each one so it
 
 On Surge 1.4.HEAD.5bc43b6 all 50 first picks passed; three have pitch warnings.
 
+### Build the library (step 3)
+
+```bash
+.venv/bin/python -m sound_match.library renders/set50/manifest.json
+```
+
+Computes 56 features per render (`features.py`: spectral shape and spread, brightness relative to the pitch, noise, envelope, movement, stereo width) and writes `/library/surge-xt-factory.json`: the presets, each render's sounding note and features, and the library's mean and spread per feature, so a query is standardised the same way. The file is committed, so matching needs only numpy and librosa, not Surge. Loading is strict, and every error names its field. About 10 seconds for 200 renders.
+
 ### Tests
 
 ```bash
