@@ -7,6 +7,7 @@ add_library(livedaw_core STATIC
     claude/SidecarClient.cpp
     clips/ClipLoader.cpp
     commands/CommandStore.cpp
+    commands/NoteRecorder.cpp
     commands/Song.cpp
     commands/SongFile.cpp
     commands/SongSync.cpp
@@ -168,6 +169,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SongFileTests.cpp
         tests/SynthTrackTests.cpp
         tests/SynthEngineTests.cpp
+        tests/NoteRecorderTests.cpp
         tests/SoundMatchTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp
