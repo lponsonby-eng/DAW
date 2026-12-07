@@ -16,4 +16,4 @@ Hard rules:
 Folders: /src (C++), /analysis (Python), /docs, /songs (per-song JSON), /library (plugin and preset index)
 
 ## Transition note
-The repo still holds the earlier browser prototype (React + Web Audio, in /src, /server) and the Surge preset tool in /tools/sound-match. They are being moved to this layout; see docs/migration-plan.md. Until that lands, treat the prototype as reference only and don't extend it.
+The earlier browser prototype (React + Web Audio) lives in /prototype/web for reference only; don't extend it. The move to this layout is tracked in docs/migration-plan.md.
