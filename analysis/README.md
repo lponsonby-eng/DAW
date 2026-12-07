@@ -6,7 +6,7 @@ Python 3.11. Offline analysis for the live DAW; never runs in the live audio pat
 
 Prototype: render Surge XT presets, embed them, and find the presets closest to an audio clip. Runs offline only, never in the live audio path.
 
-**Status:** step 1 of 4, rendering presets headlessly, works. Embedding, querying and evaluation come next.
+**Status:** steps 1 and 2 of 4 done: rendering presets headlessly, and the 50-preset set. Features, matching and evaluation are phase 7 (`docs/phase7-sound-match.md`).
 
 ### Setup
 
@@ -34,6 +34,16 @@ Patch paths are relative to Surge's `patches_factory` folder (override with `--p
 `manifest.json` lists every render with its loudness before normalisation and its **sounding note**. That often differs from the note played, because many presets are transposed (`Basses/Bass 1` sits an octave down, `Leads/Acidofil` two).
 
 Rendering takes about 15 ms per note; the pitch measurement takes about 0.4 s.
+
+### Render the 50-preset set (step 2)
+
+```bash
+.venv/bin/python -m sound_match.build_set --out renders/set50
+```
+
+Picks 50 presets by the category quotas in `presets.py` and plays each one so it **sounds** at C2, C3, C4 and C5: a preset whose scene is set an octave down is played an octave up. A preset is skipped for the next one in its category if a render is silent, shorter than 0.3 s, or (outside FX and Percussion) has no clear pitch. `manifest.json` lists the set, each preset's transposition, the skips and why, and pitch warnings: presets that sound off the expected note by more than a semitone (e.g. `Keys/Artificial 2` sounds a fifth down). Takes about 5 minutes.
+
+On Surge 1.4.HEAD.5bc43b6 all 50 first picks passed; three have pitch warnings.
 
 ### Tests
 
