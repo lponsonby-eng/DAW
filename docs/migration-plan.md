@@ -110,6 +110,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Edited on screen and by Claude through commands, with undo and the next-bar queue; saved in the song.
 - Tests: commands, song file, engine timing and note-off bookkeeping, real-time harness, scripted Claude; manual script with Surge XT on Windows.
 
+**Phase 10: recording notes from the keys** — designed, waiting for the go-ahead; design `docs/phase10-note-recording.md`
+- Record (button, R key, MPK Rec) overdubs what you play on the keys into the synth pattern, quantised to 16ths and corrected for output latency; one take is one undo; a one-bar count-in when started from stop.
+- Tests: the pure NoteRecorder, takes in the command store, engine stamps and count-in, the real-time harness, the controller action; manual script with the MPK on Windows.
+
 ## Decisions (agreed 2026-12-07)
 
 1. **JUCE licence: free (AGPLv3).** Fine for personal use. If the app is ever distributed, its source must be released under an AGPL-compatible licence, or a commercial JUCE licence bought first.
