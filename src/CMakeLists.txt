@@ -3,6 +3,7 @@
 add_library(livedaw_core STATIC
     commands/CommandStore.cpp
     commands/Song.cpp
+    commands/SongSync.cpp
     commands/Tools.cpp
     common/BuildInfo.cpp
     engine/Engine.cpp
@@ -114,7 +115,8 @@ if(LIVEDAW_BUILD_TESTS)
         tests/PluginSlotTests.cpp
         tests/RealtimeGuard.cpp
         tests/RealtimeGuardTests.cpp
-        tests/SnapshotExchangeTests.cpp)
+        tests/SnapshotExchangeTests.cpp
+        tests/SongSyncTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)
     target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_IPC_PEER="$<TARGET_FILE:livedaw_ipc_peer>")
     add_dependencies(livedaw_tests livedaw_ipc_peer)
