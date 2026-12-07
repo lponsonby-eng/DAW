@@ -1,9 +1,9 @@
 name: CI
 
+# Manual only: run from the Actions tab with "Run workflow".
+# Automatic runs on every push used up the private repo's Actions minutes.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   native:
