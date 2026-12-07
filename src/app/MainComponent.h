@@ -4,13 +4,17 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "app/AudioHost.h"
+#include "commands/CommandStore.h"
+#include "commands/SongSync.h"
 #include "engine/Engine.h"
 #include "plugins/HostSupervisor.h"
 #include "plugins/PluginSlot.h"
 
 namespace livedaw
 {
-/** Phase 2 main view: audio device, test tone, one out-of-process plugin, PANIC and live stats. */
+/** Main view: audio device, test tone, one out-of-process plugin, transport, song edits with
+    undo and the next-bar queue, PANIC and live stats. Every song edit goes through the
+    command store (/src/commands). */
 class MainComponent final : public juce::Component,
                             private juce::Timer,
                             private juce::ChangeListener,
@@ -42,9 +46,19 @@ private:
     void sendTestNote (bool on);
     juce::String pluginStatusText();
 
+    /** Sends a song edit through the command store: now, or queued for the next bar. */
+    void edit (const commands::Command&, const juce::String& label, const std::optional<std::string>& coalesceKey = {});
+    void syncSong();
+    void refreshSongControls();
+    void togglePlay();
+    void undo();
+    void redo();
+
     std::unique_ptr<juce::PropertiesFile> settings;
     std::unique_ptr<PluginSlot> slot;  // null if shared memory couldn't be set up
     Engine engine;
+    commands::CommandStore store { commands::defaultSong() };
+    commands::SongSync songSync { store, engine.songs() };
     AudioHost audioHost { engine };
     std::unique_ptr<HostSupervisor> supervisor;
     juce::AudioDeviceManager deviceManager;
@@ -61,12 +75,22 @@ private:
     juce::TextButton testSynthButton { "Use test synth" };
     juce::TextButton testNoteButton { "Hold: test note" };
     juce::TextButton killHostButton { "Kill host (test)" };
+    juce::TextButton playButton { "Play  (Space)" };
+    juce::Slider tempoSlider;
+    juce::Label tempoLabel { {}, "Tempo" };
+    juce::TextButton metronomeButton { "Metronome" };
+    juce::ToggleButton waitForBarToggle { "Edits wait for the next bar" };
+    juce::TextButton cancelQueuedButton { "Cancel queued" };
+    juce::TextButton undoButton { "Undo" };
+    juce::TextButton redoButton { "Redo" };
+    juce::Label songLabel;
     juce::Label statusLabel;
     juce::Label statsLabel;
     juce::Label pluginLabel;
 
     bool mutedShown = false;
     bool testNoteHeld = false;
+    std::uint64_t songVersionShown = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MainComponent)
 };

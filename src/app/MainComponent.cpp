@@ -104,7 +104,38 @@ MainComponent::MainComponent()
             supervisor->killHost();
     };
 
-    for (auto* label : { &statusLabel, &statsLabel, &pluginLabel })
+    addAndMakeVisible (playButton);
+    playButton.onClick = [this] { togglePlay(); };
+
+    addAndMakeVisible (tempoSlider);
+    tempoSlider.setRange (commands::minBpm, commands::maxBpm, 0.1);
+    tempoSlider.setTextValueSuffix (" BPM");
+    tempoSlider.onValueChange = [this] {
+        const auto bpm = tempoSlider.getValue();
+        edit (commands::SetTempo { bpm }, "Tempo " + juce::String (bpm, 1), std::string ("tempo"));
+    };
+    addAndMakeVisible (tempoLabel);
+    tempoLabel.attachToComponent (&tempoSlider, true);
+
+    addAndMakeVisible (metronomeButton);
+    metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2f6fd0));
+    metronomeButton.onClick = [this] {
+        const bool on = ! store.projected().metronome;
+        edit (commands::SetMetronome { on }, on ? "Metronome on" : "Metronome off");
+    };
+
+    addAndMakeVisible (waitForBarToggle);
+    addAndMakeVisible (cancelQueuedButton);
+    cancelQueuedButton.onClick = [this] {
+        store.cancelLastPending();
+        syncSong();
+    };
+    addAndMakeVisible (undoButton);
+    undoButton.onClick = [this] { undo(); };
+    addAndMakeVisible (redoButton);
+    redoButton.onClick = [this] { redo(); };
+
+    for (auto* label : { &statusLabel, &statsLabel, &pluginLabel, &songLabel })
     {
         addAndMakeVisible (*label);
         label->setColour (juce::Label::textColourId, juce::Colours::white);
@@ -112,12 +143,22 @@ MainComponent::MainComponent()
         label->setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 14.0f, juce::Font::plain));
     }
 
-    setWantsKeyboardFocus (true);
-    setSize (960, 720);
+    // Buttons would otherwise take focus and swallow Space; keys must always reach PANIC, play and undo.
+    for (auto* child : getChildren())
+        if (dynamic_cast<juce::Button*> (child) != nullptr)
+        {
+            child->setWantsKeyboardFocus (false);
+            child->setMouseClickGrabsKeyboardFocus (false);
+        }
 
+    setWantsKeyboardFocus (true);
+    setSize (1000, 900);
+
+    syncSong();
+    refreshSongControls();
     initialiseAudio();
     startPluginHost();
-    startTimerHz (10);
+    startTimerHz (30);
 }
 
 MainComponent::~MainComponent()
@@ -286,11 +327,67 @@ juce::String MainComponent::pluginStatusText()
     return text;
 }
 
+// --- Song edits ---------------------------------------------------------------------------------
+
+void MainComponent::edit (const commands::Command& command, const juce::String& label, const std::optional<std::string>& coalesceKey)
+{
+    if (waitForBarToggle.getToggleState() && engine.isPlaying())
+        store.enqueue ({ command }, label.toStdString());
+    else
+        store.dispatch (command, label.toStdString(), coalesceKey);
+    syncSong();
+}
+
+void MainComponent::syncSong()
+{
+    songSync.update (engine.isPlaying());
+    if (store.version() != songVersionShown)
+        refreshSongControls();
+}
+
+void MainComponent::refreshSongControls()
+{
+    songVersionShown = store.version();
+    const auto& song = store.present();
+    tempoSlider.setValue (song.bpm, juce::dontSendNotification);
+    metronomeButton.setToggleState (song.metronome, juce::dontSendNotification);
+
+    const auto undoLabel = store.undoLabel();
+    const auto redoLabel = store.redoLabel();
+    undoButton.setButtonText (undoLabel ? "Undo: " + juce::String (*undoLabel) : juce::String ("Undo"));
+    redoButton.setButtonText (redoLabel ? "Redo: " + juce::String (*redoLabel) : juce::String ("Redo"));
+    undoButton.setEnabled (undoLabel.has_value());
+    redoButton.setEnabled (redoLabel.has_value());
+    cancelQueuedButton.setEnabled (store.hasPending());
+}
+
+void MainComponent::togglePlay()
+{
+    if (engine.isPlaying())
+        engine.stop();
+    else
+        engine.play();
+}
+
+void MainComponent::undo()
+{
+    store.undo();
+    syncSong();
+}
+
+void MainComponent::redo()
+{
+    store.redo();
+    syncSong();
+}
+
 // --- UI -----------------------------------------------------------------------------------------
 
 void MainComponent::panic()
 {
     engine.panic();
+    while (store.cancelLastPending()) {}  // nothing queued lands after a PANIC
+    syncSong();
     toneButton.setToggleState (false, juce::dontSendNotification);
 }
 
@@ -299,6 +396,22 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::escapeKey)
     {
         panic();
+        return true;
+    }
+    if (key == juce::KeyPress::spaceKey)
+    {
+        togglePlay();
+        return true;
+    }
+    const auto cmd = juce::ModifierKeys::commandModifier;
+    if (key == juce::KeyPress ('z', cmd, 0))
+    {
+        undo();
+        return true;
+    }
+    if (key == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0) || key == juce::KeyPress ('y', cmd, 0))
+    {
+        redo();
         return true;
     }
     return false;
@@ -334,6 +447,29 @@ void MainComponent::refreshStatus()
 
 void MainComponent::timerCallback()
 {
+    syncSong();
+
+    juce::String song;
+    if (engine.isPlaying())
+    {
+        const auto beat = engine.beatInBar();
+        song << "Playing   bar " << juce::String (static_cast<juce::int64> (engine.barCount()))
+             << "  beat " << juce::String (static_cast<int> (beat) + 1);
+    }
+    else
+    {
+        song << "Stopped";
+    }
+    song << "   " << juce::String (store.present().bpm, 2) << " BPM";
+    const auto pending = store.pendingLabels();
+    song << "\nWaiting for the next bar: ";
+    if (pending.empty())
+        song << "nothing";
+    for (std::size_t i = 0; i < pending.size(); ++i)
+        song << (i > 0 ? ", " : "") << juce::String (pending[i]);
+    songLabel.setText (song, juce::dontSendNotification);
+    playButton.setButtonText (engine.isPlaying() ? "Stop  (Space)" : "Play  (Space)");
+
     const auto s = engine.stats();
     juce::String text;
     juce::String dropouts = "n/a";
@@ -371,7 +507,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 2: out-of-process plugin",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 3: commands, undo, next-bar queue",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)
@@ -387,6 +523,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (panel);
     g.fillRoundedRectangle (statusLabel.getBounds().getUnion (statsLabel.getBounds()).expanded (8).toFloat(), 8.0f);
     g.fillRoundedRectangle (pluginLabel.getBounds().expanded (8).toFloat(), 8.0f);
+    g.fillRoundedRectangle (songLabel.getBounds().expanded (8).toFloat(), 8.0f);
 }
 
 void MainComponent::resized()
@@ -415,6 +552,25 @@ void MainComponent::resized()
     panicButton.setBounds (panicRow.removeFromLeft (260));
     panicRow.removeFromLeft (16);
     unmuteButton.setBounds (panicRow.removeFromLeft (120).reduced (0, 14));
+
+    area.removeFromTop (12);
+    auto transportRow = area.removeFromTop (48);
+    playButton.setBounds (transportRow.removeFromLeft (160).reduced (0, 6));
+    transportRow.removeFromLeft (70);
+    tempoSlider.setBounds (transportRow.removeFromLeft (300));
+    transportRow.removeFromLeft (16);
+    metronomeButton.setBounds (transportRow.removeFromLeft (120).reduced (0, 6));
+
+    auto editRow = area.removeFromTop (48);
+    waitForBarToggle.setBounds (editRow.removeFromLeft (230).reduced (0, 6));
+    cancelQueuedButton.setBounds (editRow.removeFromLeft (130).reduced (0, 6));
+    editRow.removeFromLeft (16);
+    undoButton.setBounds (editRow.removeFromLeft (240).reduced (0, 6));
+    editRow.removeFromLeft (16);
+    redoButton.setBounds (editRow.removeFromLeft (240).reduced (0, 6));
+
+    area.removeFromTop (16);
+    songLabel.setBounds (area.removeFromTop (40).reduced (8, 0));
 
     area.removeFromTop (24);
     area.removeFromBottom (52);

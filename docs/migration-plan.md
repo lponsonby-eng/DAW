@@ -1,6 +1,6 @@
 # Migration plan: browser prototype → native live DAW
 
-Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows. Each phase below is a handful of small commits, and each ends with something you can run or test.
+Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows; phase 3 built (design: `docs/phase3-commands.md`), manual script to run. Each phase below is a handful of small commits, and each ends with something you can run or test.
 
 ## Why change
 
@@ -80,7 +80,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Exit criteria (agreed 2026-12-07): ≤ 1 extra buffer of latency, 30 minutes with no dropouts, recovery from a killed host in under 2 s with only that slot silent.
 - If out-of-process can't meet that, fall back to in-process for a short allow-list of trusted plugins, as the spec's "where possible" allows.
 
-**Phase 3: commands, undo, next-bar queue**
+**Phase 3: commands, undo, next-bar queue** — built; manual script `docs/tests/phase3-next-bar.md` to run
 - Port the prototype's command schema, undo and bar-quantized queue to C++.
 - Tests: ported unit tests, plus "queued edit lands exactly on the downbeat" at sample level.
 
