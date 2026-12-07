@@ -1,7 +1,9 @@
 # --- Core: plain C++20, no JUCE, so it is quick to build and easy to test.
 # Engine, commands and other real-time code will live here as phases land.
 add_library(livedaw_core STATIC
-    common/BuildInfo.cpp)
+    common/BuildInfo.cpp
+    engine/Engine.cpp
+    engine/Realtime.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(livedaw_core PRIVATE
     LIVEDAW_VERSION="${PROJECT_VERSION}")
@@ -47,8 +49,12 @@ endif()
 # --- Unit tests.
 if(LIVEDAW_BUILD_TESTS)
     add_executable(livedaw_tests
-        tests/BuildInfoTests.cpp)
-    target_link_libraries(livedaw_tests PRIVATE livedaw_core Catch2::Catch2WithMain)
+        tests/BuildInfoTests.cpp
+        tests/EngineTests.cpp
+        tests/RealtimeGuard.cpp
+        tests/RealtimeGuardTests.cpp)
+    target_include_directories(livedaw_tests PRIVATE tests)
+    target_link_libraries(livedaw_tests PRIVATE livedaw_core Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
     include(Catch)
     catch_discover_tests(livedaw_tests)
 endif()
