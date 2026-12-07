@@ -1,6 +1,7 @@
 # --- Core: plain C++20, no JUCE, so it is quick to build and easy to test.
 # Engine, commands and other real-time code will live here as phases land.
 add_library(livedaw_core STATIC
+    claude/ClaudeSession.cpp
     claude/LocalSocket.cpp
     claude/Prompt.cpp
     claude/SidecarClient.cpp
@@ -150,6 +151,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SongFileTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp
+        tests/ClaudeSessionTests.cpp
         tests/PromptTests.cpp
         tests/SidecarClientTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)

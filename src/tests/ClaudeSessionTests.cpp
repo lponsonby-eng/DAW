@@ -1,0 +1,420 @@
+// The Claude panel's tool loop, against a scripted fake Claude that plays back replies and
+// records what it was sent (as the prototype's session tests did). No sidecar, no network.
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include "claude/ClaudeSession.h"
+#include "claude/Prompt.h"
+#include "commands/CommandStore.h"
+
+#include <deque>
+#include <variant>
+
+using namespace livedaw;
+using namespace livedaw::claude;
+using nlohmann::json;
+using Catch::Matchers::ContainsSubstring;
+using EntryKind = Entry::Kind;
+
+namespace
+{
+json text (const std::string& t) { return { { "type", "text" }, { "text", t } }; }
+json toolUse (const std::string& id, const std::string& name, json input)
+{
+    return { { "type", "tool_use" }, { "id", id }, { "name", name }, { "input", std::move (input) } };
+}
+json reply (json content, const std::string& stop, json usage = { { "input_tokens", 100 }, { "output_tokens", 20 } })
+{
+    return { { "content", std::move (content) }, { "stop_reason", stop }, { "usage", std::move (usage) } };
+}
+SidecarEvent failure (const std::string& kind, const std::string& message, bool retryable)
+{
+    SidecarEvent e;
+    e.kind = SidecarEvent::Kind::error;
+    e.errorKind = kind;
+    e.text = message;
+    e.retryable = retryable;
+    return e;
+}
+
+/** A fake Claude: each request gets the next scripted reply when pump() is called. */
+struct ScriptedClaude final : Transport
+{
+    std::deque<std::variant<json, SidecarEvent>> replies;
+    std::vector<json> seen;  // the messages of each request
+    std::vector<int> cancelled;
+    int lastId = 0;
+    int pendingId = 0;
+
+    int request (const json& messages) override
+    {
+        seen.push_back (messages);
+        pendingId = ++lastId;
+        return pendingId;
+    }
+    void cancel (int id) override { cancelled.push_back (id); }
+
+    /** Delivers replies until the session stops asking (or the script runs out). */
+    void pump (ClaudeSession& session)
+    {
+        while (pendingId != 0 && ! replies.empty())
+            deliverNext (session);
+    }
+
+    void deliverNext (ClaudeSession& session)
+    {
+        const int id = std::exchange (pendingId, 0);
+        auto next = replies.front();
+        replies.pop_front();
+        if (auto* err = std::get_if<SidecarEvent> (&next))
+        {
+            err->id = id;
+            session.handle (*err);
+            return;
+        }
+        const auto& message = std::get<json> (next);
+        for (const auto& block : message["content"])
+            if (block["type"] == "text")
+            {
+                SidecarEvent t;
+                t.kind = SidecarEvent::Kind::text;
+                t.id = id;
+                t.text = block["text"];
+                session.handle (t);
+            }
+        SidecarEvent m;
+        m.kind = SidecarEvent::Kind::message;
+        m.id = id;
+        m.message = message;
+        session.handle (m);
+    }
+};
+
+/** The app's side, as MainComponent does it: queue while playing, apply when stopped. */
+struct Host final : SessionHost
+{
+    commands::CommandStore store { commands::defaultSong(), [] { return 0.0; } };
+    bool playing = false;
+
+    std::string songState() override
+    {
+        SongContext c;
+        c.playing = playing;
+        c.bar = playing ? 3 : 0;
+        return describeSong (store.projected(), c);
+    }
+    commands::Song projectedSong() override { return store.projected(); }
+    std::string applyEdit (const std::vector<commands::Command>& cmds, const std::string& label) override
+    {
+        if (playing)
+        {
+            store.enqueue (cmds, label);
+            return "Queued for the next bar.";
+        }
+        return store.commit (cmds, label) ? "Applied." : "No change: it was already like that.";
+    }
+    std::string undoLatest() override
+    {
+        const auto label = store.undoLatest();
+        return label ? "Undid: " + *label : "Nothing to undo.";
+    }
+};
+
+struct Rig
+{
+    ScriptedClaude claude;
+    Host host;
+    ClaudeSession session { claude, host };
+
+    void script (std::initializer_list<std::variant<json, SidecarEvent>> r) { claude.replies.insert (claude.replies.end(), r); }
+    void say (const std::string& t)
+    {
+        REQUIRE (session.send (t));
+        claude.pump (session);
+    }
+    std::vector<EntryKind> kinds() const
+    {
+        std::vector<EntryKind> k;
+        for (const auto& e : session.transcript())
+            k.push_back (e.kind);
+        return k;
+    }
+};
+
+std::vector<int> hits (const commands::Pattern& p)
+{
+    std::vector<int> out;
+    for (std::size_t i = 0; i < p.size(); ++i)
+        if (p[i])
+            out.push_back (static_cast<int> (i) + 1);
+    return out;
+}
+
+/** Roles alternate user/assistant, starting with user: what the API needs. */
+bool alternates (const json& history)
+{
+    for (std::size_t i = 0; i < history.size(); ++i)
+        if (history[i]["role"] != (i % 2 == 0 ? "user" : "assistant"))
+            return false;
+    return true;
+}
+}
+
+TEST_CASE ("tool calls run, their results go back, and Claude's reply ends the turn", "[claude-session]")
+{
+    Rig rig;
+    rig.script ({ reply ({ text ("On it."), toolUse ("t1", "set_pattern", { { "track_id", "kick" }, { "steps", { 13 } }, { "mode", "replace" } } ),
+                           toolUse ("t2", "set_tempo", { { "bpm", 124 } }) },
+                         "tool_use"),
+                  reply ({ text ("Kick on beat 4 only, tempo 124.") }, "end_turn") });
+    rig.say ("kick on every 4th beat, and speed up a bit");
+
+    CHECK_FALSE (rig.session.busy());
+    CHECK (rig.host.store.present().bpm == 124.0);
+    CHECK (hits (rig.host.store.present().findTrack ("kick")->steps) == std::vector<int> { 13 });
+
+    REQUIRE (rig.claude.seen.size() == 2);
+    const auto& first = rig.claude.seen[0];
+    REQUIRE (first.size() == 1);
+    const std::string sent = first[0]["content"][0]["text"];
+    CHECK_THAT (sent, ContainsSubstring ("<song_state>\nSong: \"New song\""));
+    CHECK_THAT (sent, ContainsSubstring ("</song_state>\n\nkick on every 4th beat, and speed up a bit"));
+
+    const auto& results = rig.claude.seen[1].back();
+    CHECK (results["role"] == "user");
+    REQUIRE (results["content"].size() == 2);
+    CHECK (results["content"][0] == json { { "type", "tool_result" }, { "tool_use_id", "t1" }, { "content", "Applied." } });
+    CHECK (results["content"][1]["tool_use_id"] == "t2");
+
+    CHECK (rig.kinds() == std::vector { EntryKind::user, EntryKind::claude, EntryKind::change, EntryKind::change, EntryKind::claude });
+    CHECK (rig.session.transcript()[1].text == "On it.");
+    CHECK (rig.session.transcript()[4].text == "Kick on beat 4 only, tempo 124.");
+    CHECK (rig.session.messages().size() == 4);
+    CHECK (alternates (rig.session.messages()));
+    CHECK (rig.session.inputTokens() == 200);
+    CHECK (rig.session.outputTokens() == 40);
+}
+
+TEST_CASE ("during playback a change lands on the next bar, and one undo reverts it", "[claude-session]")
+{
+    Rig rig;
+    rig.host.playing = true;
+    const auto before = rig.host.store.present();
+    rig.script ({ reply ({ toolUse ("a", "set_pattern", { { "track_id", "hat" }, { "steps", json::array() }, { "mode", "replace" } }),
+                           toolUse ("b", "set_track_mix", { { "track_id", "snare" }, { "volume", 0.3 } }) },
+                         "tool_use"),
+                  reply ({ text ("Hats out, snare down.") }, "end_turn") });
+    rig.say ("drop the hats and bring the snare down");
+
+    CHECK (rig.host.store.present() == before);  // nothing yet: waiting for the bar line
+    CHECK (rig.host.store.pendingLabels().size() == 2);
+    CHECK (rig.claude.seen[1].back()["content"][0]["content"] == "Queued for the next bar.");
+    CHECK_THAT (rig.session.transcript()[1].note, ContainsSubstring ("next bar"));
+
+    REQUIRE (rig.host.store.flushPending());  // the bar line
+    CHECK (hits (rig.host.store.present().findTrack ("hat")->steps).empty());
+    CHECK (rig.host.store.present().findTrack ("snare")->volume == 0.3f);
+
+    REQUIRE (rig.host.store.undo());  // one press
+    CHECK (rig.host.store.present() == before);
+}
+
+TEST_CASE ("invalid tool input goes back as an error, changes nothing, and Claude can fix it", "[claude-session]")
+{
+    Rig rig;
+    rig.script ({ reply ({ toolUse ("t1", "set_tempo", { { "bpm", 900 } }), toolUse ("t2", "set_pattern", { { "track_id", "bongos" }, { "steps", { 1 } }, { "mode", "add" } }) }, "tool_use"),
+                  reply ({ toolUse ("t3", "set_tempo", { { "bpm", 140 } }) }, "tool_use"),
+                  reply ({ text ("Tempo 140; there's no bongo track.") }, "end_turn") });
+    rig.say ("900 bpm with bongos");
+
+    const auto& results = rig.claude.seen[1].back()["content"];
+    CHECK (results[0]["is_error"] == true);
+    CHECK_THAT (results[0]["content"].get<std::string>(), ContainsSubstring ("bpm"));
+    CHECK (results[1]["is_error"] == true);
+    CHECK_THAT (results[1]["content"].get<std::string>(), ContainsSubstring ("Track ids: kick, snare, hat"));
+    CHECK_FALSE (rig.session.transcript()[1].ok);
+    CHECK (rig.host.store.present().bpm == 140.0);
+    CHECK (rig.host.store.undoLabel().has_value());
+    rig.host.store.undo();
+    CHECK (rig.host.store.present() == commands::defaultSong());  // the bad calls left no trace
+}
+
+TEST_CASE ("Claude's undo cancels its newest queued edit", "[claude-session]")
+{
+    Rig rig;
+    rig.host.playing = true;
+    rig.script ({ reply ({ toolUse ("a", "set_tempo", { { "bpm", 90 } }) }, "tool_use"),
+                  reply ({ toolUse ("b", "undo", json::object()) }, "tool_use"),
+                  reply ({ text ("Left the tempo alone.") }, "end_turn") });
+    rig.say ("actually never mind");
+    CHECK_FALSE (rig.host.store.hasPending());
+    CHECK_THAT (rig.claude.seen[2].back()["content"][0]["content"].get<std::string>(), ContainsSubstring ("Undid"));
+}
+
+TEST_CASE ("a refusal with nothing changed leaves no trace in the conversation", "[claude-session]")
+{
+    Rig rig;
+    rig.script ({ reply ({ text ("I can't") }, "refusal"), reply ({ text ("Sure.") }, "end_turn") });
+    rig.say ("something");
+    CHECK (rig.session.messages().empty());
+    CHECK (rig.session.transcript().back().kind == EntryKind::error);
+    CHECK_THAT (rig.session.transcript().back().text, ContainsSubstring ("declined"));
+
+    rig.say ("something else");
+    CHECK (rig.session.messages().size() == 2);
+    CHECK (alternates (rig.session.messages()));
+}
+
+TEST_CASE ("a cut-off reply after changes keeps them, and the next message still alternates", "[claude-session]")
+{
+    Rig rig;
+    rig.script ({ reply ({ toolUse ("t1", "set_tempo", { { "bpm", 100 } }) }, "tool_use"),
+                  reply ({ toolUse ("t2", "set_tem", json::object()) }, "max_tokens"),
+                  reply ({ text ("Done.") }, "end_turn") });
+    rig.say ("slower");
+    CHECK (rig.host.store.present().bpm == 100.0);
+    CHECK_THAT (rig.session.transcript().back().text, ContainsSubstring ("cut off"));
+    // The cut-off reply isn't kept; the tool results are, so Claude knows the tempo changed.
+    REQUIRE (rig.session.messages().size() == 3);
+    CHECK (rig.session.messages().back()["content"][0]["type"] == "tool_result");
+
+    rig.say ("thanks");
+    const auto& sent = rig.claude.seen.back();
+    CHECK (alternates (sent));
+    CHECK (sent[2]["content"].size() == 2);  // the tool result, then the new message
+    CHECK_THAT (sent[2]["content"][1]["text"].get<std::string>(), ContainsSubstring ("thanks"));
+}
+
+TEST_CASE ("a turn that fails with nothing changed after a cut-off one restores the conversation", "[claude-session]")
+{
+    Rig rig;
+    rig.script ({ reply ({ toolUse ("t1", "set_tempo", { { "bpm", 100 } }) }, "tool_use"), reply ({}, "max_tokens"),
+                  failure ("auth", "Claude can't sign in.", false) });
+    rig.say ("slower");
+    const auto kept = rig.session.messages();
+    rig.say ("and louder");
+    CHECK (rig.session.messages() == kept);
+    CHECK (rig.session.transcript().back().text == "Claude can't sign in.");
+}
+
+TEST_CASE ("retryable errors are retried twice, then reported", "[claude-session]")
+{
+    Rig rig;
+    rig.script ({ failure ("bad-tool-input", "couldn't read", true), reply ({ text ("Done.") }, "end_turn") });
+    rig.say ("go");
+    CHECK (rig.claude.seen.size() == 2);
+    CHECK (rig.claude.seen[0] == rig.claude.seen[1]);  // the same request again
+    CHECK (rig.kinds() == std::vector { EntryKind::user, EntryKind::claude });
+
+    rig.script ({ failure ("connection", "Lost the connection to Claude.", true), failure ("connection", "Lost the connection to Claude.", true),
+                  failure ("connection", "Lost the connection to Claude.", true) });
+    rig.say ("again");
+    CHECK (rig.claude.seen.size() == 5);
+    CHECK (rig.session.transcript().back().text == "Lost the connection to Claude.");
+    CHECK (rig.session.messages().size() == 2);  // the failed turn is gone
+}
+
+TEST_CASE ("the text of a failed attempt is replaced by the retry's", "[claude-session]")
+{
+    Rig rig;
+    rig.session.send ("go");
+    SidecarEvent t;
+    t.kind = SidecarEvent::Kind::text;
+    t.id = rig.claude.pendingId;
+    t.text = "Half a rep";
+    rig.session.handle (t);
+    rig.claude.replies.push_back (failure ("connection", "lost", true));
+    rig.claude.replies.push_back (reply ({ text ("Full reply.") }, "end_turn"));
+    rig.claude.pump (rig.session);
+    REQUIRE (rig.kinds() == std::vector { EntryKind::user, EntryKind::claude });
+    CHECK (rig.session.transcript()[1].text == "Full reply.");
+}
+
+TEST_CASE ("cancel stops the turn at once: a late reply changes nothing", "[claude-session][panic]")
+{
+    Rig rig;
+    REQUIRE (rig.session.send ("make it faster"));
+    const int id = rig.claude.pendingId;
+    rig.session.cancel ("PANIC: stopped Claude.");
+    CHECK_FALSE (rig.session.busy());
+    CHECK (rig.claude.cancelled == std::vector { id });
+
+    // The reply arrives anyway: ignored, so nothing lands after a PANIC.
+    rig.script ({ reply ({ toolUse ("t1", "set_tempo", { { "bpm", 200 } }) }, "tool_use") });
+    rig.claude.deliverNext (rig.session);
+    CHECK (rig.host.store.present().bpm == 110.0);
+    CHECK (rig.session.transcript().back().text == "PANIC: stopped Claude.");
+    CHECK (rig.session.messages().empty());
+}
+
+TEST_CASE ("a cancelled error from the sidecar ends the turn quietly", "[claude-session]")
+{
+    Rig rig;
+    rig.script ({ failure ("cancelled", "Stopped.", false) });
+    rig.say ("go");
+    CHECK (rig.session.transcript().back().kind == EntryKind::notice);
+}
+
+TEST_CASE ("a confused Claude is stopped after 8 round trips", "[claude-session]")
+{
+    Rig rig;
+    for (int i = 0; i < 20; ++i)
+        rig.claude.replies.push_back (reply ({ toolUse ("t" + std::to_string (i), "set_metronome", { { "on", i % 2 == 0 } }) }, "tool_use"));
+    rig.say ("metronome");
+    CHECK (rig.claude.seen.size() == ClaudeSession::maxRounds);
+    CHECK_THAT (rig.session.transcript().back().text, ContainsSubstring ("too many steps"));
+    CHECK_FALSE (rig.session.busy());
+    CHECK (alternates (rig.session.messages()));
+}
+
+TEST_CASE ("pause_turn is continued without running anything", "[claude-session]")
+{
+    Rig rig;
+    rig.script ({ reply ({ text ("Thinking...") }, "pause_turn"), reply ({ text ("Done.") }, "end_turn") });
+    rig.say ("go");
+    REQUIRE (rig.claude.seen.size() == 2);
+    CHECK (rig.claude.seen[1].back()["role"] == "assistant");
+    CHECK_FALSE (rig.session.busy());
+}
+
+TEST_CASE ("thinking and other blocks go back exactly as they came", "[claude-session]")
+{
+    Rig rig;
+    const json thinking = { { "type", "thinking" }, { "thinking", "" }, { "signature", "abc==" } };
+    const json fallback = { { "type", "fallback" }, { "from", { { "model", "claude-opus-5-5" } } }, { "to", { { "model", "claude-opus-4-8" } } } };
+    rig.script ({ reply ({ thinking, fallback, toolUse ("t1", "set_tempo", { { "bpm", 95 } }) }, "tool_use"), reply ({ text ("95.") }, "end_turn") });
+    rig.say ("95");
+    const auto& assistant = rig.claude.seen[1][1];
+    CHECK (assistant["content"][0] == thinking);
+    CHECK (assistant["content"][1] == fallback);
+}
+
+TEST_CASE ("one turn at a time; empty messages aren't sent; reset forgets the conversation", "[claude-session]")
+{
+    Rig rig;
+    CHECK_FALSE (rig.session.send ("   "));
+    REQUIRE (rig.session.send ("one"));
+    CHECK_FALSE (rig.session.send ("two"));
+    rig.session.reset();  // ignored while busy
+    CHECK (rig.session.messages().size() == 1);
+    rig.script ({ reply ({ text ("Hi.") }, "end_turn") });
+    rig.claude.pump (rig.session);
+    rig.session.reset();
+    CHECK (rig.session.messages().empty());
+    CHECK (rig.session.transcript().empty());
+    CHECK (rig.host.store.present() == commands::defaultSong());
+}
+
+TEST_CASE ("events for other requests are ignored", "[claude-session]")
+{
+    Rig rig;
+    REQUIRE (rig.session.send ("go"));
+    SidecarEvent stray;
+    stray.kind = SidecarEvent::Kind::message;
+    stray.id = 999;
+    stray.message = reply ({ toolUse ("x", "set_tempo", { { "bpm", 60 } }) }, "tool_use");
+    rig.session.handle (stray);
+    CHECK (rig.session.busy());
+    CHECK (rig.host.store.present().bpm == 110.0);
+}

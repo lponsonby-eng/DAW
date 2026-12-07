@@ -1,0 +1,214 @@
+#include "claude/ClaudeSession.h"
+
+#include "commands/Tools.h"
+
+namespace livedaw::claude
+{
+using nlohmann::json;
+
+ClaudeSession::ClaudeSession (Transport& t, SessionHost& h) : transport (t), host (h) {}
+
+namespace
+{
+    std::string trim (const std::string& s)
+    {
+        const auto a = s.find_first_not_of (" \t\r\n");
+        if (a == std::string::npos)
+            return {};
+        return s.substr (a, s.find_last_not_of (" \t\r\n") - a + 1);
+    }
+}
+
+bool ClaudeSession::send (const std::string& rawText)
+{
+    const auto text = trim (rawText);
+    if (text.empty() || busy())
+        return false;
+
+    startLength = history.size();
+    toolsRan = false;
+    rounds = 0;
+    retries = 0;
+    add ({ Entry::Kind::user, text, {}, true });
+
+    const json block = { { "type", "text" }, { "text", "<song_state>\n" + host.songState() + "\n</song_state>\n\n" + text } };
+    // After a turn that ended early with tool results last, add to that user message, so
+    // user and assistant turns still alternate.
+    appendedToLast = ! history.empty() && history.back()["role"] == "user";
+    if (appendedToLast)
+        history.back()["content"].push_back (block);
+    else
+        history.push_back ({ { "role", "user" }, { "content", json::array ({ block }) } });
+
+    sendRequest();
+    return true;
+}
+
+void ClaudeSession::sendRequest()
+{
+    roundTextStart = entries.size();
+    requestId = transport.request (history);
+    changed();
+}
+
+void ClaudeSession::handle (const SidecarEvent& e)
+{
+    if (! busy() || e.id != requestId)
+        return;
+    switch (e.kind)
+    {
+        case SidecarEvent::Kind::text:
+            if (entries.empty() || entries.back().kind != Entry::Kind::claude)
+                entries.push_back ({ Entry::Kind::claude, {}, {}, true });
+            entries.back().text += e.text;
+            changed();
+            break;
+        case SidecarEvent::Kind::message: onMessage (e.message); break;
+        case SidecarEvent::Kind::error: onError (e); break;
+        case SidecarEvent::Kind::state: break;
+    }
+}
+
+void ClaudeSession::onError (const SidecarEvent& e)
+{
+    if (e.retryable && retries < maxRetries)
+    {
+        ++retries;
+        // The failed attempt's partial text goes; the retry streams it again.
+        if (entries.size() > roundTextStart)
+            entries.resize (roundTextStart);
+        sendRequest();
+        return;
+    }
+    if (e.errorKind == "cancelled")
+        fail ("Stopped.", Entry::Kind::notice);
+    else
+        fail (e.text.empty() ? std::string ("Something went wrong talking to Claude.") : e.text);
+}
+
+void ClaudeSession::onMessage (const json& message)
+{
+    retries = 0;
+    addUsage (message);
+    const auto stop = message.value ("stop_reason", std::string());
+    if (stop == "refusal")
+        return fail ("Claude declined that request.");
+    if (stop == "max_tokens")
+        return fail ("Claude's reply was cut off. Try asking for less at once.");
+
+    const json content = message.contains ("content") && message["content"].is_array() ? message["content"] : json::array();
+    history.push_back ({ { "role", "assistant" }, { "content", content } });
+
+    json results = json::array();
+    if (stop != "pause_turn")
+        for (const auto& block : content)
+            if (block.is_object() && block.value ("type", std::string()) == "tool_use")
+                results.push_back (runTool (block));
+
+    if (stop != "pause_turn" && results.empty())
+        return finish();
+
+    if (! results.empty())
+    {
+        toolsRan = true;
+        history.push_back ({ { "role", "user" }, { "content", results } });
+    }
+    if (++rounds >= maxRounds)
+        return fail ("Claude took too many steps on that one; stopped.");
+    sendRequest();
+}
+
+json ClaudeSession::runTool (const json& call)
+{
+    const auto id = call.value ("id", std::string());
+    const auto name = call.value ("name", std::string());
+    const json input = call.contains ("input") ? call["input"] : json::object();
+
+    const auto outcome = commands::planToolCall (name, input, host.projectedSong());
+    std::string note;
+    std::string label = name;
+    bool ok = true;
+    switch (outcome.kind)
+    {
+        case commands::ToolOutcome::Kind::error:
+            note = outcome.message;
+            ok = false;
+            break;
+        case commands::ToolOutcome::Kind::undo:
+            label = "Undo";
+            note = host.undoLatest();
+            break;
+        case commands::ToolOutcome::Kind::edit:
+            label = outcome.label;
+            note = host.applyEdit (outcome.commands, outcome.label);
+            break;
+    }
+    add ({ Entry::Kind::change, label, note, ok });
+    json result = { { "type", "tool_result" }, { "tool_use_id", id }, { "content", note } };
+    if (! ok)
+        result["is_error"] = true;
+    return result;
+}
+
+void ClaudeSession::cancel (const std::string& why)
+{
+    if (! busy())
+        return;
+    transport.cancel (requestId);
+    fail (why, Entry::Kind::notice);
+}
+
+void ClaudeSession::fail (const std::string& why, Entry::Kind kind)
+{
+    // A turn that changed nothing never happened, as far as Claude is concerned: drop it so the
+    // conversation stays valid (a cut-off reply may hold half a tool call). With changes made,
+    // keep it, so Claude knows about them.
+    if (! toolsRan)
+    {
+        history.erase (history.begin() + static_cast<std::ptrdiff_t> (std::min (startLength, history.size())), history.end());
+        if (appendedToLast && ! history.empty())
+        {
+            auto& content = history.back()["content"];
+            content.erase (content.end() - 1);
+        }
+    }
+    add ({ kind, why, {}, kind != Entry::Kind::error });
+    finish();
+}
+
+void ClaudeSession::finish()
+{
+    requestId = 0;
+    std::erase_if (entries, [] (const Entry& e) { return e.kind == Entry::Kind::claude && trim (e.text).empty(); });
+    changed();
+}
+
+void ClaudeSession::reset()
+{
+    if (busy())
+        return;
+    history = json::array();
+    entries.clear();
+    changed();
+}
+
+void ClaudeSession::add (Entry e)
+{
+    entries.push_back (std::move (e));
+    changed();
+}
+
+void ClaudeSession::addUsage (const json& message)
+{
+    if (! message.contains ("usage") || ! message["usage"].is_object())
+        return;
+    const auto& u = message["usage"];
+    const auto get = [&u] (const char* key) -> std::uint64_t {
+        if (! u.contains (key) || ! u[key].is_number_integer() || u[key].get<std::int64_t>() < 0)
+            return 0;
+        return u[key].get<std::uint64_t>();
+    };
+    tokensIn += get ("input_tokens") + get ("cache_read_input_tokens") + get ("cache_creation_input_tokens");
+    tokensOut += get ("output_tokens");
+}
+}
