@@ -28,13 +28,16 @@ struct SetClips { std::string id; std::vector<Clip> clips; };  // audio tracks
 struct AddTrack { Track track; };
 struct RemoveTrack { std::string id; };
 struct SetSynthPreset { std::string preset; };  // "" for none
+struct SetNotes { std::string id; int bars = 1; std::vector<Note> notes; };  // synth tracks
 
-using Command = std::variant<SetTempo, SetMetronome, SetMasterVolume, UpdateTrack, ToggleStep, SetSteps, SetClips, AddTrack, RemoveTrack, SetSynthPreset>;
+using Command = std::variant<SetTempo, SetMetronome, SetMasterVolume, UpdateTrack, ToggleStep, SetSteps, SetClips, AddTrack, RemoveTrack,
+                             SetSynthPreset, SetNotes>;
 
 /** The song after one command. Pure. Values are clamped to their ranges; tempo is rounded to
     0.01 BPM; clips are tidied (see tidyClips); commands naming a missing track, or adding a
-    duplicate id, change nothing. Step edits apply only to drum tracks, clip edits only to audio tracks. A preset that
-    isn't isPresetId (and isn't "") changes nothing. */
+    duplicate id, change nothing. Step edits apply only to drum tracks, clip edits only to audio tracks, note
+    edits only to synth tracks. A preset that isn't isPresetId (and isn't "") changes nothing. Notes that fail
+    checkNotes change nothing; good ones are tidied (see tidyNotes). A second synth track isn't added. */
 Song apply (Song song, const Command& command);
 Song applyAll (Song song, const std::vector<Command>& commands);
 

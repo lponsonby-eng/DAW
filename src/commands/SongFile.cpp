@@ -108,19 +108,39 @@ namespace
         return c;
     }
 
+    Note readNote (const Json& j, const std::string& where, int bars)
+    {
+        if (! j.is_object())
+            fail (where, "must be an object");
+        onlyKeys (j, where, { "step", "key", "length", "velocity" });
+        const int steps = bars * stepsPerBar;
+        Note n;
+        n.step = readInt (j, where, "step", 1, steps, 1, true) - 1;
+        const auto key = readString (j, where, "key", {}, true);
+        const auto midi = keyFromName (key);
+        if (! midi)
+            fail (path (where, "key"), "must be a note name from C-1 to G9, like \"A2\" or \"F#3\" (middle C is C4)");
+        n.key = *midi;
+        n.length = readInt (j, where, "length", 1, steps, 1);
+        n.velocity = readInt (j, where, "velocity", 1, 127, 100);
+        return n;
+    }
+
     Track readTrack (const Json& j, const std::string& where)
     {
         if (! j.is_object())
             fail (where, "must be an object");
         const auto type = readString (j, where, "type", {}, true);
-        if (type != "drum" && type != "audio")
-            fail (path (where, "type"), "must be \"drum\" or \"audio\"");
+        if (type != "drum" && type != "audio" && type != "synth")
+            fail (path (where, "type"), "must be \"drum\", \"audio\" or \"synth\"");
         Track t;
-        t.type = type == "drum" ? TrackType::drum : TrackType::audio;
+        t.type = type == "drum" ? TrackType::drum : type == "audio" ? TrackType::audio : TrackType::synth;
         if (t.type == TrackType::drum)
             onlyKeys (j, where, { "id", "name", "type", "instrument", "volume", "pan", "mute", "solo", "steps" });
-        else
+        else if (t.type == TrackType::audio)
             onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "clips" });
+        else
+            onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "bars", "notes" });
         t.id = readString (j, where, "id", {}, true);
         t.name = readString (j, where, "name", t.id);
         t.volume = static_cast<float> (readNumber (j, where, "volume", 0, 1, 0.7));
@@ -145,6 +165,23 @@ namespace
                     t.steps[static_cast<std::size_t> (s.get<int>() - 1)] = true;
                 }
             }
+        }
+        else if (t.type == TrackType::synth)
+        {
+            t.bars = readInt (j, where, "bars", 1, 4, 1);
+            if (! isPatternBars (t.bars))
+                fail (path (where, "bars"), "must be 1, 2 or 4");
+            if (const auto* notes = field (j, where, "notes", false))
+            {
+                if (! notes->is_array())
+                    fail (path (where, "notes"), "must be a list");
+                if (notes->size() > static_cast<std::size_t> (maxSynthNotes))
+                    fail (path (where, "notes"), "has " + std::to_string (notes->size()) + " notes; a pattern holds at most "
+                                                     + std::to_string (maxSynthNotes));
+                for (std::size_t i = 0; i < notes->size(); ++i)
+                    t.notes.push_back (readNote ((*notes)[i], path (where, "notes") + "[" + std::to_string (i) + "]", t.bars));
+            }
+            t.notes = tidyNotes (std::move (t.notes), t.bars);
         }
         else if (const auto* clips = field (j, where, "clips", false))
         {
@@ -201,6 +238,8 @@ namespace
             auto t = readTrack ((*tracks)[i], "tracks[" + std::to_string (i) + "]");
             if (! ids.insert (t.id).second)
                 fail ("tracks[" + std::to_string (i) + "].id", "\"" + t.id + "\" is used by another track");
+            if (t.type == TrackType::synth && s.synthTrack() != nullptr)
+                fail ("tracks[" + std::to_string (i) + "]", "is a second synth track; a song has at most one (it plays the plugin)");
             s.tracks.push_back (std::move (t));
         }
         return s;
@@ -211,7 +250,7 @@ std::string songToJson (const Song& song)
 {
     Json j;
     j["format"] = songFormat;
-    j["version"] = songFormatVersion;
+    j["version"] = song.synthTrack() != nullptr ? songFormatVersion : 1;
     j["title"] = song.title;
     j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
@@ -224,7 +263,7 @@ std::string songToJson (const Song& song)
         Json track;
         track["id"] = t.id;
         track["name"] = t.name;
-        track["type"] = t.type == TrackType::drum ? "drum" : "audio";
+        track["type"] = t.type == TrackType::drum ? "drum" : t.type == TrackType::audio ? "audio" : "synth";
         if (t.type == TrackType::drum)
             track["instrument"] = toString (t.instrument);
         track["volume"] = json::number (t.volume);
@@ -237,6 +276,13 @@ std::string songToJson (const Song& song)
             for (int i = 0; i < stepsPerBar; ++i)
                 if (t.steps[static_cast<std::size_t> (i)])
                     track["steps"].push_back (i + 1);
+        }
+        else if (t.type == TrackType::synth)
+        {
+            track["bars"] = t.bars;
+            track["notes"] = Json::array();
+            for (const auto& n : t.notes)
+                track["notes"].push_back (Json { { "step", n.step + 1 }, { "key", noteName (n.key) }, { "length", n.length }, { "velocity", n.velocity } });
         }
         else
         {

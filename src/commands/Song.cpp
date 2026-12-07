@@ -68,6 +68,102 @@ const Track* Song::findTrack (std::string_view id) const noexcept
     return it == tracks.end() ? nullptr : &*it;
 }
 
+const Track* Song::synthTrack() const noexcept
+{
+    const auto it = std::find_if (tracks.begin(), tracks.end(), [] (const Track& t) { return t.type == TrackType::synth; });
+    return it == tracks.end() ? nullptr : &*it;
+}
+
+bool isPatternBars (int bars) noexcept { return bars == 1 || bars == 2 || bars == 4; }
+
+namespace
+{
+    constexpr const char* sharpNames[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+}
+
+std::string noteName (int key)
+{
+    key = std::clamp (key, 0, 127);
+    return sharpNames[key % 12] + std::to_string (key / 12 - 1);
+}
+
+std::optional<int> keyFromName (std::string_view name) noexcept
+{
+    if (name.size() < 2)
+        return std::nullopt;
+    static constexpr int letterSemitones[] = { 9, 11, 0, 2, 4, 5, 7 };  // A B C D E F G
+    const char letter = static_cast<char> (std::toupper (static_cast<unsigned char> (name[0])));
+    if (letter < 'A' || letter > 'G')
+        return std::nullopt;
+    int semitone = letterSemitones[letter - 'A'];
+    std::size_t i = 1;
+    if (name[i] == '#')
+    {
+        ++semitone;
+        ++i;
+    }
+    else if (name[i] == 'b')
+    {
+        --semitone;
+        ++i;
+    }
+    const auto octaveText = name.substr (i);
+    if (octaveText.empty() || octaveText.size() > 2 || (octaveText.size() == 2 && octaveText[0] != '-'))
+        return std::nullopt;
+    int octave = 0;
+    if (octaveText[0] == '-')
+    {
+        if (octaveText.size() != 2 || octaveText[1] != '1')
+            return std::nullopt;
+        octave = -1;
+    }
+    else if (octaveText[0] >= '0' && octaveText[0] <= '9')
+        octave = octaveText[0] - '0';
+    else
+        return std::nullopt;
+    const int key = (octave + 1) * 12 + semitone;
+    if (key < 0 || key > 127)
+        return std::nullopt;
+    return key;
+}
+
+std::string checkNotes (const std::vector<Note>& notes, int bars)
+{
+    if (! isPatternBars (bars))
+        return "bars must be 1, 2 or 4";
+    if (notes.size() > static_cast<std::size_t> (maxSynthNotes))
+        return "a pattern holds at most " + std::to_string (maxSynthNotes) + " notes";
+    const int steps = bars * stepsPerBar;
+    for (std::size_t i = 0; i < notes.size(); ++i)
+    {
+        const auto& n = notes[i];
+        const auto where = "note " + std::to_string (i + 1) + ": ";
+        if (n.step < 0 || n.step >= steps)
+            return where + "step must be 0 to " + std::to_string (steps - 1);
+        if (n.key < 0 || n.key > 127)
+            return where + "key must be C-1 to G9";
+        if (n.length < 1 || n.length > steps)
+            return where + "length must be 1 to " + std::to_string (steps) + " sixteenths";
+        if (n.velocity < 1 || n.velocity > 127)
+            return where + "velocity must be 1 to 127";
+    }
+    return {};
+}
+
+std::vector<Note> tidyNotes (std::vector<Note> notes, int bars)
+{
+    const int steps = bars * stepsPerBar;
+    std::vector<Note> out;
+    for (auto& n : notes)
+    {
+        n.length = std::min (n.length, steps - n.step);
+        std::erase_if (out, [&n] (const Note& o) { return o.step == n.step && o.key == n.key; });
+        out.push_back (n);
+    }
+    std::stable_sort (out.begin(), out.end(), [] (const Note& a, const Note& b) { return a.step != b.step ? a.step < b.step : a.key < b.key; });
+    return out;
+}
+
 bool isPresetId (std::string_view id) noexcept
 {
     constexpr std::string_view ext = ".fxp";
@@ -184,14 +280,26 @@ Song apply (Song song, const Command& command)
                 auto t = c.track;
                 t.volume = clampUnit (t.volume, 0.0f, 1.0f);
                 t.pan = std::isfinite (t.pan) ? std::clamp (t.pan, -1.0f, 1.0f) : 0.0f;
-                if (t.type == TrackType::audio)
+                if (t.type == TrackType::synth)
+                {
+                    if (song.synthTrack() != nullptr || ! checkNotes (t.notes, t.bars).empty())
+                        return;
+                    t.steps = {};
+                    t.clips.clear();
+                    t.notes = tidyNotes (std::move (t.notes), t.bars);
+                }
+                else if (t.type == TrackType::audio)
                 {
                     t.steps = {};
                     t.clips = tidyClips (std::move (t.clips));
+                    t.notes.clear();
+                    t.bars = 1;
                 }
                 else
                 {
                     t.clips.clear();
+                    t.notes.clear();
+                    t.bars = 1;
                 }
                 song.tracks.push_back (std::move (t));
             }
@@ -202,6 +310,17 @@ Song apply (Song song, const Command& command)
         [&] (const SetSynthPreset& c) {
             if (c.preset.empty() || isPresetId (c.preset))
                 song.synthPreset = c.preset;
+        },
+        [&] (const SetNotes& c) {
+            if (! checkNotes (c.notes, c.bars).empty())
+                return;
+            withTrack (song, c.id, [&] (Track& t) {
+                if (t.type == TrackType::synth)
+                {
+                    t.bars = c.bars;
+                    t.notes = tidyNotes (c.notes, c.bars);
+                }
+            });
         },
     }, command);
     return song;

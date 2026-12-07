@@ -17,13 +17,13 @@ This answers the open question in `docs/phase4-sequencer-songs.md` ("should a pa
 ```json
 { "id": "bass", "name": "Bass", "type": "synth", "volume": 0.7, "pan": 0, "mute": false, "solo": false,
   "bars": 2,
-  "notes": [ { "step": 0, "key": "A1", "length": 2, "velocity": 100 },
-             { "step": 3, "key": "A2", "length": 1, "velocity": 80 } ] }
+  "notes": [ { "step": 1, "key": "A1", "length": 2, "velocity": 100 },
+             { "step": 4, "key": "A2", "length": 1, "velocity": 80 } ] }
 ```
 
-- `step` is a 16th within the pattern (0 to 16 × bars − 1). `length` is in 16ths (1 to 16 × bars). `velocity` is 1 to 127. `key` is a note name from C-1 to G9, where middle C is C4, as Surge shows it.
+- `step` is a 16th within the pattern, counted from 1 like drum steps (1 to 16 × bars). `length` is in 16ths (1 to 16 × bars). `velocity` is 1 to 127. `key` is a note name from C-1 to G9, where middle C is C4, as Surge shows it.
 - **At most one synth track per song**, because there is one plugin slot. (More plugins per song would be a later phase.) At most 256 notes in it.
-- Strict loading as before: a bad note names its index and field. Songs without a synth track load as they do now, and the plugin then plays at full level outside the mixer, as today.
+- Strict loading as before: a bad note names its index and field. Songs with a synth track are saved as format version 2; songs without one stay version 1, so older builds still open them. Songs without a synth track load as they do now, and the plugin then plays at full level outside the mixer, as today.
 - `songs/example.json` gains a 2-bar bassline played by the synth.
 
 ## Commands (`/src/commands`)
