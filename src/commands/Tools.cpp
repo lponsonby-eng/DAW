@@ -18,6 +18,22 @@ namespace
     {
         return { "steps", Type::stepList, required, 1, stepsPerBar, {}, stepsDescription };
     }
+
+    Field fileField()
+    {
+        return { "file", Type::string, true, 1, static_cast<double> (maxClipPathLength), {},
+                 "Audio file (WAV, AIFF, FLAC, Ogg or MP3) relative to the song's folder, with / separators, e.g. audio/bass.wav" };
+    }
+
+    Field barField (bool required)
+    {
+        return { "bar", Type::integer, required, 1, maxBar, {}, "Bar the clip starts on; 1 is the first bar after play" + std::string (required ? "" : " (default 1)") };
+    }
+
+    Field loopField()
+    {
+        return { "loop_bars", Type::integer, false, 0, maxLoopBars, {}, "Restart the clip every this many bars; 0 or left out plays it once" };
+    }
 }
 
 const std::vector<ToolDefinition>& toolDefinitions()
@@ -30,7 +46,7 @@ const std::vector<ToolDefinition>& toolDefinitions()
         { "set_master_volume", "Set the master output volume.",
           { { "volume", Type::number, true, 0, 1, {}, "Linear gain 0-1" } } },
         { "set_pattern",
-          "Edit a track's one-bar, 16-step pattern. Use mode 'replace' to write a whole new pattern, or 'add'/'remove' to change only some steps.",
+          "Edit a drum track's one-bar, 16-step pattern. Use mode 'replace' to write a whole new pattern, or 'add'/'remove' to change only some steps.",
           { { "track_id", Type::string, true, 1, 64, {}, "" },
             stepsField (true),
             { "mode", Type::choice, true, 0, 0, { "replace", "add", "remove" },
@@ -45,6 +61,14 @@ const std::vector<ToolDefinition>& toolDefinitions()
           { { "name", Type::string, true, 1, 40, {}, "" },
             { "instrument", Type::choice, true, 0, 0, { "kick", "snare", "hat" }, "" },
             stepsField (false) } },
+        { "add_audio_track",
+          "Add an audio track that plays a file (a stem, loop or one-shot) in time with the bars. Audio plays at its own speed: tempo changes don't stretch it.",
+          { { "name", Type::string, true, 1, 40, {}, "" }, fileField(), barField (false), loopField() } },
+        { "add_clip",
+          "Place an audio file on an audio track. A track plays one clip at a time: a clip starting cuts off the one before. A clip already starting on that bar is replaced.",
+          { { "track_id", Type::string, true, 1, 64, {}, "" }, fileField(), barField (true), loopField() } },
+        { "remove_clip", "Remove the clip that starts on a given bar of an audio track.",
+          { { "track_id", Type::string, true, 1, 64, {}, "" }, barField (true) } },
         { "remove_track", "Delete a track. Only do this when the musician clearly asks for it.",
           { { "track_id", Type::string, true, 1, 64, {}, "" } } },
         { "undo", "Undo the most recent change (yours or the musician's), including one still waiting for the next bar.", {} },
@@ -214,6 +238,26 @@ namespace
         return o;
     }
 
+    std::string clipText (const Clip& c)
+    {
+        return c.file + " at bar " + std::to_string (c.bar)
+             + (c.loopBars > 0 ? ", looping every " + std::to_string (c.loopBars) + (c.loopBars == 1 ? " bar" : " bars") : "");
+    }
+
+    std::optional<Clip> clipFromInput (const json& input, std::string& problem)
+    {
+        Clip c;
+        c.file = input["file"].get<std::string>();
+        c.bar = input.contains ("bar") ? input["bar"].get<int>() : 1;
+        c.loopBars = input.contains ("loop_bars") ? input["loop_bars"].get<int>() : 0;
+        if (! isSafeClipPath (c.file))
+        {
+            problem = "file must be a path inside the song's folder, like audio/bass.wav (no .., no drive letter or leading /, no backslashes)";
+            return std::nullopt;
+        }
+        return c;
+    }
+
     ToolOutcome unknownTrack (const Song& song, const std::string& id)
     {
         std::string ids;
@@ -253,6 +297,8 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         const auto* track = song.findTrack (id);
         if (track == nullptr)
             return unknownTrack (song, id);
+        if (track->type != TrackType::drum)
+            return error ("\"" + id + "\" is an audio track: it has clips, not steps. Use add_clip or remove_clip.");
         const auto steps = stepNumbers (input["steps"]);
         const auto wanted = patternFromSteps (steps);
         const auto mode = input["mode"].get<std::string>();
@@ -290,6 +336,49 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
             t.steps = patternFromSteps (stepNumbers (input["steps"]));
         const auto label = "Add track " + t.name + " (id " + t.id + ")";
         return edit (AddTrack { t }, label);
+    }
+    if (name == "add_audio_track")
+    {
+        std::string problem;
+        const auto clip = clipFromInput (input, problem);
+        if (! clip)
+            return error ("Invalid input for add_audio_track: " + problem + ".");
+        Track t;
+        t.type = TrackType::audio;
+        t.name = input["name"].get<std::string>();
+        t.id = uniqueTrackId (song, t.name);
+        t.volume = 0.8f;
+        t.clips = { *clip };
+        return edit (AddTrack { t }, "Add audio track " + t.name + " (id " + t.id + "): " + clipText (*clip));
+    }
+    if (name == "add_clip" || name == "remove_clip")
+    {
+        const auto id = input["track_id"].get<std::string>();
+        const auto* track = song.findTrack (id);
+        if (track == nullptr)
+            return unknownTrack (song, id);
+        if (track->type != TrackType::audio)
+            return error ("\"" + id + "\" is a drum track: it has steps, not clips. Use add_audio_track for audio.");
+        auto clips = track->clips;
+        if (name == "add_clip")
+        {
+            std::string problem;
+            const auto clip = clipFromInput (input, problem);
+            if (! clip)
+                return error ("Invalid input for add_clip: " + problem + ".");
+            clips.push_back (*clip);
+            return edit (SetClips { id, clips }, track->name + " clip " + clipText (*clip));
+        }
+        const auto bar = input["bar"].get<int>();
+        if (std::erase_if (clips, [bar] (const Clip& c) { return c.bar == bar; }) == 0)
+        {
+            std::string bars;
+            for (const auto& c : track->clips)
+                bars += (bars.empty() ? "" : ", ") + std::to_string (c.bar);
+            return error ("No clip on " + track->name + " starts at bar " + std::to_string (bar) + ". Clips start at bars: "
+                          + (bars.empty() ? "none" : bars) + ".");
+        }
+        return edit (SetClips { id, clips }, track->name + " remove clip at bar " + std::to_string (bar));
     }
     if (name == "remove_track")
     {

@@ -66,6 +66,13 @@ TEST_CASE ("any song survives save and load unchanged", "[songfile]")
     song.tracks.push_back ({});
     song.tracks.back().id = "empty";
     song.tracks.back().name = "No steps";
+    Track audio;
+    audio.id = "stem";
+    audio.name = "Stem";
+    audio.type = TrackType::audio;
+    audio.volume = 0.65f;
+    audio.clips = { { "audio/bass loop.wav", 1, 2 }, { "audio/fill.flac", 9, 0 } };
+    song.tracks.push_back (audio);
 
     const auto text = songToJson (song);
     const auto back = songFromJson (text);
@@ -122,7 +129,38 @@ TEST_CASE ("bad song files are refused with the place and the problem", "[songfi
                 ContainsSubstring ("tracks[0].steps must be a list of step numbers from 1 to 16"));
     CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "drum", "instrument": "kick"}, {"id": "k", "type": "drum", "instrument": "hat"})")),
                 ContainsSubstring ("tracks[1].id \"k\" is used by another track"));
-    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "audio", "instrument": "kick"})")), ContainsSubstring ("tracks[0].type must be \"drum\""));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "midi"})")), ContainsSubstring ("tracks[0].type must be \"drum\" or \"audio\""));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "audio", "instrument": "kick"})")),
+                ContainsSubstring ("tracks[0] has an unknown key \"instrument\""));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "b", "type": "audio", "clips": [{"file": "../secret.wav", "bar": 1}]})")),
+                ContainsSubstring ("tracks[0].clips[0].file must be a path inside the song's folder"));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "b", "type": "audio", "clips": [{"file": "a.wav", "bar": 0}]})")),
+                ContainsSubstring ("tracks[0].clips[0].bar must be a whole number from 1 to 9999"));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "b", "type": "audio", "clips": [{"file": "a.wav", "bar": 1, "loopBars": 1.5}]})")),
+                ContainsSubstring ("tracks[0].clips[0].loopBars must be a whole number from 0 to 64"));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "b", "type": "audio", "clips": [{"file": "a.wav", "bar": 3}, {"file": "b.wav", "bar": 3}]})")),
+                ContainsSubstring ("tracks[0].clips[1].bar 3 is the start of another clip"));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "b", "type": "audio", "clips": [{"file": "a.wav", "bar": 1, "gain": 2}]})")),
+                ContainsSubstring ("tracks[0].clips[0] has an unknown key \"gain\""));
     CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "drum", "instrument": "kick", "colour": "red"})")),
                 ContainsSubstring ("tracks[0] has an unknown key \"colour\""));
+}
+
+TEST_CASE ("audio tracks are written with one clip per line", "[songfile]")
+{
+    Song song;
+    Track t;
+    t.id = "bass";
+    t.name = "Bass";
+    t.type = TrackType::audio;
+    t.volume = 0.8f;
+    t.clips = { { "audio/bass.wav", 1, 2 } };
+    song.tracks.push_back (t);
+    const auto text = songToJson (song);
+    CHECK_THAT (text, ContainsSubstring (R"(      "type": "audio",)"));
+    CHECK_THAT (text, ContainsSubstring (R"(      "clips": [
+        { "file": "audio/bass.wav", "bar": 1, "loopBars": 2 }
+      ])"));
+    CHECK_FALSE (text.find ("steps") != std::string::npos);
+    CHECK_FALSE (text.find ("instrument") != std::string::npos);
 }

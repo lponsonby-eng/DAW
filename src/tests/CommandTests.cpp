@@ -62,3 +62,51 @@ TEST_CASE ("master volume is clamped", "[commands]")
     CHECK (apply (defaultSong(), SetMasterVolume { 2.0f }).masterVolume == 1.0f);
     CHECK (apply (defaultSong(), SetMasterVolume { -1.0f }).masterVolume == 0.0f);
 }
+
+TEST_CASE ("clip paths must stay inside the song's folder", "[commands]")
+{
+    CHECK (isSafeClipPath ("bass.wav"));
+    CHECK (isSafeClipPath ("audio/bass loop (take 2).wav"));
+    CHECK (isSafeClipPath ("stems/drums/kit.flac"));
+    CHECK_FALSE (isSafeClipPath (""));
+    CHECK_FALSE (isSafeClipPath ("/etc/passwd"));
+    CHECK_FALSE (isSafeClipPath ("../other/song.wav"));
+    CHECK_FALSE (isSafeClipPath ("audio/../../x.wav"));
+    CHECK_FALSE (isSafeClipPath ("./bass.wav"));
+    CHECK_FALSE (isSafeClipPath ("audio//bass.wav"));
+    CHECK_FALSE (isSafeClipPath ("audio/"));
+    CHECK_FALSE (isSafeClipPath ("C:/Users/x.wav"));
+    CHECK_FALSE (isSafeClipPath ("audio\\bass.wav"));
+    CHECK_FALSE (isSafeClipPath (std::string (201, 'a')));
+}
+
+TEST_CASE ("clips are tidied: sorted, deduplicated by bar, unsafe ones dropped", "[commands]")
+{
+    const auto clips = tidyClips ({ { "b.wav", 9, 0 }, { "a.wav", 1, 100 }, { "../x.wav", 2, 0 }, { "c.wav", 9, 1 }, { "d.wav", 0, 0 } });
+    REQUIRE (clips.size() == 2);
+    CHECK (clips[0] == Clip { "a.wav", 1, maxLoopBars });
+    CHECK (clips[1] == Clip { "c.wav", 9, 1 });  // the later clip on bar 9 wins
+}
+
+TEST_CASE ("step edits apply to drum tracks, clip edits to audio tracks", "[commands]")
+{
+    auto song = defaultSong();
+    Track audio;
+    audio.id = "bass";
+    audio.type = TrackType::audio;
+    audio.steps[0] = true;                      // ignored: audio tracks have no steps
+    audio.clips = { { "bass.wav", 1, 0 } };
+    song = apply (song, AddTrack { audio });
+    const auto* t = song.findTrack ("bass");
+    REQUIRE (t != nullptr);
+    CHECK (t->steps == Pattern {});
+    CHECK (t->clips.size() == 1);
+
+    CHECK (apply (song, ToggleStep { "bass", 3 }) == song);
+    CHECK (apply (song, SetSteps { "bass", patternFromSteps ({ 1 }) }) == song);
+    CHECK (apply (song, SetClips { "kick", { { "x.wav", 1, 0 } } }) == song);
+
+    const auto changed = apply (song, SetClips { "bass", { { "fill.wav", 5, 0 }, { "loop.wav", 1, 4 } } });
+    REQUIRE (changed.findTrack ("bass")->clips.size() == 2);
+    CHECK (changed.findTrack ("bass")->clips[0].file == "loop.wav");
+}

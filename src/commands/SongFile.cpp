@@ -66,7 +66,22 @@ namespace
             for (std::size_t i = 0; i < j.size(); ++i)
             {
                 out += (i > 0 ? ",\n" : "") + inner;
-                print (j[i], out, indent + 2);
+                if (j[i].is_object() && ! j[i].empty() && std::all_of (j[i].begin(), j[i].end(), isScalar))
+                {
+                    // Small flat objects (clips) on one line.
+                    out += "{ ";
+                    bool first = true;
+                    for (const auto& [key, value] : j[i].items())
+                    {
+                        out += (first ? "" : ", ") + Json (key).dump() + ": " + value.dump();
+                        first = false;
+                    }
+                    out += " }";
+                }
+                else
+                {
+                    print (j[i], out, indent + 2);
+                }
             }
             out += "\n" + pad + "]";
         }
@@ -144,34 +159,82 @@ namespace
         return v->get<std::string>();
     }
 
+    int readInt (const Json& obj, const std::string& where, const char* key, int lo, int hi, int fallback, bool required = false)
+    {
+        const auto* v = field (obj, where, key, required);
+        if (v == nullptr)
+            return fallback;
+        if (! v->is_number_integer() || v->get<std::int64_t>() < lo || v->get<std::int64_t>() > hi)
+            fail (path (where, key), "must be a whole number from " + std::to_string (lo) + " to " + std::to_string (hi));
+        return v->get<int>();
+    }
+
+    Clip readClip (const Json& j, const std::string& where)
+    {
+        if (! j.is_object())
+            fail (where, "must be an object");
+        onlyKeys (j, where, { "file", "bar", "loopBars" });
+        Clip c;
+        c.file = readString (j, where, "file", {}, true);
+        if (! isSafeClipPath (c.file))
+            fail (path (where, "file"), "must be a path inside the song's folder, like \"audio/bass.wav\" (no \"..\", no drive or leading /)");
+        c.bar = readInt (j, where, "bar", 1, maxBar, 1, true);
+        c.loopBars = readInt (j, where, "loopBars", 0, maxLoopBars, 0);
+        return c;
+    }
+
     Track readTrack (const Json& j, const std::string& where)
     {
         if (! j.is_object())
             fail (where, "must be an object");
-        onlyKeys (j, where, { "id", "name", "type", "instrument", "volume", "pan", "mute", "solo", "steps" });
+        const auto type = readString (j, where, "type", {}, true);
+        if (type != "drum" && type != "audio")
+            fail (path (where, "type"), "must be \"drum\" or \"audio\"");
         Track t;
+        t.type = type == "drum" ? TrackType::drum : TrackType::audio;
+        if (t.type == TrackType::drum)
+            onlyKeys (j, where, { "id", "name", "type", "instrument", "volume", "pan", "mute", "solo", "steps" });
+        else
+            onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "clips" });
         t.id = readString (j, where, "id", {}, true);
         t.name = readString (j, where, "name", t.id);
-        if (readString (j, where, "type", {}, true) != "drum")
-            fail (path (where, "type"), "must be \"drum\" (the only track type so far)");
-        const auto instrument = instrumentFromString (readString (j, where, "instrument", {}, true));
-        if (! instrument)
-            fail (path (where, "instrument"), "must be one of: kick, snare, hat");
-        t.instrument = *instrument;
         t.volume = static_cast<float> (readNumber (j, where, "volume", 0, 1, 0.7));
         t.pan = static_cast<float> (readNumber (j, where, "pan", -1, 1, 0));
         t.mute = readBool (j, where, "mute", false);
         t.solo = readBool (j, where, "solo", false);
-        if (const auto* steps = field (j, where, "steps", false))
+
+        if (t.type == TrackType::drum)
         {
-            if (! steps->is_array())
-                fail (path (where, "steps"), "must be a list of step numbers from 1 to 16");
-            for (const auto& s : *steps)
+            const auto instrument = instrumentFromString (readString (j, where, "instrument", {}, true));
+            if (! instrument)
+                fail (path (where, "instrument"), "must be one of: kick, snare, hat");
+            t.instrument = *instrument;
+            if (const auto* steps = field (j, where, "steps", false))
             {
-                if (! s.is_number_integer() || s.get<int>() < 1 || s.get<int>() > stepsPerBar)
+                if (! steps->is_array())
                     fail (path (where, "steps"), "must be a list of step numbers from 1 to 16");
-                t.steps[static_cast<std::size_t> (s.get<int>() - 1)] = true;
+                for (const auto& s : *steps)
+                {
+                    if (! s.is_number_integer() || s.get<int>() < 1 || s.get<int>() > stepsPerBar)
+                        fail (path (where, "steps"), "must be a list of step numbers from 1 to 16");
+                    t.steps[static_cast<std::size_t> (s.get<int>() - 1)] = true;
+                }
             }
+        }
+        else if (const auto* clips = field (j, where, "clips", false))
+        {
+            if (! clips->is_array())
+                fail (path (where, "clips"), "must be a list");
+            std::set<int> bars;
+            for (std::size_t i = 0; i < clips->size(); ++i)
+            {
+                const auto clipWhere = path (where, "clips") + "[" + std::to_string (i) + "]";
+                auto c = readClip ((*clips)[i], clipWhere);
+                if (! bars.insert (c.bar).second)
+                    fail (clipWhere + ".bar", std::to_string (c.bar) + " is the start of another clip on this track");
+                t.clips.push_back (std::move (c));
+            }
+            t.clips = tidyClips (std::move (t.clips));
         }
         return t;
     }
@@ -225,16 +288,26 @@ std::string songToJson (const Song& song)
         Json track;
         track["id"] = t.id;
         track["name"] = t.name;
-        track["type"] = "drum";
-        track["instrument"] = toString (t.instrument);
+        track["type"] = t.type == TrackType::drum ? "drum" : "audio";
+        if (t.type == TrackType::drum)
+            track["instrument"] = toString (t.instrument);
         track["volume"] = number (t.volume);
         track["pan"] = number (t.pan);
         track["mute"] = t.mute;
         track["solo"] = t.solo;
-        track["steps"] = Json::array();
-        for (int i = 0; i < stepsPerBar; ++i)
-            if (t.steps[static_cast<std::size_t> (i)])
-                track["steps"].push_back (i + 1);
+        if (t.type == TrackType::drum)
+        {
+            track["steps"] = Json::array();
+            for (int i = 0; i < stepsPerBar; ++i)
+                if (t.steps[static_cast<std::size_t> (i)])
+                    track["steps"].push_back (i + 1);
+        }
+        else
+        {
+            track["clips"] = Json::array();
+            for (const auto& c : t.clips)
+                track["clips"].push_back (Json { { "file", c.file }, { "bar", c.bar }, { "loopBars", c.loopBars } });
+        }
         j["tracks"].push_back (track);
     }
     std::string out;

@@ -21,16 +21,42 @@ std::optional<Instrument> instrumentFromString (std::string_view) noexcept;
 
 using Pattern = std::array<bool, stepsPerBar>;  // one entry per 16th-note step in the bar
 
+inline constexpr int maxBar = 9999;
+inline constexpr int maxLoopBars = 64;
+inline constexpr std::size_t maxClipPathLength = 200;
+
+/** An audio file placed on an audio track. */
+struct Clip
+{
+    std::string file;  // relative to the song's folder, '/'-separated; see isSafeClipPath
+    int bar = 1;       // 1-based start bar
+    int loopBars = 0;  // 0: play once; N: restart every N bars from the start bar
+
+    bool operator== (const Clip&) const = default;
+};
+
+/** A path is usable if it is relative, uses '/', has no "." or ".." parts and no empty parts,
+    and is at most maxClipPathLength bytes. Songs, and Claude, can only reach their own folder. */
+bool isSafeClipPath (std::string_view path) noexcept;
+
+/** Clips sorted by start bar, with unsafe paths, out-of-range bars and duplicate start bars
+    dropped (the later duplicate wins) and loopBars clamped. */
+std::vector<Clip> tidyClips (std::vector<Clip> clips);
+
+enum class TrackType { drum, audio };
+
 struct Track
 {
     std::string id;
     std::string name;
-    Instrument instrument = Instrument::kick;
+    TrackType type = TrackType::drum;
+    Instrument instrument = Instrument::kick;  // drum tracks
     float volume = 0.7f;  // linear gain 0..1
     float pan = 0.0f;     // -1 left .. 1 right
     bool mute = false;
     bool solo = false;
-    Pattern steps {};
+    Pattern steps {};         // drum tracks
+    std::vector<Clip> clips;  // audio tracks, as tidyClips leaves them
 
     bool operator== (const Track&) const = default;
 };

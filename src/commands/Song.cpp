@@ -25,6 +25,43 @@ std::optional<Instrument> instrumentFromString (std::string_view s) noexcept
     return std::nullopt;
 }
 
+bool isSafeClipPath (std::string_view path) noexcept
+{
+    if (path.empty() || path.size() > maxClipPathLength || path.front() == '/')
+        return false;
+    std::size_t start = 0;
+    while (start <= path.size())
+    {
+        const auto end = std::min (path.find ('/', start), path.size());
+        const auto part = path.substr (start, end - start);
+        if (part.empty() || part == "." || part == "..")
+            return false;
+        for (char ch : part)
+        {
+            const auto c = static_cast<unsigned char> (ch);
+            if (c < 0x20 || c == 0x7f || ch == '\\' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|')
+                return false;
+        }
+        start = end + 1;
+    }
+    return true;
+}
+
+std::vector<Clip> tidyClips (std::vector<Clip> clips)
+{
+    std::vector<Clip> out;
+    for (auto& c : clips)
+    {
+        if (! isSafeClipPath (c.file) || c.bar < 1 || c.bar > maxBar)
+            continue;
+        c.loopBars = std::clamp (c.loopBars, 0, maxLoopBars);
+        std::erase_if (out, [&c] (const Clip& o) { return o.bar == c.bar; });
+        out.push_back (std::move (c));
+    }
+    std::stable_sort (out.begin(), out.end(), [] (const Clip& a, const Clip& b) { return a.bar < b.bar; });
+    return out;
+}
+
 const Track* Song::findTrack (std::string_view id) const noexcept
 {
     const auto it = std::find_if (tracks.begin(), tracks.end(), [id] (const Track& t) { return t.id == id; });
@@ -99,15 +136,32 @@ Song apply (Song song, const Command& command)
         },
         [&] (const ToggleStep& c) {
             if (c.step >= 0 && c.step < stepsPerBar)
-                withTrack (song, c.id, [&] (Track& t) { t.steps[static_cast<std::size_t> (c.step)] = ! t.steps[static_cast<std::size_t> (c.step)]; });
+                withTrack (song, c.id, [&] (Track& t) {
+                    if (t.type == TrackType::drum)
+                        t.steps[static_cast<std::size_t> (c.step)] = ! t.steps[static_cast<std::size_t> (c.step)];
+                });
         },
-        [&] (const SetSteps& c) { withTrack (song, c.id, [&] (Track& t) { t.steps = c.steps; }); },
+        [&] (const SetSteps& c) {
+            withTrack (song, c.id, [&] (Track& t) { if (t.type == TrackType::drum) t.steps = c.steps; });
+        },
+        [&] (const SetClips& c) {
+            withTrack (song, c.id, [&] (Track& t) { if (t.type == TrackType::audio) t.clips = tidyClips (c.clips); });
+        },
         [&] (const AddTrack& c) {
             if (! c.track.id.empty() && song.findTrack (c.track.id) == nullptr)
             {
                 auto t = c.track;
                 t.volume = clampUnit (t.volume, 0.0f, 1.0f);
                 t.pan = std::isfinite (t.pan) ? std::clamp (t.pan, -1.0f, 1.0f) : 0.0f;
+                if (t.type == TrackType::audio)
+                {
+                    t.steps = {};
+                    t.clips = tidyClips (std::move (t.clips));
+                }
+                else
+                {
+                    t.clips.clear();
+                }
                 song.tracks.push_back (std::move (t));
             }
         },

@@ -116,3 +116,35 @@ TEST_CASE ("undo is passed through to the caller", "[tools]")
 {
     CHECK (planToolCall ("undo", json::object(), song).kind == Kind::undo);
 }
+
+TEST_CASE ("audio tracks and clips through tools", "[tools]")
+{
+    const auto added = planToolCall ("add_audio_track", json { { "name", "Bass" }, { "file", "audio/bass.wav" }, { "loop_bars", 2 } }, song);
+    CHECK (added.label == "Add audio track Bass (id bass): audio/bass.wav at bar 1, looping every 2 bars");
+    const auto withBass = applyOutcome (added);
+    const auto* bass = withBass.findTrack ("bass");
+    REQUIRE (bass != nullptr);
+    CHECK (bass->type == TrackType::audio);
+    CHECK (bass->clips == std::vector<Clip> { { "audio/bass.wav", 1, 2 } });
+
+    const auto clip = planToolCall ("add_clip", json { { "track_id", "bass" }, { "file", "audio/fill.wav" }, { "bar", 8 } }, withBass);
+    REQUIRE (clip.kind == Kind::edit);
+    CHECK (clip.label == "Bass clip audio/fill.wav at bar 8");
+    const auto withFill = applyAll (withBass, clip.commands);
+    CHECK (withFill.findTrack ("bass")->clips.size() == 2);
+
+    const auto removed = planToolCall ("remove_clip", json { { "track_id", "bass" }, { "bar", 1 } }, withFill);
+    REQUIRE (removed.kind == Kind::edit);
+    CHECK (applyAll (withFill, removed.commands).findTrack ("bass")->clips == std::vector<Clip> { { "audio/fill.wav", 8, 0 } });
+
+    CHECK_THAT (planToolCall ("remove_clip", json { { "track_id", "bass" }, { "bar", 3 } }, withFill).message,
+                ContainsSubstring ("Clips start at bars: 1, 8"));
+    CHECK_THAT (planToolCall ("add_clip", json { { "track_id", "kick" }, { "file", "a.wav" }, { "bar", 1 } }, withFill).message,
+                ContainsSubstring ("is a drum track"));
+    CHECK_THAT (planToolCall ("set_pattern", json { { "track_id", "bass" }, { "steps", { 1 } }, { "mode", "replace" } }, withFill).message,
+                ContainsSubstring ("is an audio track"));
+    CHECK_THAT (planToolCall ("add_audio_track", json { { "name", "X" }, { "file", "../../x.wav" } }, song).message,
+                ContainsSubstring ("inside the song's folder"));
+    CHECK_THAT (planToolCall ("add_clip", json { { "track_id", "bass" }, { "file", "a.wav" }, { "bar", 0 } }, withFill).message,
+                ContainsSubstring ("bar must be a whole number from 1 to 9999"));
+}
