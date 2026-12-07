@@ -1,0 +1,54 @@
+{
+  "format": "livedaw-song",
+  "version": 1,
+  "title": "Example: four on the floor",
+  "bpm": 124,
+  "metronome": false,
+  "masterVolume": 0.8,
+  "tracks": [
+    {
+      "id": "kick",
+      "name": "Kick",
+      "type": "drum",
+      "instrument": "kick",
+      "volume": 0.9,
+      "pan": 0,
+      "mute": false,
+      "solo": false,
+      "steps": [1, 5, 9, 13]
+    },
+    {
+      "id": "clap",
+      "name": "Snare",
+      "type": "drum",
+      "instrument": "snare",
+      "volume": 0.7,
+      "pan": 0.1,
+      "mute": false,
+      "solo": false,
+      "steps": [5, 13]
+    },
+    {
+      "id": "open-hat",
+      "name": "Offbeat hat",
+      "type": "drum",
+      "instrument": "hat",
+      "volume": 0.6,
+      "pan": -0.3,
+      "mute": false,
+      "solo": false,
+      "steps": [3, 7, 11, 15]
+    },
+    {
+      "id": "hat-16ths",
+      "name": "16th hats",
+      "type": "drum",
+      "instrument": "hat",
+      "volume": 0.25,
+      "pan": 0.35,
+      "mute": false,
+      "solo": false,
+      "steps": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    }
+  ]
+}

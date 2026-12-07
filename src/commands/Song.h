@@ -38,6 +38,7 @@ struct Track
 /** A song as plain values. The message thread edits copies; the audio thread reads immutable snapshots. */
 struct Song
 {
+    std::string title = "Untitled";
     double bpm = 110.0;
     bool metronome = false;
     float masterVolume = 0.8f;  // linear gain 0..1
@@ -47,7 +48,7 @@ struct Song
     const Track* findTrack (std::string_view id) const noexcept;
 };
 
-/** The prototype's starting song: kick, snare and hi-hat at 110 BPM. */
+/** The prototype's starting song: kick, snare and hi-hat at 110 BPM, titled "New song". */
 Song defaultSong();
 
 /** Step numbers (0-based) to a pattern. Out-of-range numbers are ignored. */

@@ -43,6 +43,7 @@ Pattern patternFromSteps (const std::vector<int>& steps)
 Song defaultSong()
 {
     Song s;
+    s.title = "New song";
     const auto track = [] (std::string id, std::string name, Instrument instrument, float volume, float pan, std::vector<int> hits) {
         Track t;
         t.id = std::move (id);

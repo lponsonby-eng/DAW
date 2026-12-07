@@ -1,0 +1,128 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include "commands/Command.h"
+#include "commands/SongFile.h"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+using namespace livedaw::commands;
+using Catch::Matchers::ContainsSubstring;
+namespace fs = std::filesystem;
+
+namespace
+{
+std::string readText (const fs::path& p)
+{
+    std::ifstream in (p, std::ios::binary);
+    std::ostringstream s;
+    s << in.rdbuf();
+    return s.str();
+}
+
+std::string errorFor (const std::string& text)
+{
+    const auto r = songFromJson (text);
+    CHECK_FALSE (r.song.has_value());
+    return r.error;
+}
+
+const std::string minimal = R"({"format": "livedaw-song", "version": 1, "bpm": 120, "tracks": []})";
+
+std::string withTrack (const std::string& track)
+{
+    return R"({"format": "livedaw-song", "version": 1, "bpm": 120, "tracks": [)" + track + "]}";
+}
+}
+
+TEST_CASE ("the example song round-trips byte for byte", "[songfile]")
+{
+    const fs::path example = fs::path (LIVEDAW_SONGS_DIR) / "example.json";
+    const auto text = readText (example);
+    REQUIRE_FALSE (text.empty());
+    const auto loaded = songFromJson (text);
+    INFO (loaded.error);
+    REQUIRE (loaded.song.has_value());
+    CHECK (loaded.song->title == "Example: four on the floor");
+    CHECK (loaded.song->bpm == 124);
+    CHECK (loaded.song->tracks.size() == 4);
+    CHECK (loaded.song->tracks[0].volume == 0.9f);
+    CHECK (songToJson (*loaded.song) == text);
+}
+
+TEST_CASE ("any song survives save and load unchanged", "[songfile]")
+{
+    auto song = defaultSong();
+    song.title = "Ünïcode \"quotes\" and\nnewlines";
+    song.bpm = 123.45;
+    song.metronome = true;
+    song.masterVolume = 0.123f;
+    song.tracks[1].pan = -0.77f;
+    song.tracks[2].mute = true;
+    song.tracks[0].solo = true;
+    song.tracks[0].volume = 1.0f / 3.0f;
+    song.tracks.push_back ({});
+    song.tracks.back().id = "empty";
+    song.tracks.back().name = "No steps";
+
+    const auto text = songToJson (song);
+    const auto back = songFromJson (text);
+    INFO (back.error);
+    REQUIRE (back.song.has_value());
+    CHECK (*back.song == song);
+    CHECK (songToJson (*back.song) == text);
+}
+
+TEST_CASE ("files save atomically and load back", "[songfile]")
+{
+    const auto dir = fs::temp_directory_path() / ("livedaw-songfile-test-" + std::to_string (std::rand()));
+    fs::create_directories (dir);
+    const auto file = dir / "song.json";
+    auto song = defaultSong();
+    CHECK (saveSongFile (file, song).empty());
+    song.bpm = 140;
+    CHECK (saveSongFile (file, song).empty());  // over an existing file
+    CHECK_FALSE (fs::exists (dir / "song.json.saving"));
+    const auto loaded = loadSongFile (file);
+    REQUIRE (loaded.song.has_value());
+    CHECK (*loaded.song == song);
+    CHECK_THAT (loadSongFile (dir / "missing.json").error, ContainsSubstring ("couldn't open"));
+    fs::remove_all (dir);
+}
+
+TEST_CASE ("optional fields take sensible defaults", "[songfile]")
+{
+    const auto r = songFromJson (withTrack (R"({"id": "k", "type": "drum", "instrument": "kick"})"));
+    INFO (r.error);
+    REQUIRE (r.song.has_value());
+    const auto& t = r.song->tracks[0];
+    CHECK (t.name == "k");
+    CHECK (t.volume == 0.7f);
+    CHECK (t.pan == 0.0f);
+    CHECK_FALSE (t.mute);
+    CHECK (t.steps == Pattern {});
+    CHECK (songFromJson (minimal).song.has_value());
+}
+
+TEST_CASE ("bad song files are refused with the place and the problem", "[songfile]")
+{
+    CHECK_THAT (errorFor ("{ not json"), ContainsSubstring ("not valid JSON"));
+    CHECK_THAT (errorFor (R"({"format": "something-else", "version": 1, "bpm": 120, "tracks": []})"), ContainsSubstring ("isn't a Live DAW song"));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 2, "bpm": 120, "tracks": []})"), ContainsSubstring ("newer Live DAW"));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "tracks": []})"), ContainsSubstring ("bpm is missing"));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 300, "tracks": []})"), ContainsSubstring ("bpm must be a number from 40 to 240"));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 120, "tempo": 1, "tracks": []})"), ContainsSubstring ("unknown key \"tempo\""));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "drum", "instrument": "kick", "volume": 2})")),
+                ContainsSubstring ("tracks[0].volume must be a number from 0 to 1"));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "drum", "instrument": "cowbell"})")),
+                ContainsSubstring ("tracks[0].instrument must be one of: kick, snare, hat"));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "drum", "instrument": "kick", "steps": [0, 17]})")),
+                ContainsSubstring ("tracks[0].steps must be a list of step numbers from 1 to 16"));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "drum", "instrument": "kick"}, {"id": "k", "type": "drum", "instrument": "hat"})")),
+                ContainsSubstring ("tracks[1].id \"k\" is used by another track"));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "audio", "instrument": "kick"})")), ContainsSubstring ("tracks[0].type must be \"drum\""));
+    CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "drum", "instrument": "kick", "colour": "red"})")),
+                ContainsSubstring ("tracks[0] has an unknown key \"colour\""));
+}

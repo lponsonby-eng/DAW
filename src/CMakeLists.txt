@@ -3,6 +3,7 @@
 add_library(livedaw_core STATIC
     commands/CommandStore.cpp
     commands/Song.cpp
+    commands/SongFile.cpp
     commands/SongSync.cpp
     commands/Tools.cpp
     common/BuildInfo.cpp
@@ -118,10 +119,13 @@ if(LIVEDAW_BUILD_TESTS)
         tests/RealtimeGuard.cpp
         tests/RealtimeGuardTests.cpp
         tests/SequencerTests.cpp
+        tests/SongFileTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)
-    target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_IPC_PEER="$<TARGET_FILE:livedaw_ipc_peer>")
+    target_compile_definitions(livedaw_tests PRIVATE
+        LIVEDAW_IPC_PEER="$<TARGET_FILE:livedaw_ipc_peer>"
+        LIVEDAW_SONGS_DIR="${PROJECT_SOURCE_DIR}/songs")
     add_dependencies(livedaw_tests livedaw_ipc_peer)
     if(LIVEDAW_BUILD_APP)
         # End-to-end tests against the real host process.
