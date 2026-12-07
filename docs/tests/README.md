@@ -10,3 +10,6 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase3-next-bar.md](phase3-next-bar.md) | Undo/redo, edits queued for the next bar landing on the downbeat, cancel, PANIC drops the queue |
 | [phase4-song.md](phase4-song.md) | Step sequencer, mixer (volume, pan, mute, solo), next-bar edits, song open/save, audio clips and stems |
 | [phase5-mpk-mini-plus.md](phase5-mpk-mini-plus.md) | MPK mini Plus mapping check, knobs with pickup, pads, transport, PANIC by double-tapping Stop (also with the UI frozen) |
+| [phase6-claude-panel.md](phase6-claude-panel.md) | The Claude panel: replies streaming in, edits as commands with undo and next-bar timing, errors, the sidecar starting and stopping |
+| [phase7-sound-match.md](phase7-sound-match.md) | Sound match: a clip to the closest Surge XT presets, choosing one at the next bar, undo, presets kept across a host crash and in the song file |
+| [phase8-clap.md](phase8-clap.md) | Surge XT as a CLAP: latency, 30-minute run, crash recovery, PANIC from the MPK, a sound-match preset through CLAP state, switching VST3 and CLAP |

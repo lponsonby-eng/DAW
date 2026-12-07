@@ -68,6 +68,15 @@ watchdog, presets, PANIC                      │
   - `render` under the real-time-safety harness: no allocations.
 - **Manual script** `docs/tests/phase8-clap.md` for Windows: load Surge XT's CLAP, play, latency and a 30-minute run at 128 samples (phase 2's criteria, again for CLAP), PANIC from the MPK mini Plus under load, Kill host, a sound-match preset into Surge's CLAP (the CLAP state route, like phase 7 step 4 for VST3), and switching between the VST3 and CLAP of the same plugin.
 
+## As built
+
+- **PANIC**: all notes off becomes a note off for every held key, and all sound off a choke for every held key plus a choke with CLAP's wildcard key (-1) on that channel, so notes still in their release are cut too. A MIDI-dialect plugin gets MIDI note offs for its held keys as well as the CCs.
+- **Parameter flush**: while the plugin is processing, `process()` itself flushes, so `idle()` calls `params->flush` only when it isn't.
+- **Presets**: a file that isn't a Surge `.fxp` is passed as it is, as a state the plugin saved. The test CLAP synth's state is the text `wave=square`.
+- **Messages** a plugin logs reach stderr only from the main thread, and only warnings and worse.
+- **The allocation check** sees allocations inside a plugin on Linux, where the plugin shares the test program's allocator; on Windows a plugin DLL has its own, so that one test is skipped there. The host's own `render()` is checked on both.
+- **The status panel** names the plugin and its format: "Surge XT (CLAP)", "Surge XT (VST3)".
+
 ## Steps (one commit each)
 
 1. Pin the CLAP SDK; build the test CLAP plugin and a test that loads it directly (no host process yet).
