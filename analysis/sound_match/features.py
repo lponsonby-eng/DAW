@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-FEATURE_VERSION = 1
+FEATURE_VERSION = 2
 SR = 22_050  # analysis rate: plenty for timbre, and quick
 N_FFT = 2048
 HOP = 512
@@ -17,6 +17,8 @@ ENV_HOP = 128  # finer steps for the envelope
 SPECTRAL_SECONDS = 1.0  # the held part used for spectral statistics
 SKIP_ONSET_S = 0.03  # the click of the attack says little about the tone
 N_MFCC = 20
+FLOOR_DB = 50.0  # spectra are floored this far below their peak
+ENVELOPE_RANGE_DB = 30.0  # the envelope is read over its top 30 dB
 N_CONTRAST_BANDS = 7  # librosa's 6 bands plus the residual
 REFERENCE_HZ = 261.63  # brightness is relative to the pitch, or to C4 if there's none
 
@@ -73,7 +75,9 @@ def features(audio: np.ndarray, sr: int, f0_hz: float | None) -> np.ndarray:
     spectrum = np.abs(librosa.stft(held, n_fft=N_FFT, hop_length=HOP))
     power = spectrum**2
     mel = librosa.feature.melspectrogram(S=power, sr=SR, n_mels=64)
-    log_mel = librosa.power_to_db(mel + 1e-10)
+    # Floored 50 dB below the peak: noise in a real recording fills the deep valleys between
+    # harmonics that a clean synth render has, and they shouldn't decide the match.
+    log_mel = librosa.power_to_db(mel + 1e-10, ref=np.max, top_db=FLOOR_DB)
     mfcc = librosa.feature.mfcc(S=log_mel, n_mfcc=N_MFCC + 1)[1:]
 
     reference = f0_hz if f0_hz else REFERENCE_HZ
@@ -89,7 +93,8 @@ def features(audio: np.ndarray, sr: int, f0_hz: float | None) -> np.ndarray:
 
     # Envelope over the whole note.
     env = librosa.feature.rms(y=mono, frame_length=4 * ENV_HOP, hop_length=ENV_HOP, center=True)[0]
-    env_db = 20 * np.log10(env + 1e-9)
+    # Only the top 30 dB: noise and room tails change the quiet end of a decay, not its start.
+    env_db = np.maximum(20 * np.log10(env + 1e-9), 20 * np.log10(env.max() + 1e-9) - ENVELOPE_RANGE_DB)
     peak_index = int(np.argmax(env))
     peak = env[peak_index]
     attack_index = int(np.argmax(env >= 0.9 * peak))
@@ -106,10 +111,10 @@ def features(audio: np.ndarray, sr: int, f0_hz: float | None) -> np.ndarray:
         np.log2(np.mean(centroid) / reference),
         np.log2(np.mean(rolloff) / reference),
         *contrast.mean(axis=1),
-        np.log10(np.mean(flatness) + 1e-6),
+        np.log10(max(float(np.mean(flatness)), 1e-4)),  # below this, it's all "clean"
         harmonic_ratio,
         np.log10(attack_s + 0.005),
-        max(level_half, -60.0),
+        level_half,
         float(np.clip(decay, -200.0, 50.0)),
         flux,
         width,

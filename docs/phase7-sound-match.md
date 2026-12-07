@@ -43,9 +43,9 @@ One vector per render, built to compare **tone, not waveforms**. Step 1 showed t
 | Movement | how much the spectrum changes over the note | static vs filter sweeps and LFOs |
 | Width | side/mid energy | mono vs wide stereo |
 
-Each feature is standardised over the library, and the groups are weighted equally so that 40 MFCC numbers don't drown out the envelope. A query is compared with each preset's render closest to its own pitch, and the distance is turned into a 0–100 % match score for the UI.
+Each feature is standardised over the library, and each group gets the same say, so that 40 MFCC numbers don't drown out the envelope. (Step 4 then tuned the group weights on a dev set; see `analysis/README.md`.) A query is compared with each preset's render closest to its own pitch, and the distance is turned into a 0–100 % match score for the UI.
 
-**The query clip.** A clip may be a loop rather than one held note. The sidecar finds the onsets, takes the longest clear note (at least 0.3 s), measures its pitch, and uses up to 2.5 s from that note's start. It works best on one synth part on its own: a stem, not a full mix. The results say what was analysed ("1.8 s from 0:04.2, sounding A2"), so a poor match can be explained.
+**The query clip.** A clip may be a loop rather than one held note. The sidecar finds the onsets, takes the longest clear note (at least 0.2 s, so a kick counts), measures its pitch, and uses up to 2.5 s from that note's start. It works best on one synth part on its own: a stem, not a full mix. The results say what was analysed ("1.8 s from 0:04.2, sounding A2"), so a poor match can be explained.
 
 ## 3. The library (`/library`)
 

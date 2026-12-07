@@ -53,6 +53,44 @@ On Surge 1.4.HEAD.5bc43b6 all 50 first picks passed; three have pitch warnings.
 
 Computes 56 features per render (`features.py`: spectral shape and spread, brightness relative to the pitch, noise, envelope, movement, stereo width) and writes `/library/surge-xt-factory.json`: the presets, each render's sounding note and features, and the library's mean and spread per feature, so a query is standardised the same way. The file is committed, so matching needs only numpy and librosa, not Surge. Loading is strict, and every error names its field. About 10 seconds for 200 renders.
 
+### Match and evaluate (step 4)
+
+```python
+from sound_match.library import load, DEFAULT_OUT
+from sound_match.match import Matcher
+from sound_match.audio import read_audio
+
+note, matches = Matcher(load(DEFAULT_OUT)).match(*read_audio("bass-loop.wav"))
+```
+
+`match.py` finds the longest clear note in the clip (a new note is a dip, then a level jump of 9 dB within 80 ms; at least 0.2 s; up to 2.5 s), measures its pitch, and compares it with each preset's render nearest that pitch. Pitch detection is often an octave out on basses and pads, so the query is also read an octave either side, and each preset takes the closest reading. The score is 50 % at the distance of a typical nearest neighbour in the library. About 0.2 s per clip.
+
+```bash
+.venv/bin/python -m sound_match.evaluate --tune   # tune group weights on the dev set (F#3)
+.venv/bin/python -m sound_match.evaluate          # the test set: D3, A3, E4
+```
+
+Every library preset is rendered again at pitches the library doesn't have, and matched as a query, clean and damaged. Group weights were tuned on F#3 only. The results below are from the held-out D3, A3 and E4 (150 queries per row), run once, on Surge 1.4.HEAD.5bc43b6 and feature version 2:
+
+| Query | Top 1 | Top 5 |
+| --- | --- | --- |
+| clean | 89% | 99% |
+| 10 dB quieter | 89% | 99% |
+| noise at 20 dB SNR | 23% | 44% |
+| small room (RT60 0.4 s, 6 dB under the dry sound) | 52% | 81% |
+| 6 kHz low-pass | 76% | 98% |
+| cut to 1 s | 86% | 97% |
+
+Chance is 2 % top 1 and 10 % top 5; the target was top 5 ≥ 80 % on clean queries.
+
+What this says, and what it doesn't:
+- **Clean stems match well,** at pitches the library doesn't have, and when dull or short.
+- **Broadband noise breaks it** (44 % top 5). White noise at 20 dB below the sound fills the spectrum, and the noise, spread and contrast features read the hiss rather than the synth. Flooring the spectrum 50 dB under its peak (feature version 2) didn't fix this. Use a clean stem, not a noisy recording.
+- **Reverb hurts,** less so: a wet copy loses its decay and gains width.
+- **The query is a rendered preset.** A sound from another synth, or a Surge patch that was edited, will score lower, and no test here measures that. The score in the app is a guide, not a promise.
+- **A legato line is one note:** a change of pitch without a dip in level isn't split. The pitch is then the median over both notes.
+- Confused pairs (clean): House Organ → Synth Brass 3 and Dreamy Flute → Retro Choir (2 of 3 pitches each). They're sustained, harmonically similar sounds that differ mostly in detail the features average out.
+
 ### Tests
 
 ```bash

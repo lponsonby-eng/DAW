@@ -95,13 +95,14 @@ def trim_and_normalise(audio: np.ndarray) -> tuple[np.ndarray, float, float, flo
     return audio * 10 ** (gain_db / 20), db(peak), db(rms), gain_db
 
 
-def estimate_f0(mono: np.ndarray, sample_rate: int) -> float | None:
-    """Median pitch of the held part of a note (pYIN), or None if unpitched."""
+def estimate_f0(mono: np.ndarray, sample_rate: int, resolution: float = 0.1) -> float | None:
+    """Median pitch of the held part of a note (pYIN), or None if unpitched.
+    resolution: pitch steps in semitones; 0.5 is about 100 times quicker and plenty to name the note."""
     seg = mono[int(0.1 * sample_rate) : int(HOLD_S * sample_rate)]
     if seg.size < sample_rate // 4 or np.abs(seg).max() < 1e-4:
         return None
     f0, voiced, _ = librosa.pyin(
-        seg, fmin=25.0, fmax=2100.0, sr=sample_rate, frame_length=8192, hop_length=1024
+        seg, fmin=25.0, fmax=2100.0, sr=sample_rate, frame_length=8192, hop_length=1024, resolution=resolution
     )
     pitched = f0[voiced & np.isfinite(f0)]
     # Require most frames to agree that the note is pitched.

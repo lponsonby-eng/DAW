@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from sound_match.audio import read_audio
-from sound_match.features import FEATURE_NAMES, GROUPS
+from sound_match.features import FEATURE_NAMES, FEATURE_VERSION, GROUPS
 from sound_match.library import Library, LibraryError, LibraryRender, Preset, from_json, group_weights, sounding_note, to_json
 
 N = len(FEATURE_NAMES)
@@ -18,7 +18,7 @@ def small_library():
         Preset("Basses/A.fxp", "A", "Basses", -12, [LibraryRender(48, 36, rng.standard_normal(N)), LibraryRender(60, 48, rng.standard_normal(N))]),
         Preset("Pads/B.fxp", "B", "Pads", 0, [LibraryRender(48, 48, rng.standard_normal(N))]),
     ]
-    return Library("Surge XT", "1.4", 1, list(FEATURE_NAMES), np.zeros(N), np.ones(N), presets)
+    return Library("Surge XT", "1.4", FEATURE_VERSION, list(FEATURE_NAMES), np.zeros(N), np.ones(N), presets)
 
 
 def test_round_trip():
