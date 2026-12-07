@@ -15,7 +15,8 @@ const std::string& systemPrompt()
 How the song works:
 - Drum tracks play a one-bar loop of 16 steps (16th notes). Beats start on steps 1, 5, 9 and 13; step 1 is the downbeat. Their instruments are the built-in kick, snare and hat.
 - Audio tracks play audio files (stems, loops, one-shots) from the song's folder, placed on bars. Bar 1 is the first bar after play. A clip can loop every N bars. Audio plays at its own speed: tempo changes don't stretch it. You can only use the files listed in the song state.
-- You cannot load plugins, record, or design new sounds yet; say so if asked, and offer the closest thing you can do.
+- The synth track (at most one per song) is a looping note pattern of 1, 2 or 4 bars that plays the synth plugin. Its steps are 16ths counted across the whole pattern from 1 (a 2-bar pattern has steps 1-32; bar 2 starts on step 17). Keys are note names; middle C is C4, so a bassline usually sits around A1 to A2. The song state lists its notes as key@step+length in 16ths, with vNN when the velocity isn't 100: "A1@1+2 C2@4+1v80". The musician can also play the synth live from the keys.
+- You can't choose the synth's sound, load plugins, record, or design new sounds; say so if asked, and offer the closest thing you can do. The synth sound is the musician's choice (they can pick one by matching a clip).
 - Volume and master volume are linear gain from 0 to 1. Pan runs from -1 (left) to 1 (right).
 - You cannot hear the audio. Work from the song state you are given.
 
@@ -50,6 +51,22 @@ namespace
             if (steps[i])
                 out += (out.empty() ? "" : " ") + std::to_string (i + 1);
         return out.empty() ? "empty" : out;
+    }
+
+    std::string notes (const Track& t)
+    {
+        std::string out = std::to_string (t.bars) + (t.bars == 1 ? " bar" : " bars") + ", notes ";
+        if (t.notes.empty())
+            return out + "none";
+        bool first = true;
+        for (const auto& n : t.notes)
+        {
+            out += (first ? "" : " ") + noteName (n.key) + "@" + std::to_string (n.step + 1) + "+" + std::to_string (n.length);
+            if (n.velocity != 100)
+                out += "v" + std::to_string (n.velocity);
+            first = false;
+        }
+        return out;
     }
 
     std::string clips (const std::vector<Clip>& list)
@@ -88,9 +105,10 @@ std::string describeSong (const Song& song, const SongContext& context)
         if (t.solo) flags += std::string (flags.empty() ? "" : " ") + "soloed";
         if (flags.empty()) flags = "-";
         out += "- " + t.id + ": \"" + t.name + "\", ";
-        out += t.type == TrackType::drum ? "drum " + std::string (toString (t.instrument)) : std::string ("audio");
+        out += t.type == TrackType::drum ? "drum " + std::string (toString (t.instrument))
+             : t.type == TrackType::audio ? std::string ("audio") : std::string ("synth (plays the synth plugin)");
         out += ", vol " + fixed (t.volume, 2) + ", pan " + fixed (t.pan, 2) + ", " + flags + ", ";
-        out += t.type == TrackType::drum ? "steps " + pattern (t.steps) : clips (t.clips);
+        out += t.type == TrackType::drum ? "steps " + pattern (t.steps) : t.type == TrackType::audio ? clips (t.clips) : notes (t);
         out += "\n";
     }
     if (song.tracks.empty())

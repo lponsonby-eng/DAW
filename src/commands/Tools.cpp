@@ -30,6 +30,20 @@ namespace
         return { "bar", Type::integer, required, 1, maxBar, {}, "Bar the clip starts on; 1 is the first bar after play" + std::string (required ? "" : " (default 1)") };
     }
 
+    constexpr int maxPatternSteps = 4 * stepsPerBar;
+
+    Field notesField (bool required)
+    {
+        return { "notes", Type::noteList, required, 1, maxPatternSteps, {},
+                 "Notes: step 1-16 per bar (counted across the whole pattern, so a 2-bar pattern has steps 1-32), key as a note name "
+                 "(middle C is C4; e.g. A1, F#2, Bb3), length in 16ths (default 1), velocity 1-127 (default 100)" };
+    }
+
+    Field barsField (bool required)
+    {
+        return { "bars", Type::integer, required, 1, 4, {}, "Pattern length in bars: 1, 2 or 4" + std::string (required ? "" : " (default: unchanged, or 1 for a new track)") };
+    }
+
     Field loopField()
     {
         return { "loop_bars", Type::integer, false, 0, maxLoopBars, {}, "Restart the clip every this many bars; 0 or left out plays it once" };
@@ -69,6 +83,15 @@ const std::vector<ToolDefinition>& toolDefinitions()
           { { "track_id", Type::string, true, 1, 64, {}, "" }, fileField(), barField (true), loopField() } },
         { "remove_clip", "Remove the clip that starts on a given bar of an audio track.",
           { { "track_id", Type::string, true, 1, 64, {}, "" }, barField (true) } },
+        { "add_synth_track",
+          "Add the synth track: a looping note pattern that plays the synth plugin (the musician picks its sound). A song has at most one synth track.",
+          { { "name", Type::string, true, 1, 40, {}, "" }, barsField (false), notesField (false) } },
+        { "set_notes",
+          "Edit the synth track's note pattern. Use mode 'replace' to write a whole new part, 'add' to add notes, or 'remove' to take out notes (matched by step and key).",
+          { { "track_id", Type::string, true, 1, 64, {}, "" },
+            notesField (true),
+            { "mode", Type::choice, true, 0, 0, { "replace", "add", "remove" }, "" },
+            barsField (false) } },
         { "remove_track", "Delete a track. Only do this when the musician clearly asks for it.",
           { { "track_id", Type::string, true, 1, 64, {}, "" } } },
         { "undo", "Undo the most recent change (yours or the musician's), including one still waiting for the next bar.", {} },
@@ -93,6 +116,17 @@ json inputSchema (const ToolDefinition& tool)
             case Type::stepList:
                 p = { { "type", "array" },
                       { "items", { { "type", "integer" }, { "minimum", f.min }, { "maximum", f.max } } } };
+                break;
+            case Type::noteList:
+                p = { { "type", "array" },
+                      { "maxItems", maxSynthNotes },
+                      { "items", { { "type", "object" },
+                                   { "properties", { { "step", { { "type", "integer" }, { "minimum", f.min }, { "maximum", f.max } } },
+                                                     { "key", { { "type", "string" }, { "description", "Note name, e.g. A1, F#2, Bb3; middle C is C4" } } },
+                                                     { "length", { { "type", "integer" }, { "minimum", 1 }, { "maximum", f.max } } },
+                                                     { "velocity", { { "type", "integer" }, { "minimum", 1 }, { "maximum", 127 } } } } },
+                                   { "required", json::array ({ "step", "key" }) },
+                                   { "additionalProperties", false } } } };
                 break;
         }
         if (! f.description.empty())
@@ -198,6 +232,30 @@ namespace
                         if (! item.is_number_integer() || item.get<int>() < f.min || item.get<int>() > f.max)
                             return f.name + " must be a list of step numbers from " + rangeText (f);
                     break;
+                case Type::noteList:
+                    if (! v.is_array())
+                        return f.name + " must be a list of notes";
+                    if (v.size() > static_cast<std::size_t> (maxSynthNotes))
+                        return f.name + " can hold at most " + std::to_string (maxSynthNotes) + " notes";
+                    for (std::size_t i = 0; i < v.size(); ++i)
+                    {
+                        const auto& n = v[i];
+                        const auto where = f.name + "[" + std::to_string (i) + "]";
+                        if (! n.is_object())
+                            return where + " must be an object with step and key";
+                        for (const auto& [key, value] : n.items())
+                            if (key != "step" && key != "key" && key != "length" && key != "velocity")
+                                return where + " has an unknown field \"" + key + "\" (fields: step, key, length, velocity)";
+                        if (! n.contains ("step") || ! n["step"].is_number_integer() || n["step"].get<int>() < f.min || n["step"].get<int>() > f.max)
+                            return where + ".step must be a whole number from " + rangeText (f);
+                        if (! n.contains ("key") || ! n["key"].is_string() || ! keyFromName (n["key"].get<std::string>()))
+                            return where + ".key must be a note name like A1, F#2 or Bb3 (middle C is C4), from C-1 to G9";
+                        if (n.contains ("length") && (! n["length"].is_number_integer() || n["length"].get<int>() < 1 || n["length"].get<int>() > f.max))
+                            return where + ".length must be a whole number of 16ths from 1 to " + number (f.max, 0);
+                        if (n.contains ("velocity") && (! n["velocity"].is_number_integer() || n["velocity"].get<int>() < 1 || n["velocity"].get<int>() > 127))
+                            return where + ".velocity must be a whole number from 1 to 127";
+                    }
+                    break;
             }
         }
         return {};
@@ -258,6 +316,27 @@ namespace
         return c;
     }
 
+    std::vector<Note> notesFromInput (const json& v)  // validated; steps 1-based in, 0-based out
+    {
+        std::vector<Note> notes;
+        for (const auto& n : v)
+            notes.push_back ({ n["step"].get<int>() - 1, *keyFromName (n["key"].get<std::string>()),
+                               n.contains ("length") ? n["length"].get<int>() : 1, n.contains ("velocity") ? n["velocity"].get<int>() : 100 });
+        return notes;
+    }
+
+    std::string notesText (const std::vector<Note>& notes)
+    {
+        std::string out;
+        for (std::size_t i = 0; i < notes.size() && i < 4; ++i)
+            out += (out.empty() ? "" : " ") + noteName (notes[i].key) + "@" + std::to_string (notes[i].step + 1);
+        if (notes.size() > 4)
+            out += " +" + std::to_string (notes.size() - 4) + " more";
+        return out.empty() ? "none" : out;
+    }
+
+    std::string barsText (int bars) { return std::to_string (bars) + (bars == 1 ? " bar" : " bars"); }
+
     ToolOutcome unknownTrack (const Song& song, const std::string& id)
     {
         std::string ids;
@@ -297,8 +376,10 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         const auto* track = song.findTrack (id);
         if (track == nullptr)
             return unknownTrack (song, id);
-        if (track->type != TrackType::drum)
+        if (track->type == TrackType::audio)
             return error ("\"" + id + "\" is an audio track: it has clips, not steps. Use add_clip or remove_clip.");
+        if (track->type == TrackType::synth)
+            return error ("\"" + id + "\" is the synth track: it has notes, not drum steps. Use set_notes.");
         const auto steps = stepNumbers (input["steps"]);
         const auto wanted = patternFromSteps (steps);
         const auto mode = input["mode"].get<std::string>();
@@ -357,8 +438,10 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         const auto* track = song.findTrack (id);
         if (track == nullptr)
             return unknownTrack (song, id);
-        if (track->type != TrackType::audio)
+        if (track->type == TrackType::drum)
             return error ("\"" + id + "\" is a drum track: it has steps, not clips. Use add_audio_track for audio.");
+        if (track->type == TrackType::synth)
+            return error ("\"" + id + "\" is the synth track: it has notes, not clips. Use add_audio_track for audio.");
         auto clips = track->clips;
         if (name == "add_clip")
         {
@@ -379,6 +462,64 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
                           + (bars.empty() ? "none" : bars) + ".");
         }
         return edit (SetClips { id, clips }, track->name + " remove clip at bar " + std::to_string (bar));
+    }
+    if (name == "add_synth_track")
+    {
+        if (const auto* existing = song.synthTrack())
+            return error ("The song already has a synth track, \"" + existing->id + "\" (a song has one: it plays the synth). Use set_notes on it.");
+        Track t;
+        t.type = TrackType::synth;
+        t.name = input["name"].get<std::string>();
+        t.id = uniqueTrackId (song, t.name);
+        t.bars = input.contains ("bars") ? input["bars"].get<int>() : 1;
+        if (input.contains ("notes"))
+            t.notes = notesFromInput (input["notes"]);
+        if (const auto problem = checkNotes (t.notes, t.bars); ! problem.empty())
+            return error ("Invalid input for add_synth_track: " + problem + ".");
+        t.notes = tidyNotes (std::move (t.notes), t.bars);
+        return edit (AddTrack { t }, "Add synth track " + t.name + " (id " + t.id + "), " + barsText (t.bars) + ": " + notesText (t.notes));
+    }
+    if (name == "set_notes")
+    {
+        const auto id = input["track_id"].get<std::string>();
+        const auto* track = song.findTrack (id);
+        if (track == nullptr)
+            return unknownTrack (song, id);
+        if (track->type != TrackType::synth)
+            return error ("\"" + id + "\" isn't the synth track; only the synth track has notes."
+                          + (song.synthTrack() != nullptr ? " The synth track is \"" + song.synthTrack()->id + "\"." : " Add one with add_synth_track."));
+        const int bars = input.contains ("bars") ? input["bars"].get<int>() : track->bars;
+        const auto given = notesFromInput (input["notes"]);
+        if (const auto problem = checkNotes (given, bars); ! problem.empty())
+            return error ("Invalid input for set_notes: " + problem + ".");
+        const auto mode = input["mode"].get<std::string>();
+        std::vector<Note> notes;
+        if (mode == "replace")
+            notes = given;
+        else
+        {
+            for (const auto& n : track->notes)  // a shorter pattern drops what no longer fits
+                if (n.step < bars * stepsPerBar)
+                    notes.push_back ({ n.step, n.key, std::min (n.length, bars * stepsPerBar - n.step), n.velocity });
+            if (mode == "add")
+                notes.insert (notes.end(), given.begin(), given.end());
+            else
+            {
+                const auto before = notes.size();
+                std::erase_if (notes, [&given] (const Note& n) {
+                    return std::any_of (given.begin(), given.end(), [&n] (const Note& g) { return g.step == n.step && g.key == n.key; });
+                });
+                if (notes.size() == before)
+                    return error ("None of those notes are in " + track->name + ". Its notes: " + notesText (track->notes) + ".");
+            }
+            if (const auto problem = checkNotes (notes, bars); ! problem.empty())
+                return error ("Invalid input for set_notes: " + problem + ".");
+        }
+        notes = tidyNotes (std::move (notes), bars);
+        const std::string verb = mode == "replace" ? "notes" : mode == "add" ? "add" : "remove";
+        return edit (SetNotes { id, bars, notes },
+                     track->name + " " + verb + " " + notesText (mode == "replace" ? notes : given)
+                         + (bars != track->bars || mode == "replace" ? " (" + barsText (bars) + ")" : ""));
     }
     if (name == "remove_track")
     {

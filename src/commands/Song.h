@@ -64,8 +64,8 @@ std::string noteName (int key);
     "c#3"). Nothing if it isn't one, or is outside 0-127. */
 std::optional<int> keyFromName (std::string_view name) noexcept;
 
-/** What's wrong with a synth pattern, naming the first bad note ("note 3: step must be 0 to 31"),
-    or "" if it's fine. */
+/** What's wrong with a synth pattern, naming the first bad note ("note 3: step must be 1 to 32",
+    counting steps from 1 as people do), or "" if it's fine. */
 std::string checkNotes (const std::vector<Note>& notes, int bars);
 
 /** Notes sorted by step, then key; a later note on the same step and key replaces an earlier one;

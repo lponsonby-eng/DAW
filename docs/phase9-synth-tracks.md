@@ -31,7 +31,7 @@ This answers the open question in `docs/phase4-sequencer-songs.md` ("should a pa
 - `AddTrack` takes `type: synth`. It is refused if the song already has one.
 - **`SetNotes { id, bars, notes }`** replaces a synth track's pattern. Validation drops nothing silently: an out-of-range note is an error with its index, so Claude can fix it.
 - `UpdateTrack` (volume, pan, mute, solo, name) works unchanged.
-- The Claude tools gain `set_notes`, and `add_track` gains `type: "synth"`. The system prompt describes the synth track and its current notes compactly, e.g. `bass (synth, 2 bars, Surge preset "Bass 3"): A1@0+2 A2@3+1 …`.
+- The Claude tools gain `add_synth_track` (name, bars, notes) and `set_notes` (replace, add or remove notes, optionally a new length; removal matches step and key). The system prompt describes the synth track and its current notes compactly, as key@step+length with vNN for a velocity that isn't 100: `bass: "Bass", synth (plays the synth plugin), …, 2 bars, notes A1@1+2 C2@4+1v80 …`.
 
 ## Engine (audio thread)
 

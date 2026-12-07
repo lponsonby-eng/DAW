@@ -139,7 +139,7 @@ std::string checkNotes (const std::vector<Note>& notes, int bars)
         const auto& n = notes[i];
         const auto where = "note " + std::to_string (i + 1) + ": ";
         if (n.step < 0 || n.step >= steps)
-            return where + "step must be 0 to " + std::to_string (steps - 1);
+            return where + "step must be 1 to " + std::to_string (steps);  // as people count steps
         if (n.key < 0 || n.key > 127)
             return where + "key must be C-1 to G9";
         if (n.length < 1 || n.length > steps)

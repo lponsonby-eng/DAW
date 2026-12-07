@@ -14,12 +14,12 @@ namespace livedaw::commands
     both come from these, so they can't drift apart. */
 struct Field
 {
-    enum class Type { number, integer, boolean, string, stepList, choice };
+    enum class Type { number, integer, boolean, string, stepList, choice, noteList };
 
     std::string name;
     Type type = Type::number;
     bool required = true;
-    double min = 0.0, max = 0.0;      // number, integer; string length
+    double min = 0.0, max = 0.0;      // number, integer; string length; noteList: step range
     std::vector<std::string> choices; // choice
     std::string description;
 };

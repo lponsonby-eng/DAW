@@ -64,7 +64,7 @@ TEST_CASE ("note patterns are checked and tidied", "[synth]")
 {
     CHECK (checkNotes ({ note (0, 33), note (31, 45, 1) }, 2).empty());
     CHECK (checkNotes ({}, 3) == "bars must be 1, 2 or 4");
-    CHECK (checkNotes ({ note (0, 33), note (16, 33) }, 1) == "note 2: step must be 0 to 15");
+    CHECK (checkNotes ({ note (0, 33), note (16, 33) }, 1) == "note 2: step must be 1 to 16");
     CHECK (checkNotes ({ note (0, 128) }, 1) == "note 1: key must be C-1 to G9");
     CHECK (checkNotes ({ note (0, 40, 0) }, 1) == "note 1: length must be 1 to 16 sixteenths");
     CHECK (checkNotes ({ note (0, 40, 1, 0) }, 1) == "note 1: velocity must be 1 to 127");
@@ -162,4 +162,104 @@ TEST_CASE ("bad synth tracks in song files say where", "[synth][songfile]")
     CHECK_THAT (loadError (songText (R"({"id": "a", "type": "synth"}, {"id": "b", "type": "synth"})")),
                 ContainsSubstring ("tracks[1] is a second synth track"));
     CHECK_THAT (loadError (songText (R"({"id": "b", "type": "piano"})")), ContainsSubstring ("must be \"drum\", \"audio\" or \"synth\""));
+}
+
+// --- Claude's tools for synth tracks.
+
+#include "commands/Tools.h"
+#include "claude/Prompt.h"
+
+using nlohmann::json;
+
+namespace
+{
+json noteJson (int step, const char* key, int length = 1) { return { { "step", step }, { "key", key }, { "length", length } }; }
+
+Song withBass()
+{
+    return apply (defaultSong(), AddTrack { synthTrack ({ note (0, 33, 2), note (8, 45) }, 1) });
+}
+
+Song applyTool (const Song& song, const char* name, const json& input)
+{
+    const auto o = planToolCall (name, input, song);
+    INFO (o.message);
+    REQUIRE (o.kind == ToolOutcome::Kind::edit);
+    return applyAll (song, o.commands);
+}
+
+std::string toolError (const Song& song, const char* name, const json& input)
+{
+    const auto o = planToolCall (name, input, song);
+    CHECK (o.kind == ToolOutcome::Kind::error);
+    return o.message;
+}
+}
+
+TEST_CASE ("the note-list schema Claude sees", "[synth][tools]")
+{
+    const auto tools = toolsForApi();
+    const auto setNotes = std::find_if (tools.begin(), tools.end(), [] (const json& t) { return t["name"] == "set_notes"; });
+    REQUIRE (setNotes != tools.end());
+    const auto& notes = (*setNotes)["input_schema"]["properties"]["notes"];
+    CHECK (notes["type"] == "array");
+    CHECK (notes["maxItems"] == 256);
+    CHECK (notes["items"]["required"] == json ({ "step", "key" }));
+    CHECK (notes["items"]["properties"]["step"]["maximum"] == 64);
+    CHECK (notes["items"]["additionalProperties"] == false);
+}
+
+TEST_CASE ("add_synth_track and set_notes", "[synth][tools]")
+{
+    auto song = applyTool (defaultSong(), "add_synth_track",
+                           { { "name", "Bass" }, { "bars", 2 }, { "notes", { noteJson (1, "A1", 2), noteJson (17, "C2") } } });
+    const auto* bass = song.synthTrack();
+    REQUIRE (bass != nullptr);
+    CHECK (bass->id == "bass");
+    CHECK (bass->bars == 2);
+    CHECK (bass->notes == std::vector<Note> { note (0, 33, 2), note (16, 36) });
+    CHECK_THAT (planToolCall ("add_synth_track", { { "name", "Bass" } }, defaultSong()).label, ContainsSubstring ("Add synth track Bass (id bass), 1 bar"));
+
+    CHECK_THAT (toolError (song, "add_synth_track", { { "name", "Lead" } }), ContainsSubstring ("already has a synth track, \"bass\""));
+
+    // replace, add, remove
+    auto replaced = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "replace" }, { "bars", 1 }, { "notes", json::array ({ noteJson (5, "E2") }) } });
+    CHECK (replaced.synthTrack()->bars == 1);
+    CHECK (replaced.synthTrack()->notes == std::vector<Note> { note (4, 40) });
+    auto added = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "add" }, { "notes", json::array ({ noteJson (9, "G1") }) } });
+    CHECK (added.synthTrack()->notes.size() == 3);
+    auto removed = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "remove" }, { "notes", json::array ({ noteJson (1, "A1") }) } });
+    CHECK (removed.synthTrack()->notes == std::vector<Note> { note (16, 36) });
+    // Shortening the pattern while adding drops what no longer fits.
+    auto shorter = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "add" }, { "bars", 1 }, { "notes", json::array ({ noteJson (9, "G1") }) } });
+    CHECK (shorter.synthTrack()->notes == std::vector<Note> { note (0, 33, 2), note (8, 31) });
+}
+
+TEST_CASE ("bad note input is rejected with a reason Claude can act on", "[synth][tools]")
+{
+    const auto song = withBass();
+    CHECK_THAT (toolError (song, "set_notes", { { "track_id", "bass" }, { "mode", "replace" }, { "notes", json::array ({ noteJson (17, "A1") }) } }),
+                ContainsSubstring ("note 1: step must be 1 to 16"));
+    CHECK_THAT (toolError (song, "set_notes", { { "track_id", "bass" }, { "mode", "replace" }, { "notes", json::array ({ noteJson (1, "H1") }) } }),
+                ContainsSubstring ("notes[0].key must be a note name"));
+    CHECK_THAT (toolError (song, "set_notes", { { "track_id", "bass" }, { "mode", "replace" }, { "bars", 3 }, { "notes", json::array() } } ),
+                ContainsSubstring ("bars must be 1, 2 or 4"));
+    CHECK_THAT (toolError (song, "set_notes", { { "track_id", "bass" }, { "mode", "replace" }, { "notes", json::array ({ json { { "step", 1 }, { "key", "A1" }, { "pitch", 2 } } }) } }),
+                ContainsSubstring ("unknown field \"pitch\""));
+    CHECK_THAT (toolError (song, "set_notes", { { "track_id", "bass" }, { "mode", "remove" }, { "notes", json::array ({ noteJson (3, "A1") }) } }),
+                ContainsSubstring ("None of those notes are in Bass. Its notes: A1@1 A2@9"));
+    CHECK_THAT (toolError (song, "set_notes", { { "track_id", "kick" }, { "mode", "replace" }, { "notes", json::array() } }),
+                ContainsSubstring ("The synth track is \"bass\""));
+    CHECK_THAT (toolError (song, "set_pattern", { { "track_id", "bass" }, { "steps", { 1 } }, { "mode", "replace" } }),
+                ContainsSubstring ("is the synth track: it has notes"));
+    CHECK_THAT (toolError (song, "add_clip", { { "track_id", "bass" }, { "file", "a.wav" }, { "bar", 1 } }), ContainsSubstring ("is the synth track"));
+}
+
+TEST_CASE ("Claude sees the synth track's notes compactly", "[synth][prompt]")
+{
+    auto song = withBass();
+    song = apply (song, SetNotes { "bass", 2, { note (0, 33, 2), note (3, 36, 1, 80), note (16, 45, 4) } });
+    const auto text = livedaw::claude::describeSong (song, {});
+    CHECK_THAT (text, ContainsSubstring ("- bass: \"Bass\", synth (plays the synth plugin), vol 0.70, pan 0.00, -, 2 bars, notes A1@1+2 C2@4+1v80 A2@17+4"));
+    CHECK_THAT (livedaw::claude::systemPrompt(), ContainsSubstring ("key@step+length"));
 }

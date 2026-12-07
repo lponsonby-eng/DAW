@@ -421,3 +421,31 @@ TEST_CASE ("events for other requests are ignored", "[claude-session]")
     CHECK (rig.session.busy());
     CHECK (rig.host.store.present().bpm == 110.0);
 }
+
+TEST_CASE ("Claude writes a bassline on a new synth track, and one undo takes it out", "[claude-session][synth]")
+{
+    Rig rig;
+    const auto before = rig.host.store.present();
+    rig.script ({ reply ({ toolUse ("s1", "add_synth_track",
+                                    { { "name", "Bass" }, { "bars", 2 },
+                                      { "notes", { { { "step", 1 }, { "key", "A1" }, { "length", 3 } }, { { "step", 4 }, { "key", "A2" } },
+                                                   { { "step", 17 }, { "key", "G1" }, { "length", 3 } }, { { "step", 20 }, { "key", "G2" } } } } }) },
+                         "tool_use"),
+                  reply ({ text ("Added a two-bar A to G bassline.") }, "end_turn") });
+    rig.say ("give me a simple bassline in A minor");
+
+    const auto* bass = rig.host.store.present().synthTrack();
+    REQUIRE (bass != nullptr);
+    CHECK (bass->bars == 2);
+    CHECK (bass->notes.size() == 4);
+    CHECK (rig.claude.seen[1].back()["content"][0]["content"] == "Applied.");
+
+    // The next request shows Claude its own notes.
+    rig.script ({ reply ({ text ("Here it is.") }, "end_turn") });
+    rig.say ("what's the bass playing?");
+    const std::string sent = rig.claude.seen.back().back()["content"][0]["text"];
+    CHECK_THAT (sent, ContainsSubstring ("notes A1@1+3 A2@4+1 G1@17+3 G2@20+1"));
+
+    REQUIRE (rig.host.store.undo());
+    CHECK (rig.host.store.present() == before);
+}
