@@ -1,6 +1,7 @@
 #include "engine/Engine.h"
 
 #include "engine/Realtime.h"
+#include "plugins/PluginSlot.h"
 
 #include <algorithm>
 #include <bit>
@@ -16,12 +17,15 @@ namespace
     double fromBits (std::uint64_t b) noexcept { return std::bit_cast<double> (b); }
 }
 
-void Engine::prepare (double newSampleRate, int /*maxBlockSize*/) noexcept
+void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
 {
     sampleRate = newSampleRate > 0.0 ? newSampleRate : 48000.0;
     fadeSamples = std::max (1, static_cast<int> (std::lround (fadeSeconds * sampleRate)));
     phase = 0.0;
     gain = 0.0f;
+    masterGain = muted.load() ? 0.0f : 1.0f;
+    if (pluginSlot != nullptr)
+        pluginSlot->prepare (sampleRate, maxBlockSize);
 }
 
 void Engine::process (float* const* output, int numChannels, int numSamples) noexcept
@@ -35,10 +39,18 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         toneEnabled.store (false);
         muted.store (true);
         panicCount.fetch_add (1, std::memory_order_relaxed);
-        // Later phases: all notes off to every instrument, reset effect tails.
+        if (pluginSlot != nullptr)
+            pluginSlot->queueAllNotesOff();
     }
 
-    const bool audible = toneEnabled.load() && ! muted.load();
+    // MIDI input goes to the plugin, unless muted after a PANIC.
+    const bool isMuted = muted.load();
+    midiIn.drain ([this, isMuted] (const MidiQueue::Message& m) {
+        if (pluginSlot != nullptr && ! isMuted)
+            pluginSlot->queueMidi (m.bytes, m.size, 0);
+    });
+
+    const bool audible = toneEnabled.load() && ! isMuted;
     const float target = audible ? toneLevel.load() : 0.0f;
     const double increment = static_cast<double> (toneHz.load()) / sampleRate;
     // Reach the target within fadeSeconds, or within this block if the block
@@ -64,6 +76,24 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
 
     if (gain == 0.0f)
         phase = 0.0;  // reset so the next tone starts cleanly
+
+    if (pluginSlot != nullptr)
+        pluginSlot->process (output, numChannels, numSamples);
+
+    // Master fade: muting (PANIC) silences everything within this block.
+    const float masterTarget = isMuted ? 0.0f : 1.0f;
+    if (masterGain != masterTarget || masterTarget == 0.0f)
+    {
+        const float masterStep = 1.0f / static_cast<float> (rampSamples);
+        for (int i = 0; i < numSamples; ++i)
+        {
+            masterGain = masterTarget > masterGain ? std::min (masterTarget, masterGain + masterStep)
+                                                   : std::max (masterTarget, masterGain - masterStep);
+            for (int ch = 0; ch < numChannels; ++ch)
+                if (output[ch] != nullptr)
+                    output[ch][i] *= masterGain;
+        }
+    }
 
     // Stats.
     const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - started).count();

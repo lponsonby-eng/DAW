@@ -93,6 +93,7 @@ if(LIVEDAW_BUILD_TESTS)
 
     add_executable(livedaw_tests
         tests/BuildInfoTests.cpp
+        tests/EnginePluginTests.cpp
         tests/EngineTests.cpp
         tests/IpcTests.cpp
         tests/PluginSlotTests.cpp
