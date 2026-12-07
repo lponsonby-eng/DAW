@@ -1,6 +1,6 @@
 # Migration plan: browser prototype → native live DAW
 
-Status: **agreed 2026-12-07**; phase 0 in progress. Each phase below is a handful of small commits, and each ends with something you can run or test.
+Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows. Each phase below is a handful of small commits, and each ends with something you can run or test.
 
 ## Why change
 
@@ -58,18 +58,18 @@ Background threads: Claude API calls, file I/O, talking to the /analysis sidecar
 ```
 
 - **PANIC** skips the queue entirely: an atomic flag the audio thread checks every block. It sends all notes off, mutes, and resets transport and plugins. It's bound to both controllers and a keyboard key, and it works even if the message thread is stuck.
-- **Real-time safety is tested, not just promised.** In the test build, the global allocator and lock wrappers abort if they're called on the audio thread, and every engine test runs under that check.
+- **Real-time safety is tested, not just promised.** In the test build, the global allocator and lock wrappers count every call made on the audio thread, and engine tests fail if any count is above zero. (Lock checks run on Linux CI; allocation checks run on both.)
 
 ## Phases
 
 Each phase lists its tests: automated ones that run in CI on Linux and Windows, and manual scripts in `/docs/tests` for what only real hardware can show.
 
-**Phase 0: restructure (no behaviour change)**
+**Phase 0: restructure (no behaviour change)** — done
 - Move the prototype to `/prototype/web/`, `tools/sound-match/` to `/analysis/`, pin Python 3.11.
 - Add an empty CMake + JUCE + Catch2 project that builds on Linux and Windows CI.
 - Tests: CI builds both; existing prototype and Python tests still pass.
 
-**Phase 1: skeleton that makes sound**
+**Phase 1: skeleton that makes sound** — built; manual script `docs/tests/phase1-first-sound.md` to run
 - Open an ASIO device, play a test tone, PANIC button, buffer-size and xrun display.
 - The real-time-safety test harness.
 - Tests: harness catches a deliberate allocation; manual script "first sound at 128 samples, 10 minutes, no dropouts, PANIC silences within one block".
