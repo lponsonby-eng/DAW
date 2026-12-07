@@ -14,15 +14,38 @@
 #include "plugins/TestSynth.h"
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
 
+#if JUCE_WINDOWS
+  #include <crtdbg.h>
+  #include <windows.h>
+#endif
+
 namespace livedaw
 {
 namespace
 {
+    /** A crashing plugin must take its host down at once, with no dialog: Windows Error Reporting
+        would otherwise keep the dead process alive (and could put a window on stage) while it
+        collects a report. The watchdog then sees the exit immediately and restarts the host. */
+    void dieQuietlyOnCrash()
+    {
+#if JUCE_WINDOWS
+        SetErrorMode (SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+        _set_abort_behavior (0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+        _CrtSetReportMode (_CRT_ASSERT, _CRTDBG_MODE_DEBUG);
+        SetUnhandledExceptionFilter ([] (EXCEPTION_POINTERS*) -> LONG {
+            TerminateProcess (GetCurrentProcess(), 0xdead);
+            return EXCEPTION_EXECUTE_HANDLER;
+        });
+        std::signal (SIGABRT, [] (int) { TerminateProcess (GetCurrentProcess(), 0xdead); });
+#endif
+    }
+
     /** Runs a hosted plugin as a Renderer. Buffers are sized in prepare(), so render() doesn't allocate. */
     class PluginRenderer final : public Renderer
     {
@@ -150,6 +173,7 @@ namespace
             return 2;
         }
 
+        dieQuietlyOnCrash();
         juce::ScopedJuceInitialiser_GUI juce;
         std::unique_ptr<HostConnection> connection;
         try
