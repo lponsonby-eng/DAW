@@ -10,6 +10,7 @@
 
 #include <deque>
 #include <variant>
+#include <vector>
 
 using namespace livedaw;
 using namespace livedaw::claude;
@@ -24,9 +25,11 @@ json toolUse (const std::string& id, const std::string& name, json input)
 {
     return { { "type", "tool_use" }, { "id", id }, { "name", name }, { "input", std::move (input) } };
 }
-json reply (json content, const std::string& stop, json usage = { { "input_tokens", 100 }, { "output_tokens", 20 } })
+// A list of blocks, not json: with one block, `json x = { block }` is an array on GCC and Clang
+// but a copy of the block on MSVC.
+json reply (std::vector<json> content, const std::string& stop, json usage = { { "input_tokens", 100 }, { "output_tokens", 20 } })
 {
-    return { { "content", std::move (content) }, { "stop_reason", stop }, { "usage", std::move (usage) } };
+    return { { "content", json (std::move (content)) }, { "stop_reason", stop }, { "usage", std::move (usage) } };
 }
 SidecarEvent failure (const std::string& kind, const std::string& message, bool retryable)
 {
