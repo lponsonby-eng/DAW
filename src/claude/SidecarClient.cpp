@@ -12,7 +12,7 @@ using nlohmann::json;
 void ProcessLauncher::start (int port, const std::filesystem::path& tokenFile)
 {
     if (commandLine.empty())
-        throw std::runtime_error ("no command to start the Claude sidecar with");
+        throw std::runtime_error ("no command to start the sidecar with");
     std::vector<std::string> args (commandLine.begin() + 1, commandLine.end());
     args.insert (args.end(), { "--port", std::to_string (port), "--token-file", tokenFile.string() });
     process.start (commandLine.front(), args);
@@ -50,14 +50,10 @@ namespace
         return static_cast<bool> (out.flush());
     }
 
-    std::string requestLine (int id, const json& messages)
-    {
-        return json { { "type", "request" }, { "id", id }, { "messages", messages } }.dump() + "\n";
-    }
 }
 
-SidecarClient::SidecarClient (std::unique_ptr<Launcher> l, json configure, std::filesystem::path temp)
-    : launcher (std::move (l)), configureMessage (std::move (configure)), tempDir (std::move (temp))
+SidecarClient::SidecarClient (std::unique_ptr<Launcher> l, json configure, std::filesystem::path temp, SidecarInfo i)
+    : launcher (std::move (l)), configureMessage (std::move (configure)), tempDir (std::move (temp)), info (std::move (i))
 {
 }
 
@@ -65,12 +61,23 @@ SidecarClient::~SidecarClient() { stop(); }
 
 int SidecarClient::request (const json& messages)
 {
+    json body = json::object();
+    body["messages"] = messages;
+    return send (std::move (body));
+}
+
+int SidecarClient::send (json body)
+{
+    if (! body.is_object())
+        body = json::object();
     int id = 0;
     {
         const std::lock_guard lock (mutex);
         id = ++nextId;
         inFlight.insert (id);
-        auto line = requestLine (id, messages);
+        body["type"] = "request";
+        body["id"] = id;
+        auto line = body.dump() + "\n";
         if (connected && connection != nullptr)
             connection->sendAll (line);  // a failure shows up as the connection closing
         else
@@ -191,11 +198,11 @@ void SidecarClient::run()
     int port = 0;
     net::Socket listen = net::Socket::listenLocal (port, error);
     if (! listen.valid())
-        return finish (SidecarState::failed, "Couldn't open a local port for the Claude sidecar: " + error);
+        return finish (SidecarState::failed, "Couldn't open a local port for the " + info.name + ": " + error);
 
     expectedToken = randomHex (32);
     greeted = false;
-    const auto tokenFile = tempDir / ("livedaw-claude-" + randomHex (8) + ".token");
+    const auto tokenFile = tempDir / (info.tokenPrefix + "-" + randomHex (8) + ".token");
     if (! writeTokenFile (tokenFile, expectedToken))
         return finish (SidecarState::failed, "Couldn't write " + tokenFile.string());
 
@@ -211,7 +218,7 @@ void SidecarClient::run()
     catch (const std::exception& e)
     {
         removeTokenFile();
-        return finish (SidecarState::failed, std::string ("Couldn't start the Claude sidecar: ") + e.what());
+        return finish (SidecarState::failed, "Couldn't start the " + info.name + ": " + e.what());
     }
 
     {
@@ -228,12 +235,12 @@ void SidecarClient::run()
             break;
         if (! launcher->isRunning())
         {
-            why = "The Claude sidecar exited while starting. Is Python 3.11 with the sidecar's requirements installed? See sidecar/README.md.";
+            why = "The " + info.name + " exited while starting. " + info.setupHint;
             break;
         }
         if (std::chrono::steady_clock::now() > deadline)
         {
-            why = "The Claude sidecar didn't connect within " + std::to_string (startTimeoutMs / 1000) + " s.";
+            why = "The " + info.name + " didn't connect within " + std::to_string (startTimeoutMs / 1000) + " s.";
             break;
         }
     }
@@ -260,9 +267,9 @@ void SidecarClient::run()
     }
     conn.close();
     if (wasReady)
-        finish (SidecarState::stopped, "The Claude sidecar stopped.");
+        finish (SidecarState::stopped, "The " + info.name + " stopped.");
     else
-        finish (SidecarState::failed, "The Claude sidecar didn't identify itself.");
+        finish (SidecarState::failed, "The " + info.name + " didn't identify itself.");
 }
 
 void SidecarClient::readLoop (net::Socket& conn)
@@ -306,7 +313,8 @@ bool SidecarClient::handleLine (const std::string& line)
         greeted = true;
         const std::lock_guard lock (mutex);
         connected = true;
-        connection->sendAll (configureMessage.dump() + "\n");
+        if (! configureMessage.is_null())
+            connection->sendAll (configureMessage.dump() + "\n");
         for (auto& [id, request] : outbox)
             connection->sendAll (request);
         outbox.clear();

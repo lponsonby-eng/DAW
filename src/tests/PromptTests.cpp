@@ -47,6 +47,10 @@ TEST_CASE ("playing, with an audio track, flags and files", "[prompt]")
                       "bar 9: audio/fill.wav looping every 1 bar; bar 17: audio/hit.wav\n") != std::string::npos);
     CHECK (text.find ("Audio files in the song's folder: audio/bass-loop.wav, audio/fill.wav") != std::string::npos);
 
+    CHECK (text.find ("Synth sound") == std::string::npos);
+    song.synthPreset = "Basses/Bass 1.fxp";
+    CHECK (describeSong (song, context).find ("Synth sound: Bass 1 (Basses/Bass 1.fxp), chosen by the musician\n") != std::string::npos);
+
     context.editsWaitForBar = false;
     CHECK (describeSong (song, context).find ("bar 12 (edits apply at once)") != std::string::npos);
 }

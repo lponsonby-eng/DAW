@@ -68,6 +68,37 @@ const Track* Song::findTrack (std::string_view id) const noexcept
     return it == tracks.end() ? nullptr : &*it;
 }
 
+bool isPresetId (std::string_view id) noexcept
+{
+    constexpr std::string_view ext = ".fxp";
+    if (id.empty() || id.size() > 200 || id.size() <= ext.size() || id.substr (id.size() - ext.size()) != ext)
+        return false;
+    if (id.front() == '/' || id.find ('\\') != std::string_view::npos || id.find (':') != std::string_view::npos)
+        return false;
+    for (const unsigned char c : id)
+        if (c < 0x20 || c == 0x7f)
+            return false;
+    std::size_t start = 0;
+    while (start <= id.size())
+    {
+        const auto end = std::min (id.find ('/', start), id.size());
+        const auto part = id.substr (start, end - start);
+        if (part.empty() || part == "." || part == "..")
+            return false;
+        start = end + 1;
+    }
+    return true;
+}
+
+std::string presetName (std::string_view id)
+{
+    if (const auto slash = id.rfind ('/'); slash != std::string_view::npos)
+        id.remove_prefix (slash + 1);
+    if (id.size() > 4 && id.substr (id.size() - 4) == ".fxp")
+        id.remove_suffix (4);
+    return std::string (id);
+}
+
 Pattern patternFromSteps (const std::vector<int>& steps)
 {
     Pattern p {};
@@ -167,6 +198,10 @@ Song apply (Song song, const Command& command)
         },
         [&] (const RemoveTrack& c) {
             std::erase_if (song.tracks, [&] (const Track& t) { return t.id == c.id; });
+        },
+        [&] (const SetSynthPreset& c) {
+            if (c.preset.empty() || isPresetId (c.preset))
+                song.synthPreset = c.preset;
         },
     }, command);
     return song;

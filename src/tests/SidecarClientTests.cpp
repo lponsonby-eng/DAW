@@ -1,12 +1,15 @@
-// The app's end of the Claude sidecar link: start, token check, framing, failures, restart.
-// A fake sidecar in a thread stands in for the Python one; the last test uses the real one in
-// scripted mode (no API calls) when Python is available.
+// The app's end of a sidecar link: start, token check, framing, failures, restart.
+// A fake sidecar in a thread stands in for the Python one; the last tests use the real Claude
+// sidecar in scripted mode (no API calls) when Python is available, and the real analysis
+// sidecar when its venv is set up.
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "claude/SidecarClient.h"
 
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -319,6 +322,94 @@ TEST_CASE ("stale replies for finished requests are ignored", "[sidecar]")
     while (rig.client.poll (e))
         CHECK (e.kind == Kind::state);
 }
+
+/** Polls until request `id` ends (or `seconds` pass). */
+SidecarEvent waitForEnd (SidecarClient& client, int id, int seconds = 10)
+{
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds (seconds);
+    while (std::chrono::steady_clock::now() < until)
+    {
+        SidecarEvent e;
+        while (client.poll (e))
+            if (e.id == id && (e.kind == Kind::message || e.kind == Kind::error))
+                return e;
+        std::this_thread::sleep_for (std::chrono::milliseconds (5));
+    }
+    return {};
+}
+
+const SidecarInfo analysisInfo { "analysis sidecar", "Set up analysis/.venv.", "livedaw-analysis" };
+
+TEST_CASE ("any request body can be sent, and configure is optional", "[sidecar]")
+{
+    auto shared = std::make_shared<FakeSidecar::Shared>();
+    shared->handler = [] (const json& line, net::Socket& s) {
+        if (line["type"] == "request")
+            sendLine (s, { { "type", "message" }, { "id", line["id"] }, { "message", { { "matches", json::array() } } } });
+    };
+    SidecarClient client (std::make_unique<FakeSidecar> (shared), nullptr, tempDir(), analysisInfo);
+    json body = json::object();
+    body["op"] = "match";
+    body["file"] = "C:/songs/bass.wav";
+    body["count"] = 5;
+    body["type"] = "something else";  // replaced
+    const int id = client.send (body);
+
+    const auto end = waitForEnd (client, id);
+    REQUIRE (end.kind == Kind::message);
+    CHECK (end.message["matches"] == json::array());
+    const std::lock_guard lock (shared->mutex);
+    REQUIRE (shared->received.size() == 1);  // no configure
+    CHECK (shared->received[0] == json { { "type", "request" }, { "id", id }, { "op", "match" }, { "file", "C:/songs/bass.wav" }, { "count", 5 } });
+}
+
+TEST_CASE ("failure messages name the sidecar and say how to set it up", "[sidecar]")
+{
+    auto shared = std::make_shared<FakeSidecar::Shared>();
+    shared->neverConnect = true;
+    SidecarClient client (std::make_unique<FakeSidecar> (shared), nullptr, tempDir(), analysisInfo);
+    const auto end = waitForEnd (client, client.send (json::object()));
+    REQUIRE (end.kind == Kind::error);
+    CHECK (end.errorKind == "sidecar");
+    CHECK (end.text == "The analysis sidecar exited while starting. Set up analysis/.venv.");
+}
+
+#ifdef LIVEDAW_ANALYSIS_PYTHON
+TEST_CASE ("end to end with the real analysis sidecar", "[sidecar][python]")
+{
+    // A 1 s saw at A2, as a 16-bit WAV.
+    const auto wav = tempDir() / "saw.wav";
+    {
+        constexpr std::uint32_t sr = 44100, n = sr;
+        std::ofstream out (wav, std::ios::binary | std::ios::trunc);
+        const auto put32 = [&out] (std::uint32_t v) { out.write (reinterpret_cast<const char*> (&v), 4); };
+        const auto put16 = [&out] (std::uint16_t v) { out.write (reinterpret_cast<const char*> (&v), 2); };
+        out << "RIFF";
+        put32 (36 + n * 2);
+        out << "WAVEfmt ";
+        put32 (16); put16 (1); put16 (1); put32 (sr); put32 (sr * 2); put16 (2); put16 (16);
+        out << "data";
+        put32 (n * 2);
+        for (std::uint32_t i = 0; i < n; ++i)
+        {
+            const double phase = std::fmod (110.0 * i / sr, 1.0);
+            put16 (static_cast<std::uint16_t> (static_cast<std::int16_t> ((phase * 2.0 - 1.0) * 8000)));
+        }
+    }
+    const std::string runPy = std::string (LIVEDAW_ANALYSIS_DIR) + "/run.py";
+    SidecarClient client (std::make_unique<ProcessLauncher> (std::vector<std::string> { LIVEDAW_ANALYSIS_PYTHON, runPy }), nullptr, tempDir(), analysisInfo);
+    json body = json::object();
+    body["op"] = "match";
+    body["file"] = wav.string();
+    body["count"] = 3;
+    const auto end = waitForEnd (client, client.send (body), 60);
+    INFO (end.text);
+    REQUIRE (end.kind == Kind::message);
+    CHECK (end.message["query"]["soundingNote"] == 45);
+    CHECK (end.message["matches"].size() == 3);
+    client.stop();
+}
+#endif
 
 #ifdef LIVEDAW_PYTHON
 TEST_CASE ("end to end with the real sidecar in scripted mode (no API calls)", "[sidecar][python]")

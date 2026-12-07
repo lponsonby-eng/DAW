@@ -56,8 +56,17 @@ struct SidecarEvent
     SidecarState state = SidecarState::stopped;  // state
 };
 
+/** Which sidecar this is, for the messages the musician sees. */
+struct SidecarInfo
+{
+    std::string name = "Claude sidecar";  // "The Claude sidecar stopped."
+    std::string setupHint = "Is Python 3.11 with the sidecar's requirements installed? See sidecar/README.md.";
+    std::string tokenPrefix = "livedaw-claude";
+};
+
 /**
- * The app's end of the link to the Claude sidecar (docs/phase6-claude-panel.md, Wire protocol).
+ * The app's end of the link to a Python sidecar: the Claude sidecar (docs/phase6-claude-panel.md,
+ * Wire protocol) or the analysis sidecar (docs/phase7-sound-match.md), which share a protocol.
  *
  * request() and cancel() are called on the message thread and never wait: the sidecar is started,
  * connected and read on a background thread, and everything it says comes back through poll().
@@ -70,12 +79,15 @@ public:
     static constexpr int protocolVersion = 1;
     static constexpr int startTimeoutMs = 20000;
 
-    /** configure: the "configure" message (model, effort, system, tools). tempDir: where the
-        one-time token file goes. */
-    SidecarClient (std::unique_ptr<Launcher>, nlohmann::json configure, std::filesystem::path tempDir);
+    /** configure: the "configure" message (model, effort, system, tools), sent after hello; null
+        sends none. tempDir: where the one-time token file goes. */
+    SidecarClient (std::unique_ptr<Launcher>, nlohmann::json configure, std::filesystem::path tempDir, SidecarInfo = {});
     ~SidecarClient();
 
-    /** Sends a conversation to Claude; returns the request's id. */
+    /** Sends a request; returns its id. body: an object, sent with "type":"request" and "id" added
+        (e.g. {"op":"match","file":...}). */
+    int send (nlohmann::json body);
+    /** Sends a conversation to Claude: send ({"messages": messages}). */
     int request (const nlohmann::json& messages);
     void cancel (int id);
     /** Stops the sidecar; requests in flight end with an error. */
@@ -101,6 +113,7 @@ private:
     std::unique_ptr<Launcher> launcher;
     const nlohmann::json configureMessage;
     const std::filesystem::path tempDir;
+    const SidecarInfo info;
 
     std::mutex mutex;  // guards everything below, and writes to the connection
     std::deque<SidecarEvent> events;

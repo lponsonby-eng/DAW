@@ -78,6 +78,8 @@ std::string describeSong (const Song& song, const SongContext& context)
     std::string out = "Song: \"" + song.title + "\"\n";
     out += "Transport: " + transport + ", " + bpmText (song.bpm) + " BPM, metronome " + (song.metronome ? "on" : "off")
          + ", master volume " + fixed (song.masterVolume, 2) + "\n";
+    if (! song.synthPreset.empty())
+        out += "Synth sound: " + presetName (song.synthPreset) + " (" + song.synthPreset + "), chosen by the musician\n";
     out += "Tracks (id: name, type, volume, pan, flags, what plays):\n";
     for (const auto& t : song.tracks)
     {

@@ -168,7 +168,7 @@ namespace
     {
         if (! j.is_object())
             fail ("the song", "must be a JSON object");
-        onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "tracks" });
+        onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "tracks" });
         if (! j.contains ("format") || ! j["format"].is_string() || j["format"].get<std::string>() != songFormat)
             fail ("format", "must be \"" + std::string (songFormat) + "\": this isn't a Live DAW song");
         if (! j.contains ("version") || ! j["version"].is_number_integer() || j["version"].get<int>() < 1)
@@ -182,6 +182,15 @@ namespace
         s.bpm = readNumber (j, "", "bpm", minBpm, maxBpm, 120.0, true);
         s.metronome = readBool (j, "", "metronome", false);
         s.masterVolume = static_cast<float> (readNumber (j, "", "masterVolume", 0, 1, 0.8));
+        if (const auto* synth = field (j, "", "synth", false))
+        {
+            if (! synth->is_object())
+                fail ("synth", "must be an object");
+            onlyKeys (*synth, "synth", { "preset" });
+            s.synthPreset = readString (*synth, "synth", "preset", {}, true);
+            if (! isPresetId (s.synthPreset))
+                fail ("synth.preset", "must be a preset's path inside Surge's patches folder, like \"Basses/Bass 1.fxp\"");
+        }
 
         const auto* tracks = field (j, "", "tracks", true);
         if (! tracks->is_array())
@@ -207,6 +216,8 @@ std::string songToJson (const Song& song)
     j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
     j["masterVolume"] = json::number (song.masterVolume);
+    if (! song.synthPreset.empty())
+        j["synth"]["preset"] = song.synthPreset;
     j["tracks"] = Json::array();
     for (const auto& t : song.tracks)
     {

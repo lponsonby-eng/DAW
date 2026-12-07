@@ -69,6 +69,9 @@ struct Song
     bool metronome = false;
     float masterVolume = 0.8f;  // linear gain 0..1
     std::vector<Track> tracks;
+    /** The synth's sound: a sound-library id, the preset's path inside Surge XT's factory
+        patches ("Basses/Bass 1.fxp"), or "" for whatever the plugin has loaded. */
+    std::string synthPreset;
 
     bool operator== (const Song&) const = default;
     const Track* findTrack (std::string_view id) const noexcept;
@@ -76,6 +79,14 @@ struct Song
 
 /** The prototype's starting song: kick, snare and hi-hat at 110 BPM, titled "New song". */
 Song defaultSong();
+
+/** A usable synthPreset: a relative ".fxp" path with "/" separators, no ".." or "." parts, no
+    drive or leading slash, no control characters, at most 200 bytes. The host joins it to the
+    patches folder, so it must not be able to point anywhere else. */
+bool isPresetId (std::string_view id) noexcept;
+
+/** "Basses/Bass 1.fxp" -> "Bass 1". */
+std::string presetName (std::string_view id);
 
 /** Step numbers (0-based) to a pattern. Out-of-range numbers are ignored. */
 Pattern patternFromSteps (const std::vector<int>& steps);

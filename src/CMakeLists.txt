@@ -166,6 +166,20 @@ if(LIVEDAW_BUILD_TESTS)
     if(Python3_Interpreter_FOUND)
         target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_PYTHON="${Python3_EXECUTABLE}")
     endif()
+    # The analysis sidecar needs numpy and librosa: test it end to end only where its venv is set up
+    # (analysis/setup.sh), or where LIVEDAW_ANALYSIS_PYTHON names a Python that has them.
+    set(analysis_python "$ENV{LIVEDAW_ANALYSIS_PYTHON}")
+    if(NOT analysis_python)
+        foreach(candidate "${PROJECT_SOURCE_DIR}/analysis/.venv/bin/python" "${PROJECT_SOURCE_DIR}/analysis/.venv/Scripts/python.exe")
+            if(EXISTS "${candidate}")
+                set(analysis_python "${candidate}")
+            endif()
+        endforeach()
+    endif()
+    if(analysis_python)
+        target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_ANALYSIS_PYTHON="${analysis_python}"
+            LIVEDAW_ANALYSIS_DIR="${PROJECT_SOURCE_DIR}/analysis")
+    endif()
     add_dependencies(livedaw_tests livedaw_ipc_peer)
     if(LIVEDAW_BUILD_APP)
         # End-to-end tests against the real host process.

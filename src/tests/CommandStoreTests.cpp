@@ -168,3 +168,17 @@ TEST_CASE ("reset replaces the song and clears history and queue", "[store]")
     CHECK_FALSE (rig.store.undoLabel().has_value());
     CHECK_FALSE (rig.store.hasPending());
 }
+
+TEST_CASE ("a synth preset change undoes like any edit", "[store]")
+{
+    Rig rig;
+    auto& store = rig.store;
+    REQUIRE (store.dispatch (SetSynthPreset { "Basses/Bass 1.fxp" }, "Synth: Bass 1"));
+    REQUIRE (store.dispatch (SetSynthPreset { "Pads/Pad 1.fxp" }, "Synth: Pad 1"));
+    CHECK (store.undo() == "Synth: Pad 1");
+    CHECK (store.present().synthPreset == "Basses/Bass 1.fxp");
+    CHECK (store.undo() == "Synth: Bass 1");
+    CHECK (store.present().synthPreset.empty());
+    CHECK_FALSE (store.dispatch (SetSynthPreset { "../x.fxp" }, "Synth: x"));  // refused: no change, no undo step
+    CHECK (store.redo() == "Synth: Bass 1");
+}

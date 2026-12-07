@@ -75,6 +75,7 @@ TEST_CASE ("any song survives save and load unchanged", "[songfile]")
     audio.volume = 0.65f;
     audio.clips = { { "audio/bass loop.wav", 1, 2 }, { "audio/fill.flac", 9, 0 } };
     song.tracks.push_back (audio);
+    song.synthPreset = "Basses/Bass 1.fxp";
 
     const auto text = songToJson (song);
     const auto back = songFromJson (text);
@@ -144,6 +145,12 @@ TEST_CASE ("bad song files are refused with the place and the problem", "[songfi
                 ContainsSubstring ("tracks[0].clips[1].bar 3 is the start of another clip"));
     CHECK_THAT (errorFor (withTrack (R"({"id": "b", "type": "audio", "clips": [{"file": "a.wav", "bar": 1, "gain": 2}]})")),
                 ContainsSubstring ("tracks[0].clips[0] has an unknown key \"gain\""));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 120, "synth": {"preset": "../x.fxp"}, "tracks": []})"),
+                ContainsSubstring ("synth.preset must be a preset's path inside Surge's patches folder"));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 120, "synth": {"patch": "a.fxp"}, "tracks": []})"),
+                ContainsSubstring ("synth has an unknown key \"patch\""));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 120, "synth": "Bass 1", "tracks": []})"),
+                ContainsSubstring ("synth must be an object"));
     CHECK_THAT (errorFor (withTrack (R"({"id": "k", "type": "drum", "instrument": "kick", "colour": "red"})")),
                 ContainsSubstring ("tracks[0] has an unknown key \"colour\""));
 }
@@ -165,4 +172,16 @@ TEST_CASE ("audio tracks are written with one clip per line", "[songfile]")
       ])"));
     CHECK_FALSE (text.find ("steps") != std::string::npos);
     CHECK_FALSE (text.find ("instrument") != std::string::npos);
+}
+
+TEST_CASE ("the synth preset is saved only when there is one", "[songfile]")
+{
+    auto song = defaultSong();
+    CHECK (songToJson (song).find ("synth") == std::string::npos);  // older files stay byte for byte
+    song.synthPreset = "Pads/Pad 1.fxp";
+    const auto text = songToJson (song);
+    INFO (text);
+    CHECK (text.find ("\"preset\": \"Pads/Pad 1.fxp\"") != std::string::npos);
+    CHECK (text.find ("\"synth\"") < text.find ("\"tracks\""));
+    CHECK (songFromJson (text).song->synthPreset == "Pads/Pad 1.fxp");
 }

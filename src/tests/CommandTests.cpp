@@ -110,3 +110,20 @@ TEST_CASE ("step edits apply to drum tracks, clip edits to audio tracks", "[comm
     REQUIRE (changed.findTrack ("bass")->clips.size() == 2);
     CHECK (changed.findTrack ("bass")->clips[0].file == "loop.wav");
 }
+
+TEST_CASE ("the synth preset is a library id, or none", "[commands]")
+{
+    auto song = apply (defaultSong(), SetSynthPreset { "Basses/Bass 1.fxp" });
+    CHECK (song.synthPreset == "Basses/Bass 1.fxp");
+    for (const char* bad : { "Basses/Bass 1.wav", "/etc/x.fxp", "C:/x.fxp", "Basses/../../x.fxp", "Basses\\x.fxp", "./x.fxp", "a//b.fxp", ".fxp", "a/\n.fxp" })
+    {
+        INFO (bad);
+        CHECK_FALSE (isPresetId (bad));
+        CHECK (apply (song, SetSynthPreset { bad }).synthPreset == "Basses/Bass 1.fxp");
+    }
+    CHECK (isPresetId ("Leads/Über Lead 2.fxp"));
+    CHECK_FALSE (isPresetId (std::string (197, 'a') + ".fxp"));
+    CHECK (apply (song, SetSynthPreset { "" }).synthPreset.empty());
+    CHECK (presetName ("Basses/Bass 1.fxp") == "Bass 1");
+    CHECK (presetName ("Odd") == "Odd");
+}
