@@ -91,6 +91,18 @@ What this says, and what it doesn't:
 - **A legato line is one note:** a change of pitch without a dip in level isn't split. The pitch is then the median over both notes.
 - Confused pairs (clean): House Organ → Synth Brass 3 and Dreamy Flute → Retro Choir (2 of 3 pitches each). They're sustained, harmonically similar sounds that differ mostly in detail the features average out.
 
+### The analysis sidecar (step 5)
+
+The app runs `python run.py --port N --token-file F [--library L]` from this folder, with the same local-socket protocol as the Claude sidecar (`/sidecar`): it connects to the app, sends the token, and answers requests as newline-delimited JSON.
+
+| Direction | Message |
+| --- | --- |
+| app → sidecar | `{"type":"request","id":3,"op":"match","file":"C:/…/bass.wav","count":5}` |
+| sidecar → app | `{"type":"message","id":3,"message":{"query":{"start":4.2,"seconds":1.8,"soundingNote":45},"matches":[{"id":"Basses/Bass 1.fxp","name":"Bass 1","category":"Basses","score":0.82}]}}` |
+| sidecar → app | `{"type":"error","id":3,"kind":"bad-audio","message":"No clear note in this clip: …","retryable":false}` |
+
+Error kinds: `bad-audio` (can't read the clip, or no clear note), `bad-request`, `library` (the library is missing or broken; every request says so), `cancelled`, `internal`. Requests are answered in order; a `cancel` stops one that hasn't finished. The library is loaded once at start, and the first match is made on a test tone straight away so librosa's compiled code is ready before the first real request. It needs only numpy and librosa (`requirements.txt`), not Surge.
+
 ### Tests
 
 ```bash
