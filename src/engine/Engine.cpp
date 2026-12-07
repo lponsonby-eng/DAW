@@ -21,6 +21,13 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
 {
     sampleRate = newSampleRate > 0.0 ? newSampleRate : 48000.0;
     fadeSamples = std::max (1, static_cast<int> (std::lround (fadeSeconds * sampleRate)));
+    ticksPerBeat = 6000LL * std::max (1LL, static_cast<long long> (std::llround (sampleRate)));
+    clickLength = std::max (1, static_cast<int> (std::lround (clickSeconds * sampleRate)));
+    clickDecay = static_cast<float> (std::exp (-5.0 / clickLength));  // about -43 dB by the end
+    clickRemaining = 0;
+    tick = 0;
+    lastBeat = -1;
+    barStartPending = playing;
     phase = 0.0;
     gain = 0.0f;
     masterGain = muted.load() ? 0.0f : 1.0f;
@@ -41,6 +48,7 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         panicCount.fetch_add (1, std::memory_order_relaxed);
         if (pluginSlot != nullptr)
             pluginSlot->queueAllNotesOff();
+        transportRequest.store (requestStop);
     }
 
     // MIDI input goes to the plugin, unless muted after a PANIC.
@@ -49,6 +57,26 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         if (pluginSlot != nullptr && ! isMuted)
             pluginSlot->queueMidi (m.bytes, m.size, 0);
     });
+
+    // Songs and transport.
+    songExchange.receive();
+    const commands::Song* song = songExchange.get();
+    switch (transportRequest.exchange (requestNone))
+    {
+        case requestPlay:
+            if (! playing)
+            {
+                playing = true;
+                barStartPending = true;
+            }
+            break;
+        case requestStop:
+            playing = false;
+            clickRemaining = 0;
+            break;
+        default:
+            break;
+    }
 
     const bool audible = toneEnabled.load() && ! isMuted;
     const float target = audible ? toneLevel.load() : 0.0f;
@@ -65,9 +93,21 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         else if (gain > target)
             gain = std::max (target, gain - step);
 
-        const float sample = gain > 0.0f ? gain * static_cast<float> (std::sin (2.0 * std::numbers::pi * phase)) : 0.0f;
+        float sample = gain > 0.0f ? gain * static_cast<float> (std::sin (2.0 * std::numbers::pi * phase)) : 0.0f;
         phase += increment;
         phase -= std::floor (phase);
+
+        if (playing)
+            transportSample (song);
+        if (clickRemaining > 0)
+        {
+            const float level = metronomeLevel * (song != nullptr ? song->masterVolume : 1.0f);
+            sample += level * clickAmplitude * static_cast<float> (std::cos (2.0 * std::numbers::pi * clickPhase));
+            clickPhase += clickIncrement;
+            clickPhase -= std::floor (clickPhase);
+            clickAmplitude *= clickDecay;
+            --clickRemaining;
+        }
 
         for (int ch = 0; ch < numChannels; ++ch)
             if (output[ch] != nullptr)  // the driver may pass null for inactive channels
@@ -76,6 +116,9 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
 
     if (gain == 0.0f)
         phase = 0.0;  // reset so the next tone starts cleanly
+
+    playingNow.store (playing, std::memory_order_relaxed);
+    beatInBarBits.store (toBits (playing ? static_cast<double> (tick) / static_cast<double> (ticksPerBeat) : 0.0), std::memory_order_relaxed);
 
     if (pluginSlot != nullptr)
         pluginSlot->process (output, numChannels, numSamples);
@@ -104,6 +147,46 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     lastLoadBits.store (toBits (load), std::memory_order_relaxed);
     if (load > fromBits (peakLoadBits.load (std::memory_order_relaxed)))
         peakLoadBits.store (toBits (load), std::memory_order_relaxed);
+}
+
+void Engine::startBar() noexcept
+{
+    lastBeat = -1;
+    barsPassed.fetch_add (1, std::memory_order_relaxed);
+}
+
+void Engine::transportSample (const commands::Song*& song) noexcept
+{
+    const std::int64_t barTicks = commands::beatsPerBar * ticksPerBeat;
+    if (barStartPending || tick >= barTicks)
+    {
+        tick = barStartPending ? 0 : tick - barTicks;  // keep the remainder: no drift
+        barStartPending = false;
+        songExchange.applyPendingBar();  // queued edits land on this exact sample
+        song = songExchange.get();
+        startBar();
+    }
+
+    const auto beat = tick / ticksPerBeat;
+    if (beat != lastBeat)
+    {
+        lastBeat = beat;
+        if (song != nullptr && song->metronome)
+        {
+            clickRemaining = clickLength;
+            clickPhase = 0.0;
+            clickIncrement = (beat == 0 ? 1760.0 : 880.0) / sampleRate;  // accent the downbeat
+            clickAmplitude = 1.0f;
+        }
+    }
+
+    const double bpm = song != nullptr ? song->bpm : 120.0;
+    tick += std::llround (bpm * 100.0);
+}
+
+double Engine::beatInBar() const noexcept
+{
+    return fromBits (beatInBarBits.load (std::memory_order_relaxed));
 }
 
 EngineStats Engine::stats() const noexcept

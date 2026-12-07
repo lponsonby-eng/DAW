@@ -1,6 +1,8 @@
 #pragma once
 
+#include "commands/Song.h"
 #include "engine/MidiQueue.h"
+#include "engine/SnapshotExchange.h"
 
 #include <atomic>
 #include <cstdint>
@@ -20,9 +22,14 @@ struct EngineStats
 };
 
 /**
- * The real-time audio engine. For now it plays a test tone and one
- * out-of-process plugin slot, and handles PANIC; transport and mixer
- * arrive in later phases.
+ * The real-time audio engine. For now it plays a test tone, one
+ * out-of-process plugin slot and the song's metronome, keeps a
+ * sample-accurate bar clock, and handles PANIC. The sequencer and mixer
+ * arrive in phase 4.
+ *
+ * Songs arrive through songs(): a snapshot published "now" is used from the
+ * next block; one published "at bar" is swapped in at the first sample of
+ * the next bar line while playing.
  *
  * Threading: prepare() runs before audio starts, off the audio thread.
  * process() runs on the audio thread and never allocates, locks or does
@@ -35,6 +42,8 @@ public:
     static constexpr float defaultToneHz = 440.0f;
     static constexpr float defaultToneLevel = 0.1f;   // about -20 dBFS
     static constexpr double fadeSeconds = 0.002;      // click-free on/off and PANIC fade
+    static constexpr float metronomeLevel = 0.3f;     // before the song's master volume
+    static constexpr double clickSeconds = 0.03;
 
     /** Before audio starts: the plugin slot to play (nullptr for none). It must outlive the engine's use of it. */
     void setPluginSlot (PluginSlot* slot) noexcept { pluginSlot = slot; }
@@ -50,6 +59,17 @@ public:
     void setToneFrequency (float hz) noexcept { toneHz.store (hz); }
     void setToneLevel (float linear) noexcept { toneLevel.store (linear); }
 
+    // --- Song and transport (any thread) -------------------------------------
+    SnapshotExchange<commands::Song>& songs() noexcept { return songExchange; }
+    /** Starts from the top of a bar. Play and stop are not song edits, so they aren't undoable. */
+    void play() noexcept { transportRequest.store (requestPlay); }
+    void stop() noexcept { transportRequest.store (requestStop); }
+    bool isPlaying() const noexcept { return playingNow.load(); }
+    /** Bar lines passed since the app started (the first bar of each play counts). */
+    std::uint64_t barCount() const noexcept { return barsPassed.load(); }
+    /** Beats into the current bar, for display. */
+    double beatInBar() const noexcept;
+
     /** MIDI input threads. Played at the start of the next block. Dropped while muted. */
     bool pushMidi (const std::uint8_t* bytes, int size) { return midiIn.push (bytes, size); }
 
@@ -57,7 +77,7 @@ public:
      * PANIC: all notes off, mute, reset. Takes effect in the next block the
      * audio thread processes, fading everything (tone and plugins) to
      * silence within that block, and sending all-notes-off and
-     * all-sound-off to every plugin. The engine stays muted, and ignores
+     * all-sound-off to every plugin, and stops the transport. The engine stays muted, and ignores
      * MIDI input, until unmute() is called.
      */
     void panic() noexcept { panicRequested.store (true); }
@@ -77,7 +97,17 @@ private:
     std::atomic<bool> panicRequested { false };
     std::atomic<bool> muted { false };
 
+    void transportSample (const commands::Song*& song) noexcept;
+    void startBar() noexcept;
+
+    static constexpr int requestNone = 0, requestPlay = 1, requestStop = 2;
+
     MidiQueue midiIn;
+    SnapshotExchange<commands::Song> songExchange;
+    std::atomic<int> transportRequest { requestNone };
+    std::atomic<bool> playingNow { false };
+    std::atomic<std::uint64_t> barsPassed { 0 };
+    std::atomic<std::uint64_t> beatInBarBits { 0 };  // double, for the UI
     PluginSlot* pluginSlot = nullptr;
 
     // Stats written by the audio thread.
@@ -90,5 +120,20 @@ private:
     float gain = 0.0f;           // current tone gain, ramps toward its target
     float masterGain = 1.0f;     // 0 when muted; ramps like the tone
     int fadeSamples = 96;        // fadeSeconds at the current sample rate
+
+    // Bar clock, in exact integer ticks: a beat is 6000 x sampleRate ticks, and each sample
+    // advances by the tempo in hundredths of a BPM. Bar lines land on the exact sample at any
+    // tempo with 0.01 BPM resolution, with no drift over a long set.
+    bool playing = false;
+    bool barStartPending = false;  // the next sample starts a bar (play was just pressed)
+    std::int64_t ticksPerBeat = 6000LL * 48000;
+    std::int64_t tick = 0;         // position within the current bar
+    std::int64_t lastBeat = -1;
+
+    // Metronome click.
+    int clickRemaining = 0;
+    int clickLength = 1440;
+    double clickPhase = 0.0, clickIncrement = 0.0;
+    float clickAmplitude = 0.0f, clickDecay = 0.0f;
 };
 }

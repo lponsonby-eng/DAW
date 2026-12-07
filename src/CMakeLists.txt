@@ -107,6 +107,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/CommandStoreTests.cpp
         tests/CommandTests.cpp
         tests/ToolTests.cpp
+        tests/TransportTests.cpp
         tests/EnginePluginTests.cpp
         tests/EngineTests.cpp
         tests/IpcTests.cpp
