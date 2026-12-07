@@ -1,6 +1,7 @@
 # --- Core: plain C++20, no JUCE, so it is quick to build and easy to test.
 # Engine, commands and other real-time code will live here as phases land.
 add_library(livedaw_core STATIC
+    clips/ClipLoader.cpp
     commands/CommandStore.cpp
     commands/Song.cpp
     commands/SongFile.cpp
@@ -44,6 +45,7 @@ if(LIVEDAW_BUILD_APP)
         JUCE_PLUGINHOST_LV2=0
         JUCE_WEB_BROWSER=0
         JUCE_USE_CURL=0
+        JUCE_USE_MP3AUDIOFORMAT=1
         JUCE_DISPLAY_SPLASH_SCREEN=0)
 
     target_link_libraries(LiveDAWPluginHost
@@ -67,7 +69,8 @@ if(LIVEDAW_BUILD_APP)
     target_sources(LiveDAW PRIVATE
         app/Main.cpp
         app/MainComponent.cpp
-        app/TrackRow.cpp)
+        app/TrackRow.cpp
+        clips/AudioFileDecoder.cpp)
 
     target_compile_definitions(LiveDAW PRIVATE
         JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LiveDAW,JUCE_PRODUCT_NAME>"
@@ -80,6 +83,7 @@ if(LIVEDAW_BUILD_APP)
         $<$<PLATFORM_ID:Windows>:JUCE_ASIO=1>
         # JACK on Linux, for development: its dummy driver runs the app with no sound card.
         $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>
+        JUCE_USE_MP3AUDIOFORMAT=1
         JUCE_DISPLAY_SPLASH_SCREEN=0)
 
     target_link_libraries(LiveDAW
@@ -87,6 +91,7 @@ if(LIVEDAW_BUILD_APP)
             livedaw_core
             juce::juce_gui_basics
             juce::juce_audio_devices
+            juce::juce_audio_formats
             juce::juce_audio_utils
         PUBLIC
             juce::juce_recommended_config_flags
@@ -122,6 +127,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/RealtimeGuardTests.cpp
         tests/SequencerTests.cpp
         tests/ClipTests.cpp
+        tests/ClipLoaderTests.cpp
         tests/SongFileTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp)
@@ -134,6 +140,11 @@ if(LIVEDAW_BUILD_TESTS)
         # End-to-end tests against the real host process.
         target_sources(livedaw_tests PRIVATE tests/HostProcessTests.cpp)
         target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_PLUGIN_HOST="$<TARGET_FILE:LiveDAWPluginHost>")
+        # Decoding real audio files needs JUCE's format readers.
+        target_sources(livedaw_tests PRIVATE clips/AudioFileDecoder.cpp tests/AudioFileDecoderTests.cpp)
+        target_link_libraries(livedaw_tests PRIVATE juce::juce_audio_formats)
+        target_compile_definitions(livedaw_tests PRIVATE
+            JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_STANDALONE_APPLICATION=0)
         add_dependencies(livedaw_tests LiveDAWPluginHost)
     endif()
     target_link_libraries(livedaw_tests PRIVATE livedaw_core Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
