@@ -43,7 +43,7 @@ private:
     int lowKey = 36;  // C2
     int playhead = -1;
 
-    juce::TextButton octaveDown { "Octave -" }, octaveUp { "Octave +" };
+    juce::TextButton octaveDown { "Octave -" }, octaveUp { "Octave +" }, clearButton { "Clear" };
     juce::Label rangeLabel, lengthLabel { {}, "New notes:" }, barsLabel { {}, "Pattern:" }, hintLabel;
     juce::ComboBox lengthBox, barsBox;
 };

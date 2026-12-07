@@ -19,7 +19,12 @@ namespace
 
 NoteEditor::NoteEditor (EditFn onEdit) : edit (std::move (onEdit))
 {
-    for (auto* b : { &octaveDown, &octaveUp })
+    clearButton.setTooltip ("Remove every note (one Undo brings them back)");
+    clearButton.onClick = [this] {
+        if (! track.notes.empty())
+            edit (commands::SetNotes { track.id, track.bars, {} }, juce::String (track.name) + " notes cleared", std::nullopt);
+    };
+    for (auto* b : { &octaveDown, &octaveUp, &clearButton })
     {
         addAndMakeVisible (*b);
         b->setWantsKeyboardFocus (false);
@@ -60,6 +65,7 @@ void NoteEditor::show (const commands::Track& t)
     const bool firstShow = track.id != t.id;
     track = t;
     barsBox.setSelectedId (t.bars == 4 ? 3 : t.bars == 2 ? 2 : 1, juce::dontSendNotification);
+    clearButton.setEnabled (! t.notes.empty());
     if (firstShow || ! placedOctave)
     {
         // Start on the octave of the lowest note, so the part is in view.
@@ -184,6 +190,7 @@ void NoteEditor::resized()
     octaveUp.setBounds (top.removeFromLeft (80).reduced (0, 3));
     top.removeFromLeft (8);
     rangeLabel.setBounds (top.removeFromLeft (220));
+    clearButton.setBounds (top.removeFromLeft (64).reduced (0, 3));
     barsBox.setBounds (top.removeFromRight (90).reduced (0, 3));
     barsLabel.setBounds (top.removeFromRight (64));
     top.removeFromRight (12);

@@ -17,6 +17,7 @@ void CommandStore::reset (Song song)
     future.clear();
     queue.clear();
     coalesceKey.reset();
+    endTake();
     setPresent (std::move (song));
 }
 
@@ -30,7 +31,7 @@ Song CommandStore::projected() const
 
 void CommandStore::pushHistory (const std::string& label)
 {
-    past.push_back ({ current, label });
+    past.push_back ({ current, label, nextEntryId++ });
     if (past.size() > historyLimit)
         past.pop_front();
     future.clear();
@@ -53,6 +54,34 @@ bool CommandStore::dispatch (const Command& command, const std::string& label, c
         pushHistory (label);
     coalesceKey = key;
     coalesceAt = t;
+    setPresent (std::move (next));
+    return true;
+}
+
+void CommandStore::beginTake()
+{
+    endTake();
+    takeActive = true;
+}
+
+bool CommandStore::dispatchInTake (const Command& command, const std::string& label)
+{
+    if (! takeActive)
+        return dispatch (command, label);
+    auto next = apply (*current, command);
+    if (next == *current)
+        return false;
+    if (takeEntry != 0 && ! past.empty() && past.back().id == takeEntry)
+    {
+        past.back().label = label;
+        future.clear();
+    }
+    else
+    {
+        pushHistory (label);
+        takeEntry = past.back().id;
+    }
+    coalesceKey.reset();
     setPresent (std::move (next));
     return true;
 }
@@ -131,8 +160,9 @@ std::optional<std::string> CommandStore::undo()
         return std::nullopt;
     auto entry = std::move (past.back());
     past.pop_back();
-    future.push_back ({ current, entry.label });
+    future.push_back ({ current, entry.label, entry.id });
     coalesceKey.reset();
+    takeEntry = 0;
     current = entry.before;
     ++changeCount;
     return entry.label;
@@ -144,8 +174,9 @@ std::optional<std::string> CommandStore::redo()
         return std::nullopt;
     auto entry = std::move (future.back());
     future.pop_back();
-    past.push_back ({ current, entry.label });
+    past.push_back ({ current, entry.label, entry.id });
     coalesceKey.reset();
+    takeEntry = 0;
     current = entry.before;
     ++changeCount;
     return entry.label;

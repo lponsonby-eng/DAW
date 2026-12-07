@@ -182,3 +182,86 @@ TEST_CASE ("a synth preset change undoes like any edit", "[store]")
     CHECK_FALSE (store.dispatch (SetSynthPreset { "../x.fxp" }, "Synth: x"));  // refused: no change, no undo step
     CHECK (store.redo() == "Synth: Bass 1");
 }
+
+namespace
+{
+Track synthTrackFor (const std::vector<Note>& notes = {})
+{
+    Track t;
+    t.id = "synth";
+    t.name = "Synth";
+    t.type = TrackType::synth;
+    t.notes = notes;
+    return t;
+}
+}
+
+TEST_CASE ("a take of many edits, minutes apart, is one undo and one redo", "[store][take]")
+{
+    Rig rig;
+    auto& store = rig.store;
+    const auto before = store.present();
+    store.beginTake();
+    REQUIRE (store.dispatchInTake (AddTrack { synthTrackFor() }, "Record take (0 notes)"));
+    std::vector<Note> notes;
+    for (int i = 0; i < 5; ++i)
+    {
+        rig.t += 60'000.0;  // far beyond the coalescing window
+        notes.push_back ({ i * 2, 45 + i, 1, 100 });
+        REQUIRE (store.dispatchInTake (SetNotes { "synth", 1, notes }, "Record take (" + std::to_string (i + 1) + " notes)"));
+    }
+    store.endTake();
+    CHECK (store.undoLabel() == "Record take (5 notes)");
+    CHECK (store.undo() == "Record take (5 notes)");
+    CHECK (store.present() == before);
+    CHECK_FALSE (store.undoLabel().has_value());
+    CHECK (store.redo() == "Record take (5 notes)");
+    CHECK (store.present().synthTrack()->notes.size() == 5);
+}
+
+TEST_CASE ("a take that changes nothing leaves no undo step", "[store][take]")
+{
+    Rig rig;
+    rig.store.beginTake();
+    rig.store.endTake();
+    CHECK_FALSE (rig.store.undoLabel().has_value());
+}
+
+TEST_CASE ("an edit in the middle of a take is its own step; the take carries on in a new one", "[store][take]")
+{
+    Rig rig;
+    auto& store = rig.store;
+    store.dispatch (AddTrack { synthTrackFor() }, "Add synth");
+    store.beginTake();
+    store.dispatchInTake (SetNotes { "synth", 1, { { 0, 45, 1, 100 } } }, "Take (1 note)");
+    store.dispatch (kickVolume (0.2f), "Kick volume");
+    store.dispatchInTake (SetNotes { "synth", 1, { { 0, 45, 1, 100 }, { 4, 47, 1, 100 } } }, "Take (2 notes)");
+    store.endTake();
+    CHECK (store.undo() == "Take (2 notes)");
+    CHECK (store.undo() == "Kick volume");
+    CHECK (store.undo() == "Take (1 note)");
+    CHECK (store.undo() == "Add synth");
+}
+
+TEST_CASE ("undo during a take: later notes start a new step", "[store][take]")
+{
+    Rig rig;
+    auto& store = rig.store;
+    store.dispatch (AddTrack { synthTrackFor() }, "Add synth");
+    store.beginTake();
+    store.dispatchInTake (SetNotes { "synth", 1, { { 0, 45, 1, 100 } } }, "Take (1 note)");
+    CHECK (store.undo() == "Take (1 note)");
+    store.dispatchInTake (SetNotes { "synth", 1, { { 8, 50, 1, 100 } } }, "Take (1 note)");
+    CHECK (store.undo() == "Take (1 note)");
+    CHECK (store.present().synthTrack()->notes.empty());
+    CHECK (store.undo() == "Add synth");
+}
+
+TEST_CASE ("outside a take, dispatchInTake is a plain edit", "[store][take]")
+{
+    Rig rig;
+    rig.store.dispatchInTake (SetTempo { 90 }, "Tempo 90");
+    rig.store.dispatchInTake (SetTempo { 95 }, "Tempo 95");
+    CHECK (rig.store.undo() == "Tempo 95");
+    CHECK (rig.store.undo() == "Tempo 90");
+}

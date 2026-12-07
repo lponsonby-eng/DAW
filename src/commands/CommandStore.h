@@ -41,6 +41,16 @@ public:
     /** Applies several edits now as one undo step. */
     bool commit (const std::vector<Command>&, const std::string& label);
 
+    // Takes (phase 10): every edit of one recording take, however long it runs, is one undo step.
+    /** Starts a take; ends any take already running. */
+    void beginTake();
+    /** Applies one edit of the take now (never queued). The first one that changes the song adds
+        the take's undo step; later ones join it while it is the newest step, and relabel it. If
+        another edit came in between, the take carries on in a new step. */
+    bool dispatchInTake (const Command&, const std::string& label);
+    void endTake() noexcept { takeActive = false; takeEntry = 0; }
+    bool inTake() const noexcept { return takeActive; }
+
     /** Holds edits for the next bar line. */
     void enqueue (std::vector<Command>, std::string label);
     /** Drops the most recently queued batch; returns its label. */
@@ -68,7 +78,7 @@ public:
     std::uint64_t version() const noexcept { return changeCount; }
 
 private:
-    struct HistoryEntry { SongPtr before; std::string label; };
+    struct HistoryEntry { SongPtr before; std::string label; std::uint64_t id = 0; };
     struct Batch { std::vector<Command> commands; std::string label; std::uint64_t publishedSeq = 0; };
 
     void pushHistory (const std::string& label);
@@ -83,5 +93,8 @@ private:
     double coalesceAt = 0.0;
     Clock now;
     std::uint64_t changeCount = 0;
+    std::uint64_t nextEntryId = 1;
+    bool takeActive = false;
+    std::uint64_t takeEntry = 0;  // the history entry the take is adding to, 0 for none yet
 };
 }
