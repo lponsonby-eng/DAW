@@ -1,6 +1,6 @@
 # Migration plan: browser prototype → native live DAW
 
-Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 in progress (design: `docs/phase2-plugin-host.md`, exit criteria agreed as written below). Each phase below is a handful of small commits, and each ends with something you can run or test.
+Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows. Each phase below is a handful of small commits, and each ends with something you can run or test.
 
 ## Why change
 
@@ -74,10 +74,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - The real-time-safety test harness.
 - Tests: harness catches a deliberate allocation; manual script "first sound at 128 samples, 10 minutes, no dropouts, PANIC silences within one block".
 
-**Phase 2: out-of-process plugin spike (riskiest, so early)**
+**Phase 2: out-of-process plugin spike (riskiest, so early)** — built; manual script `docs/tests/phase2-plugin-host.md` to run
 - One host process running one VST3 instrument (Surge XT), audio over shared memory, MIDI in, watchdog restart.
 - Measure: added latency, CPU, dropouts at 128 samples. Kill the host process mid-note and confirm the show carries on.
-- Exit criteria to agree before starting: e.g. ≤ 1 extra buffer of latency, 30 minutes with no dropouts, recovery from a killed host in under 2 s with only that slot silent.
+- Exit criteria (agreed 2026-12-07): ≤ 1 extra buffer of latency, 30 minutes with no dropouts, recovery from a killed host in under 2 s with only that slot silent.
 - If out-of-process can't meet that, fall back to in-process for a short allow-list of trusted plugins, as the spec's "where possible" allows.
 
 **Phase 3: commands, undo, next-bar queue**

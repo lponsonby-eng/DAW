@@ -21,6 +21,12 @@
 #include <string>
 
 #if JUCE_WINDOWS
+  #ifndef NOMINMAX
+    #define NOMINMAX
+  #endif
+  #ifndef WIN32_LEAN_AND_MEAN
+    #define WIN32_LEAN_AND_MEAN
+  #endif
   #include <crtdbg.h>
   #include <windows.h>
 #endif
@@ -118,7 +124,7 @@ namespace
     class ProcessingThread final : public juce::Thread
     {
     public:
-        ProcessingThread (HostConnection& c, Renderer& r, long hangAfter, long crashAfter)
+        ProcessingThread (HostConnection& c, Renderer& r, juce::int64 hangAfter, juce::int64 crashAfter)
             : Thread ("Plugin processing"), connection (c), renderer (r), hangAfterBlocks (hangAfter), crashAfterBlocks (crashAfter) {}
 
         void run() override
@@ -127,7 +133,7 @@ namespace
             auto& shm = connection.shared();
             auto lastAppBeat = shm.appHeartbeat.load();
             auto lastAppBeatAt = Clock::now();
-            long blocks = 0;
+            juce::int64 blocks = 0;
 
             while (! threadShouldExit())
             {
@@ -157,7 +163,7 @@ namespace
     private:
         HostConnection& connection;
         Renderer& renderer;
-        long hangAfterBlocks, crashAfterBlocks;
+        juce::int64 hangAfterBlocks, crashAfterBlocks;
     };
 
     int runHost (const juce::StringArray& args)
