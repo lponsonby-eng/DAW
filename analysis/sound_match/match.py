@@ -198,7 +198,10 @@ class Matcher:
         return out
 
     def score(self, distance: float) -> float:
-        return float(np.exp(-np.log(2) * (distance / self.half) ** 2))
+        """50 % at a typical nearest neighbour's distance; held-out renders of the right preset
+        score about 70 %. It falls off gently, so a sound from outside the library (another
+        synth, a recording) still shows a ranking, around 10-20 %, rather than a column of 0 %."""
+        return float(1.0 / (1.0 + (distance / self.half) ** 2))
 
     def rank(self, candidates: list[tuple[int | None, np.ndarray]], count: int = 5) -> list[Match]:
         d = self.distances(candidates)

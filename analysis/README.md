@@ -63,7 +63,7 @@ from sound_match.audio import read_audio
 note, matches = Matcher(load(DEFAULT_OUT)).match(*read_audio("bass-loop.wav"))
 ```
 
-`match.py` finds the longest clear note in the clip (a new note is a dip, then a level jump of 9 dB within 80 ms; at least 0.2 s; up to 2.5 s), measures its pitch, and compares it with each preset's render nearest that pitch. Pitch detection is often an octave out on basses and pads, so the query is also read an octave either side, and each preset takes the closest reading. The score is 50 % at the distance of a typical nearest neighbour in the library. About 0.2 s per clip.
+`match.py` finds the longest clear note in the clip (a new note is a dip, then a level jump of 9 dB within 80 ms; at least 0.2 s; up to 2.5 s), measures its pitch, and compares it with each preset's render nearest that pitch. Pitch detection is often an octave out on basses and pads, so the query is also read an octave either side, and each preset takes the closest reading. The score is 50 % at the distance of a typical nearest neighbour in the library, and falls off gently: a held-out render of the right preset scores about 70 %, and a sound from outside the library (the example song's synthesised bass loop) about 10 %. About 0.2 s per clip.
 
 ```bash
 .venv/bin/python -m sound_match.evaluate --tune   # tune group weights on the dev set (F#3)
