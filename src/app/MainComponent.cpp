@@ -109,6 +109,10 @@ MainComponent::MainComponent()
     freezeButton.setTooltip ("Blocks the UI for 5 seconds, to check that PANIC and transport on the controller still work");
     freezeButton.onClick = [] { juce::Thread::sleep (5000); };
 
+    addAndMakeVisible (learnButton);
+    learnButton.setTooltip ("Bind a knob, pad or button on your controller: choose what it should do, then move or press it");
+    learnButton.onClick = [this] { showLearnMenu(); };
+
     addAndMakeVisible (playButton);
     playButton.onClick = [this] { togglePlay(); };
 
@@ -293,8 +297,69 @@ namespace
     }
 }
 
+void MainComponent::showLearnMenu()
+{
+    using controllers::Action;
+    juce::PopupMenu menu;
+    if (learning)
+    {
+        menu.addItem ("Stop learning (" + learning->what + ")", [this] { learning.reset(); });
+        menu.addSeparator();
+    }
+    const auto item = [this, &menu] (const juce::String& text, Action a, int track = 0) {
+        menu.addItem (text, [this, a, track, text] { startLearning (a, track, text); });
+    };
+    item ("PANIC", Action::panic);
+    item ("Play / stop", Action::playStop);
+    item ("Play", Action::play);
+    item ("Stop", Action::stop);
+    item ("Undo", Action::undo);
+    item ("Redo", Action::redo);
+    item ("Cancel queued", Action::cancelQueued);
+    item ("Metronome", Action::metronome);
+    item ("Tempo (knob)", Action::tempo);
+    item ("Master volume (knob)", Action::masterVolume);
+    menu.addSeparator();
+    const auto song = store.projected();
+    for (std::size_t i = 0; i < song.tracks.size() && i < static_cast<std::size_t> (controllers::maxTrackNumber); ++i)
+    {
+        juce::PopupMenu sub;
+        const auto name = juce::String (song.tracks[i].name);
+        const int track = static_cast<int> (i) + 1;
+        const auto add = [this, &sub, track, name] (const juce::String& what, Action a) {
+            sub.addItem (what, [this, a, track, name, what] { startLearning (a, track, "track " + juce::String (track) + " (" + name + ") " + what.toLowerCase()); });
+        };
+        add ("Volume (knob)", Action::trackVolume);
+        add ("Pan (knob)", Action::trackPan);
+        add ("Mute", Action::trackMute);
+        add ("Solo", Action::trackSolo);
+        menu.addSubMenu ("Track " + juce::String (track) + ": " + name, sub);
+    }
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&learnButton));
+}
+
+void MainComponent::startLearning (controllers::Action action, int track, const juce::String& what)
+{
+    learning = Learning { action, track, what, juce::Time::getMillisecondCounterHiRes() + 15000.0 };
+}
+
 void MainComponent::handleControl (const ControllerHub::Event& ev)
 {
+    if (learning && ev.event.kind != controllers::ControlEvent::Kind::ignored)
+    {
+        // Learn from the first control that moves: a note-on, CC, program change, MMC or start/stop.
+        const bool noteOff = ev.event.control == controllers::ControlKind::note
+                          && ((ev.event.bytes[0] & 0xF0) == 0x80 || ev.event.bytes[2] == 0);
+        if (! noteOff)
+        {
+            monitorLines.add (ev.device + ":  " + controllerHub.learn (ev.device, ev.event, learning->action, learning->track));
+            learning.reset();
+            while (monitorLines.size() > 8)
+                monitorLines.remove (0);
+            return;
+        }
+    }
+
     auto line = ev.device + ":  " + describeMidi (ev.event) + "  ->  ";
     if (ev.event.binding < 0)
     {
@@ -818,6 +883,11 @@ void MainComponent::refreshStatus()
 void MainComponent::timerCallback()
 {
     controllerHub.drain ([this] (const ControllerHub::Event& e) { handleControl (e); });
+    if (learning && juce::Time::getMillisecondCounterHiRes() > learning->until)
+    {
+        monitorLines.add ("Learning " + learning->what + ": timed out");
+        learning.reset();
+    }
     if (--refreshCountdown <= 0)
     {
         refreshCountdown = 30;  // about once a second: devices plugged in or out
@@ -881,6 +951,8 @@ void MainComponent::timerCallback()
     for (const auto& p : mappingProblems)
         monitor << "\n  mapping problem: " << p;
     monitor << "\n\nMIDI monitor\n";
+    if (learning)
+        monitor << "  LEARNING " << learning->what << ": move or press a control (15 s)\n";
     if (monitorLines.isEmpty())
         monitor << "  (move a knob or press a pad)";
     else
@@ -998,7 +1070,10 @@ void MainComponent::resized()
     area.removeFromBottom (52);
     trackViewport.setBounds (area.removeFromTop (std::min (area.getHeight() - 48, 8 * TrackRow::height + 4)));
     area.removeFromTop (8);
-    addAudioButton.setBounds (area.removeFromTop (40).removeFromLeft (180).reduced (0, 4));
+    auto bottomRow = area.removeFromTop (40);
+    addAudioButton.setBounds (bottomRow.removeFromLeft (180).reduced (0, 4));
+    bottomRow.removeFromLeft (16);
+    learnButton.setBounds (bottomRow.removeFromLeft (160).reduced (0, 4));
     trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
     for (std::size_t i = 0; i < trackRows.size(); ++i)
         trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);

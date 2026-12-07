@@ -69,7 +69,7 @@ I couldn't confirm the factory defaults from Akai's documentation in this enviro
 ## In the app
 
 - **MIDI monitor:** the last few messages from each device, and what each one did ("CC 70 = 92 → Kick volume 0.72", "pickup: turn to 0.90", "not mapped → plugin").
-- **MIDI learn:** right-click a track's volume, pan, mute or solo, PANIC, Play or Undo, choose **Learn MIDI**, then move or press a control. The binding is saved to that device's mapping file (a copy in your settings folder, so the shipped files stay as they are).
+- **MIDI learn:** click **Learn MIDI...**, choose what a control should do (PANIC, transport, undo, tempo, master volume, or a track's volume, pan, mute or solo), then move or press the control within 15 s. The binding uses that control's own channel and replaces what it did before; a control that triggers PANIC can only be relearned as PANIC. It's saved to that device's mapping file: a copy in your settings folder, so the shipped files stay as they are. (A menu rather than right-clicking each control, because a right-click on a JUCE button also clicks it, and nobody should PANIC by accident while learning.)
 - The status panel lists the connected controllers and the mapping each one uses.
 
 ## Real-time safety

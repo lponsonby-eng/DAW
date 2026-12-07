@@ -84,6 +84,10 @@ public:
     /** Message thread. */
     bool pop (ControlEvent& e) noexcept { return events.pop (e); }
 
+    /** Fills e's control, channel, number and bytes from a MIDI message, if it is one a binding
+        could use (note, CC, program change, MMC, start/stop/continue). Any thread; no allocation. */
+    static bool identify (const std::uint8_t* bytes, int size, ControlEvent& e) noexcept;
+
     /** Events dropped because the message thread wasn't keeping up (PANIC still happened). */
     std::uint64_t dropped() const noexcept { return droppedCount.load (std::memory_order_relaxed); }
 

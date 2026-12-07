@@ -1,6 +1,6 @@
 # Migration plan: browser prototype → native live DAW
 
-Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows; phase 3 built (design: `docs/phase3-commands.md`), manual script to run; phase 4 built (patterns, mixer, song files, audio clips and stems; design: `docs/phase4-sequencer-songs.md`), manual script `docs/tests/phase4-song.md` to run. Each phase below is a handful of small commits, and each ends with something you can run or test.
+Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows; phase 3 built (design: `docs/phase3-commands.md`), manual script to run; phase 4 built (patterns, mixer, song files, audio clips and stems; design: `docs/phase4-sequencer-songs.md`), manual script `docs/tests/phase4-song.md` to run; phase 5 built (controllers; design: `docs/phase5-controllers.md`), manual script `docs/tests/phase5-mpk-mini-plus.md` to run. Each phase below is a handful of small commits, and each ends with something you can run or test.
 
 ## Why change
 
@@ -88,7 +88,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Tempo, clips and patterns, mixer (volume, pan, mute, solo), loading and saving `/songs/*.json`.
 - Tests: offline render tests comparing samples; a song file round-trips unchanged.
 
-**Phase 5: controllers**
+**Phase 5: controllers** — built for the MPK mini Plus; manual script `docs/tests/phase5-mpk-mini-plus.md` to run; second controller to name
 - Load mappings for your two controllers; PANIC on both; transport and mixer controls.
 - Tests: mapping unit tests; manual script per controller.
 

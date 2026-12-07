@@ -11,6 +11,7 @@ add_library(livedaw_core STATIC
     common/JsonFile.cpp
     controllers/Mapping.cpp
     controllers/ControlActions.cpp
+    controllers/Learn.cpp
     controllers/Router.cpp
     engine/DrumVoice.cpp
     engine/Engine.cpp
@@ -137,6 +138,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/MappingTests.cpp
         tests/RouterTests.cpp
         tests/ControlActionsTests.cpp
+        tests/LearnTests.cpp
         tests/SongFileTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp)

@@ -42,6 +42,10 @@ public:
     /** Every handled or passed-through message since the last call, oldest first. */
     void drain (const std::function<void (const Event&)>& fn);
 
+    /** MIDI learn: binds the control in event (from device) to action and saves the device's
+        mapping to the user folder, then reloads. Returns what was learned, or the problem. */
+    juce::String learn (const juce::String& device, const controllers::ControlEvent& event, controllers::Action action, int track);
+
     /** One line per device: its name and the mapping it uses. */
     juce::StringArray describe() const;
 
@@ -54,6 +58,8 @@ private:
     juce::AudioDeviceManager& deviceManager;
     Engine& engine;
     std::vector<controllers::Mapping> mappings;
+    std::vector<juce::String> mappingFiles;  // file name of each mapping
+    juce::File bundled, user;
     std::vector<std::unique_ptr<controllers::RouteTable>> tables;  // kept until exit: routers may read them
     std::vector<std::unique_ptr<Device>> devices;
     controllers::ControlActions controlActions;

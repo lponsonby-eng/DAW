@@ -16,7 +16,7 @@ The factory CC numbers couldn't be confirmed from Akai's documentation, so first
 | 4 | Hit pads 1–8 in bank A, then bank B. | The note number and channel of each. | Bank A notes 36–43 ch10 → mute tracks 1–8; bank B 44–51 → solo. |
 | 5 | Play some keys, move the joystick. | | "-> plugin" for each. |
 
-If anything differs, edit `controllers/akai-mpk-mini-plus.json` next to the app (or tell Claude what you wrote down), restart the app and repeat.
+If anything differs, fix it with **Learn MIDI...** (part 3), or edit `controllers/akai-mpk-mini-plus.json` next to the app and restart, or tell Claude what you wrote down. Knobs that turned out to be relative need the file edited (`"knob": "relative"`), as learning assumes absolute.
 
 ## Part 2: playing the set
 
@@ -33,6 +33,16 @@ If anything differs, edit `controllers/akai-mpk-mini-plus.json` next to the app 
 | 14 | Play the song and hold a key on the test synth. **Double-tap Stop** quickly. | PANIC: silence within one block, MUTED, transport stopped; monitor shows "PANIC". **Unmute** on screen. | |
 | 15 | Play again, holding a key. Click **Freeze UI 5 s (test)**, then at once double-tap **Stop** on the MPK. | Silence immediately, while the UI is still frozen. The UI catches up after 5 s showing MUTED. | |
 | 16 | Unplug the MPK while the app runs, plug it back in. | Controllers shows it gone, then back within a second or two; its mapping works again. | |
+
+## Part 3: MIDI learn
+
+| # | Do | Expect | Pass? |
+| --- | --- | --- | --- |
+| 17 | **Learn MIDI... → Metronome**, then press **Rec** on the MPK. | Monitor: "learned ... -> metronome (saved to .../controllers/akai-mpk-mini-plus.json)". Rec now toggles the metronome. | |
+| 18 | **Learn MIDI... → Track 5: Bass loop → Volume**, turn knob 8. | Knob 8 now moves the bass loop's volume (with pickup); it no longer moves track 8. | |
+| 19 | **Learn MIDI... → Undo**, then press **Stop**. | "not learned: ... is PANIC's control". Stop still stops, double-tap still PANICs. | |
+| 20 | **Learn MIDI... → Redo**, wait 15 s without touching anything. | "timed out". | |
+| 21 | Restart the app. | The learned bindings are still there. | |
 
 ## Results
 

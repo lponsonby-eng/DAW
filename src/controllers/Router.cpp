@@ -57,6 +57,47 @@ int RouteTable::find (ControlKind kind, int channel, int number) const noexcept
     return grid[static_cast<std::size_t> ((channel - 1) * 128 + number)];
 }
 
+bool Router::identify (const std::uint8_t* bytes, int size, ControlEvent& e) noexcept
+{
+    if (bytes == nullptr || size < 1)
+        return false;
+    e.size = static_cast<std::uint8_t> (std::min (size, 3));
+    for (int i = 0; i < e.size; ++i)
+        e.bytes[static_cast<std::size_t> (i)] = bytes[i];
+    e.channel = 0;
+
+    const auto status = bytes[0];
+    if (status >= 0xF8)
+    {
+        if (status != 0xFA && status != 0xFB && status != 0xFC)
+            return false;  // clock, active sensing
+        e.control = ControlKind::realtime;
+        e.number = status;
+        return true;
+    }
+    if (status == 0xF0)
+    {
+        // MMC: F0 7F <device> 06 <command> F7
+        if (size < 6 || bytes[1] != 0x7F || bytes[3] != 0x06)
+            return false;
+        e.control = ControlKind::mmc;
+        e.number = bytes[4];
+        return true;
+    }
+    if (status < 0x80 || status >= 0xF0 || size < 2)
+        return false;
+    e.channel = static_cast<std::uint8_t> ((status & 0x0F) + 1);
+    e.number = bytes[1];
+    switch (status & 0xF0)
+    {
+        case 0x90:
+        case 0x80: e.control = ControlKind::note; return size >= 3;
+        case 0xB0: e.control = ControlKind::cc; return size >= 3;
+        case 0xC0: e.control = ControlKind::program; return true;
+        default:   return false;  // aftertouch, pitch bend: the plugin's
+    }
+}
+
 void Router::push (const ControlEvent& e) noexcept
 {
     if (! events.push (e))
@@ -69,68 +110,27 @@ bool Router::handle (const std::uint8_t* bytes, int size, double timeSeconds) no
         return false;
 
     ControlEvent e;
-    e.size = static_cast<std::uint8_t> (std::min (size, 3));
-    for (int i = 0; i < e.size; ++i)
-        e.bytes[static_cast<std::size_t> (i)] = bytes[i];
-
-    // What kind of control is this?
-    const auto status = bytes[0];
+    if (! identify (bytes, size, e))
+        return false;
     bool press = false;    // a button going down
     bool release = false;  // a button coming up (claimed, but does nothing)
     int value = 0;
-    if (status >= 0xF8)
+    switch (e.control)
     {
-        if (status != 0xFA && status != 0xFB && status != 0xFC)
-            return false;  // clock, active sensing: never claimed
-        e.control = ControlKind::realtime;
-        e.number = status;
-        press = true;
-    }
-    else if (status == 0xF0)
-    {
-        // MMC: F0 7F <device> 06 <command> F7
-        if (size < 6 || bytes[1] != 0x7F || bytes[3] != 0x06)
-            return false;
-        e.control = ControlKind::mmc;
-        e.number = bytes[4];
-        press = true;
-    }
-    else if (status >= 0x80 && status < 0xF0 && size >= 2)
-    {
-        e.channel = static_cast<std::uint8_t> ((status & 0x0F) + 1);
-        e.number = bytes[1];
-        switch (status & 0xF0)
-        {
-            case 0x90:
-                e.control = ControlKind::note;
-                if (size < 3)
-                    return false;
-                press = bytes[2] > 0;
-                release = bytes[2] == 0;
-                break;
-            case 0x80:
-                e.control = ControlKind::note;
-                release = true;
-                break;
-            case 0xB0:
-                if (size < 3)
-                    return false;
-                e.control = ControlKind::cc;
-                value = bytes[2];
-                press = value > 0;
-                release = value == 0;
-                break;
-            case 0xC0:
-                e.control = ControlKind::program;
-                press = true;
-                break;
-            default:
-                return false;  // aftertouch, pitch bend: the plugin's
-        }
-    }
-    else
-    {
-        return false;
+        case ControlKind::realtime:
+        case ControlKind::mmc:
+        case ControlKind::program:
+            press = true;
+            break;
+        case ControlKind::note:
+            press = (bytes[0] & 0xF0) == 0x90 && bytes[2] > 0;
+            release = ! press;
+            break;
+        case ControlKind::cc:
+            value = bytes[2];
+            press = value > 0;
+            release = value == 0;
+            break;
     }
 
     const auto* t = table();

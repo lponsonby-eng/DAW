@@ -38,6 +38,8 @@ private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
     void handleControl (const ControllerHub::Event&);
+    void showLearnMenu();
+    void startLearning (controllers::Action, int track, const juce::String& what);
     void loadControllerMappings();
 
     void openAudioSettings();
@@ -123,6 +125,15 @@ private:
     juce::Label pluginLabel;
     juce::Label monitorLabel;
     juce::TextButton freezeButton { "Freeze UI 5 s (test)" };
+    juce::TextButton learnButton { "Learn MIDI..." };
+    struct Learning
+    {
+        controllers::Action action;
+        int track;
+        juce::String what;
+        double until;  // ms counter
+    };
+    std::optional<Learning> learning;
 
     bool mutedShown = false;
     bool testNoteHeld = false;

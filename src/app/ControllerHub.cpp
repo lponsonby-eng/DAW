@@ -1,5 +1,7 @@
 #include "app/ControllerHub.h"
 
+#include "controllers/Learn.h"
+
 #include <map>
 
 namespace livedaw
@@ -19,14 +21,21 @@ struct ControllerHub::Device final : public juce::MidiInputCallback
             return;  // clock and active sensing would only flood the queues
         if (router.handle (raw, size, juce::Time::getMillisecondCounterHiRes() * 0.001))
             return;
-        if (size > 3)
-            return;  // other SysEx: nothing to do with it
-        engine.pushMidi (raw, size);
-        ControlEvent e;  // for the MIDI monitor: not mapped, went to the plugin
+        // Not mapped: to the plugin, and to the monitor (and MIDI learn). kind says whether a
+        // binding could use it.
+        ControlEvent e;
         e.binding = -1;
-        e.size = static_cast<std::uint8_t> (size);
-        for (int i = 0; i < size; ++i)
-            e.bytes[static_cast<std::size_t> (i)] = raw[i];
+        e.kind = Router::identify (raw, size, e) ? ControlEvent::Kind::press : ControlEvent::Kind::ignored;
+        if (e.kind == ControlEvent::Kind::ignored)
+        {
+            e.size = static_cast<std::uint8_t> (std::min (size, 3));
+            for (int i = 0; i < e.size; ++i)
+                e.bytes[static_cast<std::size_t> (i)] = raw[i];
+        }
+        if (size <= 3)
+            engine.pushMidi (raw, size);
+        else if (e.kind == ControlEvent::Kind::ignored)
+            return;  // other SysEx: nothing to do with it
         passedThrough.push (e);  // dropped if the monitor isn't keeping up: it's only for display
     }
 
@@ -46,6 +55,8 @@ ControllerHub::~ControllerHub()
 
 juce::StringArray ControllerHub::loadMappings (const juce::File& bundledFolder, const juce::File& userFolder)
 {
+    bundled = bundledFolder;
+    user = userFolder;
     juce::StringArray problems;
     std::map<juce::String, juce::File> files;  // by file name: the user's copy wins
     for (const auto& folder : { bundledFolder, userFolder })
@@ -53,11 +64,15 @@ juce::StringArray ControllerHub::loadMappings (const juce::File& bundledFolder, 
             files[f.getFileName()] = f;
 
     mappings.clear();
+    mappingFiles.clear();
     for (const auto& [fileName, file] : files)
     {
         auto loaded = loadMappingFile (file.getFullPathName().toStdString());
         if (loaded.mapping)
+        {
             mappings.push_back (std::move (*loaded.mapping));
+            mappingFiles.push_back (fileName);
+        }
         else
             problems.add (juce::String (loaded.error));
     }
@@ -118,6 +133,26 @@ void ControllerHub::drain (const std::function<void (const Event&)>& fn)
         while (d->passedThrough.pop (e))
             fn ({ d->name, e });
     }
+}
+
+juce::String ControllerHub::learn (const juce::String& device, const ControlEvent& event, Action action, int track)
+{
+    const auto* existing = findMapping (mappings, device.toStdString());
+    const auto index = existing == nullptr ? -1 : static_cast<int> (existing - mappings.data());
+    const auto base = existing != nullptr ? *existing : mappingForDevice (device.toStdString());
+    const auto result = controllers::learn (base, event.control, event.channel, event.number, action, track);
+    if (! result.mapping)
+        return "not learned: " + juce::String (result.problem);
+
+    const auto fileName = index >= 0 ? mappingFiles[static_cast<std::size_t> (index)]
+                                     : juce::File::createLegalFileName (device.toLowerCase().replaceCharacter (' ', '-')) + ".json";
+    user.createDirectory();
+    const auto target = user.getChildFile (fileName);
+    if (const auto error = saveMappingFile (target.getFullPathName().toStdString(), *result.mapping); ! error.empty())
+        return "not learned: " + juce::String (error);
+    const auto problems = loadMappings (bundled, user);
+    return "learned " + juce::String (result.description) + " (saved to " + target.getFullPathName() + ")"
+         + (problems.isEmpty() ? juce::String() : "; " + problems.joinIntoString ("; "));
 }
 
 juce::StringArray ControllerHub::describe() const
