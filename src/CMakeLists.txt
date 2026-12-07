@@ -21,41 +21,6 @@ else()
     target_compile_options(livedaw_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 endif()
 
-# --- The application.
-if(LIVEDAW_BUILD_APP)
-    juce_add_gui_app(LiveDAW
-        PRODUCT_NAME "Live DAW"
-        COMPANY_NAME "Live DAW"
-        BUNDLE_ID com.livedaw.app
-        VERSION ${PROJECT_VERSION})
-
-    target_sources(LiveDAW PRIVATE
-        app/Main.cpp
-        app/MainComponent.cpp)
-
-    target_compile_definitions(LiveDAW PRIVATE
-        JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LiveDAW,JUCE_PRODUCT_NAME>"
-        JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:LiveDAW,JUCE_VERSION>"
-        # No network or web code in the performance app: Claude calls go
-        # through the Python sidecar.
-        JUCE_WEB_BROWSER=0
-        JUCE_USE_CURL=0
-        # ASIO on Windows; JUCE bundles the header it needs.
-        $<$<PLATFORM_ID:Windows>:JUCE_ASIO=1>
-        JUCE_DISPLAY_SPLASH_SCREEN=0)
-
-    target_link_libraries(LiveDAW
-        PRIVATE
-            livedaw_core
-            juce::juce_gui_basics
-            juce::juce_audio_devices
-            juce::juce_audio_utils
-        PUBLIC
-            juce::juce_recommended_config_flags
-            juce::juce_recommended_lto_flags
-            juce::juce_recommended_warning_flags)
-endif()
-
 # --- The plugin host: a separate process per plugin (see docs/phase2-plugin-host.md).
 if(LIVEDAW_BUILD_APP)
     juce_add_console_app(LiveDAWPluginHost
@@ -83,6 +48,49 @@ if(LIVEDAW_BUILD_APP)
             juce::juce_recommended_config_flags
             juce::juce_recommended_lto_flags
             juce::juce_recommended_warning_flags)
+endif()
+
+# --- The application.
+if(LIVEDAW_BUILD_APP)
+    juce_add_gui_app(LiveDAW
+        PRODUCT_NAME "Live DAW"
+        COMPANY_NAME "Live DAW"
+        BUNDLE_ID com.livedaw.app
+        VERSION ${PROJECT_VERSION})
+
+    target_sources(LiveDAW PRIVATE
+        app/Main.cpp
+        app/MainComponent.cpp)
+
+    target_compile_definitions(LiveDAW PRIVATE
+        JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:LiveDAW,JUCE_PRODUCT_NAME>"
+        JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:LiveDAW,JUCE_VERSION>"
+        # No network or web code in the performance app: Claude calls go
+        # through the Python sidecar.
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        # ASIO on Windows; JUCE bundles the header it needs.
+        $<$<PLATFORM_ID:Windows>:JUCE_ASIO=1>
+        # JACK on Linux, for development: its dummy driver runs the app with no sound card.
+        $<$<PLATFORM_ID:Linux>:JUCE_JACK=1>
+        JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+    target_link_libraries(LiveDAW
+        PRIVATE
+            livedaw_core
+            juce::juce_gui_basics
+            juce::juce_audio_devices
+            juce::juce_audio_utils
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_lto_flags
+            juce::juce_recommended_warning_flags)
+
+    # The app starts the plugin host from its own folder.
+    add_dependencies(LiveDAW LiveDAWPluginHost)
+    add_custom_command(TARGET LiveDAW POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:LiveDAWPluginHost> $<TARGET_FILE_DIR:LiveDAW>
+        COMMENT "Copying the plugin host next to the app")
 endif()
 
 # --- Unit tests.

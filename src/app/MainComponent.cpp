@@ -16,15 +16,50 @@ namespace
         juce::PropertiesFile::Options o;
         o.applicationName = "Live DAW";
         o.filenameSuffix = ".settings";
+       #if JUCE_LINUX
+        o.folderName = ".config/Live DAW";
+       #else
         o.folderName = "Live DAW";
+       #endif
         o.osxLibrarySubFolder = "Application Support";
         return o;
     }
+
+    juce::File hostExecutable()
+    {
+        const auto app = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+#if JUCE_WINDOWS
+        return app.getSiblingFile ("LiveDAWPluginHost.exe");
+#else
+        return app.getSiblingFile ("LiveDAWPluginHost");
+#endif
+    }
+
+    juce::File defaultPluginFolder()
+    {
+#if JUCE_WINDOWS
+        return juce::File ("C:\\Program Files\\Common Files\\VST3");
+#else
+        return juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile (".vst3");
+#endif
+    }
+
+    juce::String ms (double v) { return juce::String (juce::roundToInt (v)) + " ms"; }
 }
 
 MainComponent::MainComponent()
     : settings (std::make_unique<juce::PropertiesFile> (settingsOptions()))
 {
+    try
+    {
+        slot = std::make_unique<PluginSlot>();
+        engine.setPluginSlot (slot.get());
+    }
+    catch (const std::exception& e)
+    {
+        slotError = e.what();
+    }
+
     addAndMakeVisible (audioSettingsButton);
     audioSettingsButton.onClick = [this] { openAudioSettings(); };
 
@@ -50,7 +85,26 @@ MainComponent::MainComponent()
     addAndMakeVisible (unmuteButton);
     unmuteButton.onClick = [this] { engine.unmute(); };
 
-    for (auto* label : { &statusLabel, &statsLabel })
+    addAndMakeVisible (loadPluginButton);
+    loadPluginButton.onClick = [this] { choosePlugin(); };
+    addAndMakeVisible (testSynthButton);
+    testSynthButton.onClick = [this] { usePlugin ({}); };
+    addAndMakeVisible (testNoteButton);
+    testNoteButton.onStateChange = [this] {
+        const bool down = testNoteButton.isDown();
+        if (down != testNoteHeld)
+        {
+            testNoteHeld = down;
+            sendTestNote (down);
+        }
+    };
+    addAndMakeVisible (killHostButton);
+    killHostButton.onClick = [this] {
+        if (supervisor != nullptr)
+            supervisor->killHost();
+    };
+
+    for (auto* label : { &statusLabel, &statsLabel, &pluginLabel })
     {
         addAndMakeVisible (*label);
         label->setColour (juce::Label::textColourId, juce::Colours::white);
@@ -59,20 +113,26 @@ MainComponent::MainComponent()
     }
 
     setWantsKeyboardFocus (true);
-    setSize (900, 560);
+    setSize (960, 720);
 
     initialiseAudio();
+    startPluginHost();
     startTimerHz (10);
 }
 
 MainComponent::~MainComponent()
 {
     stopTimer();
+    deviceManager.removeMidiInputDeviceCallback ({}, this);
     deviceManager.removeChangeListener (this);
     deviceManager.removeAudioCallback (&audioHost);
+    if (supervisor != nullptr)
+        supervisor->stop();
     saveAudioSettings();
     deviceManager.closeAudioDevice();
 }
+
+// --- Audio and MIDI ---------------------------------------------------------------------------
 
 void MainComponent::initialiseAudio()
 {
@@ -85,10 +145,10 @@ void MainComponent::initialiseAudio()
         DBG ("Audio device error: " << error);
     }
 
-#if JUCE_WINDOWS
-    // First run: prefer ASIO, the driver the show runs on.
     if (saved == nullptr)
     {
+#if JUCE_WINDOWS
+        // First run: prefer ASIO, the driver the show runs on.
         for (auto* type : deviceManager.getAvailableDeviceTypes())
             if (type->getTypeName() == "ASIO")
             {
@@ -98,12 +158,32 @@ void MainComponent::initialiseAudio()
                 deviceManager.setAudioDeviceSetup (setup, true);
                 break;
             }
-    }
 #endif
+        // First run: listen to every MIDI input, so a plugged-in controller just works.
+        for (const auto& device : juce::MidiInput::getAvailableDevices())
+            deviceManager.setMidiInputDeviceEnabled (device.identifier, true);
+    }
 
+    deviceManager.addMidiInputDeviceCallback ({}, this);
     deviceManager.addAudioCallback (&audioHost);
     deviceManager.addChangeListener (this);
     refreshStatus();
+}
+
+void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
+{
+    // Runs on a MIDI thread. Clock and active sensing would only flood the queue.
+    const auto* raw = message.getRawData();
+    const int size = message.getRawDataSize();
+    if (size < 1 || size > 3 || raw[0] == 0xf8 || raw[0] == 0xfe)
+        return;
+    engine.pushMidi (raw, size);
+}
+
+void MainComponent::sendTestNote (bool on)
+{
+    const std::uint8_t bytes[] = { static_cast<std::uint8_t> (on ? 0x90 : 0x80), 69, 100 };
+    engine.pushMidi (bytes, 3);
 }
 
 void MainComponent::saveAudioSettings()
@@ -122,16 +202,91 @@ void MainComponent::changeListenerCallback (juce::ChangeBroadcaster*)
 
 void MainComponent::openAudioSettings()
 {
-    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (deviceManager, 0, 0, 2, 2, false, false, true, false);
-    selector->setSize (560, 420);
+    auto selector = std::make_unique<juce::AudioDeviceSelectorComponent> (deviceManager, 0, 0, 2, 2, true, false, true, false);
+    selector->setSize (560, 520);
     juce::DialogWindow::LaunchOptions options;
     options.content.setOwned (selector.release());
-    options.dialogTitle = "Audio settings";
+    options.dialogTitle = "Audio and MIDI settings";
     options.dialogBackgroundColour = background;
     options.useNativeTitleBar = true;
     options.resizable = false;
     options.launchAsync();
 }
+
+// --- Plugin host --------------------------------------------------------------------------------
+
+void MainComponent::startPluginHost()
+{
+    if (slot == nullptr)
+        return;
+    HostSupervisor::Options options;
+    options.hostExecutable = hostExecutable().getFullPathName().toStdString();
+    options.pluginPath = settings->getValue ("pluginPath").toStdString();
+    supervisor = std::make_unique<HostSupervisor> (*slot, options);
+    supervisor->start();
+}
+
+void MainComponent::choosePlugin()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Choose a VST3 instrument", defaultPluginFolder(), "*.vst3");
+    const auto chooserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                     | juce::FileBrowserComponent::canSelectDirectories;  // VST3 plugins are usually folders
+    chooser->launchAsync (chooserFlags, [this] (const juce::FileChooser& fc) {
+        const auto file = fc.getResult();
+        if (file != juce::File())
+            usePlugin (file.getFullPathName());
+    });
+}
+
+void MainComponent::usePlugin (const juce::String& path)
+{
+    settings->setValue ("pluginPath", path);
+    settings->saveIfNeeded();
+    if (supervisor != nullptr)
+        supervisor->setPlugin (path.toStdString());
+}
+
+juce::String MainComponent::pluginStatusText()
+{
+    if (slot == nullptr)
+        return "Plugin slot unavailable: " + slotError;
+    if (supervisor == nullptr)
+        return "Plugin host not started";
+
+    const auto s = supervisor->status();
+    const auto path = settings->getValue ("pluginPath");
+    const auto name = path.isEmpty() ? juce::String ("built-in test synth") : juce::File (path).getFileName();
+
+    juce::String text;
+    text << "Plugin:          " << name << " - ";
+    switch (s.state)
+    {
+        case HostSupervisor::State::stopped:  text << "stopped"; break;
+        case HostSupervisor::State::starting: text << "starting..."; break;
+        case HostSupervisor::State::running:  text << "running (host pid " << juce::String (s.processId) << ")"; break;
+        case HostSupervisor::State::failed:   text << "FAILED: " << juce::String (s.error); break;
+    }
+    text << "\n";
+
+    const auto stats = slot->stats();
+    const auto& shm = slot->shared();
+    double blockMs = 0.0;
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        blockMs = 1000.0 * device->getCurrentBufferSizeSamples() / device->getCurrentSampleRate();
+
+    text << "Added latency:   1 block (" << juce::String (blockMs, 2) << " ms)"
+         << "   late blocks " << juce::String (static_cast<juce::int64> (stats.lateBlocks)) << "\n"
+         << "Host render:     last " << juce::String (static_cast<int> (shm.lastRenderMicros.load())) << " us"
+         << "   peak " << juce::String (static_cast<int> (shm.peakRenderMicros.load())) << " us"
+         << "   startup " << ms (s.startupMs) << "\n"
+         << "Host restarts:   " << juce::String (static_cast<juce::int64> (s.restarts));
+    if (s.restarts > 0)
+        text << "   last recovery " << ms (s.lastRecoveryMs) << "   worst " << ms (s.worstRecoveryMs)
+             << "\n                 (" << juce::String (s.lastFailure) << ")";
+    return text;
+}
+
+// --- UI -----------------------------------------------------------------------------------------
 
 void MainComponent::panic()
 {
@@ -168,6 +323,12 @@ void MainComponent::refreshStatus()
     {
         text << "No audio device. Choose one in Audio settings.";
     }
+
+    juce::StringArray midiInputs;
+    for (const auto& d : juce::MidiInput::getAvailableDevices())
+        if (deviceManager.isMidiInputDeviceEnabled (d.identifier))
+            midiInputs.add (d.name);
+    text << "\nMIDI in: " << (midiInputs.isEmpty() ? juce::String ("none") : midiInputs.joinIntoString (", "));
     statusLabel.setText (text, juce::dontSendNotification);
 }
 
@@ -188,6 +349,7 @@ void MainComponent::timerCallback()
          << "Blocks:          " << juce::String (static_cast<juce::int64> (s.blocks))
          << "   PANICs " << juce::String (static_cast<juce::int64> (s.panics));
     statsLabel.setText (text, juce::dontSendNotification);
+    pluginLabel.setText (pluginStatusText(), juce::dontSendNotification);
 
     const bool isMuted = engine.isMuted();
     unmuteButton.setEnabled (isMuted);
@@ -209,7 +371,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 1: first sound",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 2: out-of-process plugin",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)
@@ -224,6 +386,7 @@ void MainComponent::paint (juce::Graphics& g)
 
     g.setColour (panel);
     g.fillRoundedRectangle (statusLabel.getBounds().getUnion (statsLabel.getBounds()).expanded (8).toFloat(), 8.0f);
+    g.fillRoundedRectangle (pluginLabel.getBounds().expanded (8).toFloat(), 8.0f);
 }
 
 void MainComponent::resized()
@@ -238,6 +401,15 @@ void MainComponent::resized()
     controls.removeFromLeft (130);
     levelSlider.setBounds (controls.removeFromLeft (260));
 
+    auto pluginRow = area.removeFromTop (48);
+    loadPluginButton.setBounds (pluginRow.removeFromLeft (160).reduced (0, 6));
+    pluginRow.removeFromLeft (16);
+    testSynthButton.setBounds (pluginRow.removeFromLeft (140).reduced (0, 6));
+    pluginRow.removeFromLeft (16);
+    testNoteButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
+    pluginRow.removeFromLeft (16);
+    killHostButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
+
     area.removeFromTop (12);
     auto panicRow = area.removeFromTop (72);
     panicButton.setBounds (panicRow.removeFromLeft (260));
@@ -247,6 +419,8 @@ void MainComponent::resized()
     area.removeFromTop (24);
     area.removeFromBottom (52);
     statusLabel.setBounds (area.removeFromTop (70).reduced (8, 0));
-    statsLabel.setBounds (area.removeFromTop (90).reduced (8, 0));
+    statsLabel.setBounds (area.removeFromTop (80).reduced (8, 0));
+    area.removeFromTop (24);
+    pluginLabel.setBounds (area.removeFromTop (100).reduced (8, 0));
 }
 }

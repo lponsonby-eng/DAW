@@ -14,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -194,4 +195,38 @@ TEST_CASE ("the host exits by itself when the app stops beating", "[host]")
     REQUIRE (waitFor ([&] { return slot.shared().hostState.load() == ipc::HostState::ready; }, 10s));
     // Nobody increments the app heartbeat here, as if the app had crashed.
     CHECK (waitFor ([&] { return ! host.isRunning(); }, 6s));
+}
+
+TEST_CASE ("a real VST3 plays, and recovers after its host is killed", "[host][vst3]")
+{
+    // Opt-in: set LIVEDAW_TEST_VST3 to a VST3 instrument, e.g. the Surge XT.vst3 folder.
+    const char* path = std::getenv ("LIVEDAW_TEST_VST3");
+    if (path == nullptr || *path == '\0')
+        SKIP ("set LIVEDAW_TEST_VST3 to run this test");
+
+    PluginSlot slot;
+    slot.prepare (rate, blockSize);
+    auto options = hostOptions();
+    options.pluginPath = path;
+    HostSupervisor supervisor (slot, options);
+    supervisor.start();
+    REQUIRE (waitFor ([&] { const auto s = supervisor.status().state;
+                            return s == HostSupervisor::State::running || s == HostSupervisor::State::failed; }, 30s));
+    INFO ("host error: " << supervisor.status().error);
+    REQUIRE (running (supervisor));
+    WARN ("plugin startup: " << supervisor.status().startupMs << " ms");
+
+    FakeAudioThread audio (slot);
+    audio.noteOn();
+    CHECK (waitFor ([&] { return audio.lastPeak() > 0.01f; }, 5s));
+
+    supervisor.killHost();
+    REQUIRE (waitFor ([&] { return supervisor.status().restarts == 1 && running (supervisor); }, 30s));
+    const auto recovery = supervisor.status().lastRecoveryMs;
+    WARN ("recovery after kill, including plugin reload: " << recovery << " ms");
+    CHECK (recovery < 2000.0);
+
+    audio.noteOn();
+    CHECK (waitFor ([&] { return audio.lastPeak() > 0.01f; }, 5s));
+    WARN ("late blocks: " << slot.stats().lateBlocks << " of " << slot.stats().blocks);
 }
