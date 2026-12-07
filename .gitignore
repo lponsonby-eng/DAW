@@ -26,3 +26,8 @@ dist-ssr
 # C++ build output
 build/
 out/
+
+# Python
+__pycache__/
+.pytest_cache/
+.venv/

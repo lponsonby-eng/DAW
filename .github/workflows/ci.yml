@@ -49,6 +49,21 @@ jobs:
       # Surge-dependent tests skip here: building surgepy takes ~15 minutes.
       - run: python -m pytest -q -rs
 
+  claude-sidecar:
+    name: Claude sidecar (Python 3.11)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: sidecar
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      # No API calls: the SDK's stream is faked and the protocol tests use scripted replies.
+      - run: python -m pytest -q
+
   prototype-web:
     name: Browser prototype
     runs-on: ubuntu-latest

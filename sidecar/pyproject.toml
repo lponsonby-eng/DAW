@@ -1,0 +1,9 @@
+[project]
+name = "livedaw-claude-sidecar"
+version = "0.1.0"
+description = "Talks to Claude for the live DAW's Claude panel (see docs/phase6-claude-panel.md)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

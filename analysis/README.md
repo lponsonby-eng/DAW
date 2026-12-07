@@ -1,6 +1,6 @@
 # Analysis sidecar
 
-Python 3.11. Offline analysis for the live DAW; never runs in the live audio path. It will also make the Claude API calls for the app's Claude panel (see `docs/migration-plan.md`).
+Python 3.11. Offline analysis for the live DAW; never runs in the live audio path. The Claude panel's API calls go through a separate sidecar, [`/sidecar`](../sidecar).
 
 ## sound-match
 
