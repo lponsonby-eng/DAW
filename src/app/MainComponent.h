@@ -4,6 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "app/AudioHost.h"
+#include "app/ControllerHub.h"
 #include "app/TrackRow.h"
 #include "clips/AudioFileDecoder.h"
 #include "clips/ClipLoader.h"
@@ -20,8 +21,7 @@ namespace livedaw
     command store (/src/commands). */
 class MainComponent final : public juce::Component,
                             private juce::Timer,
-                            private juce::ChangeListener,
-                            private juce::MidiInputCallback
+                            private juce::ChangeListener
 {
 public:
     MainComponent();
@@ -37,7 +37,8 @@ public:
 private:
     void timerCallback() override;
     void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage&) override;
+    void handleControl (const ControllerHub::Event&);
+    void loadControllerMappings();
 
     void openAudioSettings();
     void initialiseAudio();
@@ -82,6 +83,10 @@ private:
     AudioHost audioHost { engine };
     std::unique_ptr<HostSupervisor> supervisor;
     juce::AudioDeviceManager deviceManager;
+    ControllerHub controllerHub { deviceManager, engine };
+    juce::StringArray monitorLines;
+    juce::StringArray mappingProblems;
+    int refreshCountdown = 0;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::String slotError;
 
@@ -116,6 +121,8 @@ private:
     juce::Label statusLabel;
     juce::Label statsLabel;
     juce::Label pluginLabel;
+    juce::Label monitorLabel;
+    juce::TextButton freezeButton { "Freeze UI 5 s (test)" };
 
     bool mutedShown = false;
     bool testNoteHeld = false;

@@ -72,6 +72,7 @@ if(LIVEDAW_BUILD_APP)
 
     target_sources(LiveDAW PRIVATE
         app/Main.cpp
+        app/ControllerHub.cpp
         app/MainComponent.cpp
         app/TrackRow.cpp
         clips/AudioFileDecoder.cpp)
@@ -107,7 +108,8 @@ if(LIVEDAW_BUILD_APP)
     add_custom_command(TARGET LiveDAW POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:LiveDAWPluginHost> $<TARGET_FILE_DIR:LiveDAW>
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/songs $<TARGET_FILE_DIR:LiveDAW>/songs
-        COMMENT "Copying the plugin host and example songs next to the app")
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/controllers $<TARGET_FILE_DIR:LiveDAW>/controllers
+        COMMENT "Copying the plugin host, example songs and controller mappings next to the app")
 endif()
 
 # --- Unit tests.

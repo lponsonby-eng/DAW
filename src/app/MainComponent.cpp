@@ -105,6 +105,10 @@ MainComponent::MainComponent()
             supervisor->killHost();
     };
 
+    addAndMakeVisible (freezeButton);
+    freezeButton.setTooltip ("Blocks the UI for 5 seconds, to check that PANIC and transport on the controller still work");
+    freezeButton.onClick = [] { juce::Thread::sleep (5000); };
+
     addAndMakeVisible (playButton);
     playButton.onClick = [this] { togglePlay(); };
 
@@ -136,7 +140,7 @@ MainComponent::MainComponent()
     addAndMakeVisible (redoButton);
     redoButton.onClick = [this] { redo(); };
 
-    for (auto* label : { &statusLabel, &statsLabel, &pluginLabel, &songLabel })
+    for (auto* label : { &statusLabel, &statsLabel, &pluginLabel, &songLabel, &monitorLabel })
     {
         addAndMakeVisible (*label);
         label->setColour (juce::Label::textColourId, juce::Colours::white);
@@ -188,7 +192,6 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
-    deviceManager.removeMidiInputDeviceCallback ({}, this);
     deviceManager.removeChangeListener (this);
     deviceManager.removeAudioCallback (&audioHost);
     if (supervisor != nullptr)
@@ -229,20 +232,95 @@ void MainComponent::initialiseAudio()
             deviceManager.setMidiInputDeviceEnabled (device.identifier, true);
     }
 
-    deviceManager.addMidiInputDeviceCallback ({}, this);
+    loadControllerMappings();
     deviceManager.addAudioCallback (&audioHost);
     deviceManager.addChangeListener (this);
     refreshStatus();
 }
 
-void MainComponent::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
+void MainComponent::loadControllerMappings()
 {
-    // Runs on a MIDI thread. Clock and active sensing would only flood the queue.
-    const auto* raw = message.getRawData();
-    const int size = message.getRawDataSize();
-    if (size < 1 || size > 3 || raw[0] == 0xf8 || raw[0] == 0xfe)
-        return;
-    engine.pushMidi (raw, size);
+    // Shipped mappings are copied next to the app; your changes (MIDI learn) live in the settings folder.
+    const auto bundled = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("controllers");
+    const auto user = settings->getFile().getSiblingFile ("controllers");
+    mappingProblems = controllerHub.loadMappings (bundled, user);
+}
+
+namespace
+{
+    juce::String describeMidi (const controllers::ControlEvent& e)
+    {
+        using controllers::ControlKind;
+        if (e.binding >= 0)
+        {
+            switch (e.control)
+            {
+                case ControlKind::mmc:
+                    switch (e.number)
+                    {
+                        case 0x01: return "MMC stop";
+                        case 0x02: return "MMC play";
+                        case 0x04: return "MMC forward";
+                        case 0x05: return "MMC rewind";
+                        case 0x06: return "MMC record";
+                        case 0x09: return "MMC pause";
+                        default:   return "MMC " + juce::String (e.number);
+                    }
+                case ControlKind::realtime:
+                    return e.number == 0xFA ? "MIDI start" : e.number == 0xFB ? "MIDI continue" : "MIDI stop";
+                case ControlKind::note:
+                case ControlKind::cc:
+                case ControlKind::program:
+                    break;
+            }
+        }
+        if (e.size < 1)
+            return "?";
+        const int status = e.bytes[0];
+        const int channel = (status & 0x0F) + 1;
+        const auto ch = " ch" + juce::String (channel);
+        switch (status & 0xF0)
+        {
+            case 0x90: return (e.bytes[2] > 0 ? "note on " : "note off ") + juce::String (e.bytes[1]) + ch + (e.bytes[2] > 0 ? " vel " + juce::String (e.bytes[2]) : juce::String());
+            case 0x80: return "note off " + juce::String (e.bytes[1]) + ch;
+            case 0xB0: return "CC " + juce::String (e.bytes[1]) + " = " + juce::String (e.bytes[2]) + ch;
+            case 0xC0: return "program " + juce::String (e.bytes[1]) + ch;
+            case 0xE0: return "pitch bend" + ch;
+            case 0xD0: return "aftertouch" + ch;
+            case 0xA0: return "poly aftertouch" + ch;
+            default:   return juce::String::toHexString (e.bytes.data(), e.size);
+        }
+    }
+}
+
+void MainComponent::handleControl (const ControllerHub::Event& ev)
+{
+    auto line = ev.device + ":  " + describeMidi (ev.event) + "  ->  ";
+    if (ev.event.binding < 0)
+    {
+        line << "plugin";
+    }
+    else
+    {
+        const auto r = controllerHub.actions().apply (ev.event, store.projected());
+        switch (r.kind)
+        {
+            case controllers::ActionResult::Kind::edit:         edit (*r.command, juce::String (r.label), r.coalesceKey); break;
+            case controllers::ActionResult::Kind::undo:         undo(); break;
+            case controllers::ActionResult::Kind::redo:         redo(); break;
+            case controllers::ActionResult::Kind::cancelQueued: store.cancelLastPending(); syncSong(); break;
+            case controllers::ActionResult::Kind::none:         break;
+        }
+        line << juce::String (r.note);
+    }
+    // Repeated knob moves replace their own line rather than scrolling everything away.
+    const auto prefix = line.upToFirstOccurrenceOf (" = ", false, false);
+    if (! monitorLines.isEmpty() && ev.event.control == controllers::ControlKind::cc && prefix != line && monitorLines[monitorLines.size() - 1].startsWith (prefix))
+        monitorLines.set (monitorLines.size() - 1, line);
+    else
+        monitorLines.add (line);
+    while (monitorLines.size() > 8)
+        monitorLines.remove (0);
 }
 
 void MainComponent::sendTestNote (bool on)
@@ -739,6 +817,12 @@ void MainComponent::refreshStatus()
 
 void MainComponent::timerCallback()
 {
+    controllerHub.drain ([this] (const ControllerHub::Event& e) { handleControl (e); });
+    if (--refreshCountdown <= 0)
+    {
+        refreshCountdown = 30;  // about once a second: devices plugged in or out
+        controllerHub.refresh();
+    }
     syncSong();
     sendClipBank();
     for (auto& row : trackRows)
@@ -791,6 +875,18 @@ void MainComponent::timerCallback()
     statsLabel.setText (text, juce::dontSendNotification);
     pluginLabel.setText (pluginStatusText(), juce::dontSendNotification);
 
+    juce::String monitor ("Controllers\n");
+    const auto devices = controllerHub.describe();
+    monitor << (devices.isEmpty() ? juce::String ("  no MIDI inputs enabled (Audio settings...)") : "  " + devices.joinIntoString ("\n  "));
+    for (const auto& p : mappingProblems)
+        monitor << "\n  mapping problem: " << p;
+    monitor << "\n\nMIDI monitor\n";
+    if (monitorLines.isEmpty())
+        monitor << "  (move a knob or press a pad)";
+    else
+        monitor << "  " << monitorLines.joinIntoString ("\n  ");
+    monitorLabel.setText (monitor, juce::dontSendNotification);
+
     const bool isMuted = engine.isMuted();
     unmuteButton.setEnabled (isMuted);
     if (isMuted != mutedShown)
@@ -811,7 +907,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 4: sequencer, mixer, songs, audio clips",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 5: controllers",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)
@@ -828,6 +924,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.fillRoundedRectangle (statusLabel.getBounds().getUnion (statsLabel.getBounds()).expanded (8).toFloat(), 8.0f);
     g.fillRoundedRectangle (pluginLabel.getBounds().expanded (8).toFloat(), 8.0f);
     g.fillRoundedRectangle (songLabel.getBounds().expanded (8).toFloat(), 8.0f);
+    g.fillRoundedRectangle (monitorLabel.getBounds().expanded (8).toFloat(), 8.0f);
 }
 
 void MainComponent::resized()
@@ -844,6 +941,8 @@ void MainComponent::resized()
     pluginLabel.setBounds (right.removeFromTop (150).reduced (8, 0));
     right.removeFromTop (24);
     songLabel.setBounds (right.removeFromTop (56).reduced (8, 0));
+    right.removeFromTop (24);
+    monitorLabel.setBounds (right.reduced (8, 0).withTrimmedBottom (8));
 
     // Left column: controls, transport, song.
     auto controls = area.removeFromTop (48);
@@ -861,6 +960,8 @@ void MainComponent::resized()
     testNoteButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
     pluginRow.removeFromLeft (16);
     killHostButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
+    pluginRow.removeFromLeft (16);
+    freezeButton.setBounds (pluginRow.removeFromLeft (170).reduced (0, 6));
 
     area.removeFromTop (12);
     auto panicRow = area.removeFromTop (64);
