@@ -244,7 +244,7 @@ namespace
         if (! j.is_object())
             fail ("the song", "must be a JSON object");
         onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "tracks" });
-        if (! j.contains ("format") || j["format"] != songFormat)
+        if (! j.contains ("format") || ! j["format"].is_string() || j["format"].get<std::string>() != songFormat)
             fail ("format", "must be \"" + std::string (songFormat) + "\": this isn't a Live DAW song");
         if (! j.contains ("version") || ! j["version"].is_number_integer() || j["version"].get<int>() < 1)
             fail ("version", "must be a whole number from 1");
