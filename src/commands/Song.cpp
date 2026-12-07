@@ -164,6 +164,33 @@ std::vector<Note> tidyNotes (std::vector<Note> notes, int bars)
     return out;
 }
 
+std::vector<Note> clickNote (const std::vector<Note>& notes, int bars, int step, int key, int length, int velocity)
+{
+    auto out = notes;
+    const auto sounding = std::find_if (out.begin(), out.end(), [step, key] (const Note& n) {
+        return n.key == key && n.step <= step && step < n.step + n.length;
+    });
+    if (sounding != out.end())
+        out.erase (sounding);
+    else if (step >= 0 && step < bars * stepsPerBar && key >= 0 && key <= 127 && static_cast<int> (out.size()) < maxSynthNotes)
+        out.push_back ({ step, key, std::max (1, length), std::clamp (velocity, 1, 127) });
+    return tidyNotes (std::move (out), bars);
+}
+
+std::vector<Note> resizePattern (const std::vector<Note>& notes, int fromBars, int toBars)
+{
+    std::vector<Note> out;
+    const int fromSteps = fromBars * stepsPerBar;
+    for (int start = 0; start < toBars * stepsPerBar; start += fromSteps)
+        for (auto n : notes)
+            if (n.step + start < toBars * stepsPerBar && static_cast<int> (out.size()) < maxSynthNotes)
+            {
+                n.step += start;
+                out.push_back (n);
+            }
+    return tidyNotes (std::move (out), toBars);
+}
+
 bool isPresetId (std::string_view id) noexcept
 {
     constexpr std::string_view ext = ".fxp";

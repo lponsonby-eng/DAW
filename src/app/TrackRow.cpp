@@ -7,9 +7,74 @@ namespace
     const juce::Colour stepOn (0xffe8a33d), stepOff (0xff2a2e38), stepOffBeat (0xff353a46), playheadColour (0xff6f7bd6);
 }
 
-TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, MatchClipFn onMatchClip)
-    : edit (std::move (onEdit)), clipState (std::move (state)), addClip (std::move (onAddClip)), matchClip (std::move (onMatchClip))
+void NoteStrip::show (const commands::Track& track)
 {
+    if (track.notes != notes || track.bars != bars)
+    {
+        notes = track.notes;
+        bars = std::max (1, track.bars);
+        repaint();
+    }
+}
+
+void NoteStrip::setPlayhead (int patternStep)
+{
+    if (patternStep != playhead)
+    {
+        playhead = patternStep;
+        repaint();
+    }
+}
+
+void NoteStrip::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().reduced (0, 1).toFloat();
+    g.setColour (stepOff);
+    g.fillRoundedRectangle (r, 3.0f);
+    const int steps = bars * commands::stepsPerBar;
+    const float stepW = r.getWidth() / static_cast<float> (steps);
+    if (playhead >= 0 && playhead < steps)
+    {
+        g.setColour (playheadColour.withAlpha (0.5f));
+        g.fillRect (r.withX (r.getX() + static_cast<float> (playhead) * stepW).withWidth (stepW));
+    }
+    for (int s = 4; s < steps; s += 4)
+    {
+        g.setColour (s % commands::stepsPerBar == 0 ? juce::Colour (0xff6a7080) : stepOffBeat);
+        g.drawVerticalLine (juce::roundToInt (r.getX() + static_cast<float> (s) * stepW), r.getY(), r.getBottom());
+    }
+    if (notes.empty())
+    {
+        g.setColour (juce::Colours::grey);
+        g.setFont (juce::FontOptions (12.0f));
+        g.drawText ("no notes yet: click to add some", r, juce::Justification::centred);
+        return;
+    }
+    // Keys from the lowest to the highest note, at least an octave, fill the height.
+    int low = 127, high = 0;
+    for (const auto& n : notes)
+    {
+        low = std::min (low, n.key);
+        high = std::max (high, n.key);
+    }
+    const int span = std::max (12, high - low + 1);
+    low -= (span - (high - low + 1)) / 2;
+    const float keyH = (r.getHeight() - 2.0f) / static_cast<float> (span);
+    g.setColour (stepOn);
+    for (const auto& n : notes)
+        g.fillRect (juce::Rectangle<float> (r.getX() + static_cast<float> (n.step) * stepW + 0.5f,
+                                            r.getBottom() - 1.0f - static_cast<float> (n.key - low + 1) * keyH,
+                                            std::max (1.0f, static_cast<float> (n.length) * stepW - 1.0f), std::max (2.0f, keyH)));
+}
+
+TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, MatchClipFn onMatchClip, OpenNotesFn onOpenNotes)
+    : edit (std::move (onEdit)), clipState (std::move (state)), addClip (std::move (onAddClip)), matchClip (std::move (onMatchClip)),
+      openNotes (std::move (onOpenNotes))
+{
+    addChildComponent (noteStrip);
+    noteStrip.setTooltip ("The synth's notes. Click to edit them");
+    noteStrip.onClick = [this] { openNotes (id); };
+
     addChildComponent (addClipButton);
     addClipButton.setTooltip ("Add an audio file to this track, starting after its last clip");
     addClipButton.onClick = [this] {
@@ -88,11 +153,18 @@ void TrackRow::show (const commands::Track& track)
     name = juce::String (track.name);
     nameLabel.setText (name, juce::dontSendNotification);
     audio = track.type == commands::TrackType::audio;
+    synth = track.type == commands::TrackType::synth;
+    patternBars = std::max (1, track.bars);
     nameLabel.setTooltip ("id: " + juce::String (track.id) + ", "
-                          + (audio ? juce::String ("audio") : juce::String (std::string (commands::toString (track.instrument)))));
+                          + (audio ? juce::String ("audio")
+                             : synth ? juce::String ("synth, ") + juce::String (patternBars) + (patternBars == 1 ? " bar" : " bars")
+                                     : juce::String (std::string (commands::toString (track.instrument)))));
+    noteStrip.setVisible (synth);
+    if (synth)
+        noteStrip.show (track);
     for (std::size_t i = 0; i < steps.size(); ++i)
     {
-        steps[i].setVisible (! audio);
+        steps[i].setVisible (! audio && ! synth);
         steps[i].setToggleState (track.steps[i], juce::dontSendNotification);
     }
     addClipButton.setVisible (audio);
@@ -202,8 +274,10 @@ void TrackRow::layoutClips()
     addClipButton.setBounds (r.removeFromLeft (addWidth).reduced (0, 1));
 }
 
-void TrackRow::setPlayhead (int step)
+void TrackRow::setPlayhead (int step, int bar)
 {
+    if (synth)
+        noteStrip.setPlayhead (step < 0 || bar < 1 ? -1 : ((bar - 1) % patternBars) * commands::stepsPerBar + step);
     if (step != playhead)
     {
         playhead = step;
@@ -213,7 +287,7 @@ void TrackRow::setPlayhead (int step)
 
 void TrackRow::paint (juce::Graphics& g)
 {
-    if (! audio && playhead >= 0 && playhead < commands::stepsPerBar)
+    if (! audio && ! synth && playhead >= 0 && playhead < commands::stepsPerBar)
     {
         g.setColour (playheadColour);
         g.fillRect (steps[static_cast<std::size_t> (playhead)].getBounds().expanded (2, 2));
@@ -225,6 +299,7 @@ void TrackRow::resized()
     auto r = getLocalBounds().reduced (0, 3);
     nameLabel.setBounds (r.removeFromLeft (96));
     clipArea = r.withWidth (16 * 26 + 3 * 6);
+    noteStrip.setBounds (clipArea.withTrimmedRight (2));
     for (int i = 0; i < commands::stepsPerBar; ++i)
     {
         if (i > 0 && i % 4 == 0)

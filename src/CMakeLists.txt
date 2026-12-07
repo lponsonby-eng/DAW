@@ -87,6 +87,7 @@ if(LIVEDAW_BUILD_APP)
         app/ClaudePanel.cpp
         app/ControllerHub.cpp
         app/MainComponent.cpp
+        app/NoteEditor.cpp
         app/SoundMatcher.cpp
         app/TrackRow.cpp
         clips/AudioFileDecoder.cpp)

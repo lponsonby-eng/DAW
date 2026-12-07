@@ -263,3 +263,48 @@ TEST_CASE ("Claude sees the synth track's notes compactly", "[synth][prompt]")
     CHECK_THAT (text, ContainsSubstring ("- bass: \"Bass\", synth (plays the synth plugin), vol 0.70, pan 0.00, -, 2 bars, notes A1@1+2 C2@4+1v80 A2@17+4"));
     CHECK_THAT (livedaw::claude::systemPrompt(), ContainsSubstring ("key@step+length"));
 }
+
+TEST_CASE ("the note editor's click adds a note, or removes the one sounding there", "[synth][commands]")
+{
+    const std::vector<Note> notes { note (0, 45, 4), note (8, 48) };
+    SECTION ("an empty cell gets a note of the chosen length")
+    {
+        CHECK (clickNote (notes, 1, 4, 45, 2) == std::vector<Note> { note (0, 45, 4), note (4, 45, 2), note (8, 48) });
+    }
+    SECTION ("any cell a note is held over removes that note")
+    {
+        CHECK (clickNote (notes, 1, 0, 45, 1) == std::vector<Note> { note (8, 48) });
+        CHECK (clickNote (notes, 1, 3, 45, 1) == std::vector<Note> { note (8, 48) });
+        CHECK (clickNote (notes, 1, 8, 48, 1) == std::vector<Note> { note (0, 45, 4) });
+    }
+    SECTION ("a long note near the end is cut at the pattern's end")
+    {
+        CHECK (clickNote ({}, 1, 14, 40, 8) == std::vector<Note> { note (14, 40, 2) });
+        CHECK (clickNote ({}, 2, 14, 40, 8) == std::vector<Note> { note (14, 40, 8) });
+    }
+    SECTION ("outside the pattern, or a full pattern, changes nothing")
+    {
+        CHECK (clickNote (notes, 1, 16, 40, 1) == notes);
+        std::vector<Note> full;
+        for (int i = 0; i < maxSynthNotes; ++i)
+            full.push_back (note (i % 64, 20 + i / 64));
+        full = tidyNotes (full, 4);
+        CHECK (clickNote (full, 4, 0, 100, 1) == full);
+    }
+    SECTION ("the result passes the same checks Claude's notes do")
+    {
+        CHECK (checkNotes (clickNote (notes, 1, 15, 60, 4, 127), 1).empty());
+    }
+}
+
+TEST_CASE ("a pattern made longer repeats; made shorter, it keeps its first bars", "[synth][commands]")
+{
+    const std::vector<Note> oneBar { note (0, 45, 2), note (12, 48, 4) };
+    CHECK (resizePattern (oneBar, 1, 2) == std::vector<Note> { note (0, 45, 2), note (12, 48, 4), note (16, 45, 2), note (28, 48, 4) });
+    CHECK (resizePattern (oneBar, 1, 4).size() == 8);
+    const std::vector<Note> twoBars { note (0, 45, 2), note (14, 48, 8), note (20, 50) };
+    CHECK (resizePattern (twoBars, 2, 1) == std::vector<Note> { note (0, 45, 2), note (14, 48, 2) });
+    CHECK (resizePattern (twoBars, 2, 4) == std::vector<Note> { note (0, 45, 2), note (14, 48, 8), note (20, 50),
+                                                                 note (32, 45, 2), note (46, 48, 8), note (52, 50) });
+    CHECK (resizePattern (twoBars, 2, 2) == twoBars);
+}

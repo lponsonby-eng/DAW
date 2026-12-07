@@ -10,7 +10,29 @@
 
 namespace livedaw
 {
-/** One track: name, then 16 step buttons (drum tracks) or its clips (audio tracks), then volume,
+/** A synth track's pattern drawn small, in its row: notes as blocks across its bars. A click opens
+    the note editor. */
+class NoteStrip final : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    std::function<void()> onClick;
+    void show (const commands::Track&);
+    void setPlayhead (int patternStep);  // -1 for none
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        if (onClick)
+            onClick();
+    }
+
+private:
+    std::vector<commands::Note> notes;
+    int bars = 1;
+    int playhead = -1;
+};
+
+/** One track: name, then 16 step buttons (drum tracks), its clips (audio tracks) or its notes
+    (the synth track), then volume,
     pan, mute and solo. It shows a song and reports edits as commands; it never changes the song
     itself. */
 class TrackRow final : public juce::Component
@@ -27,11 +49,13 @@ public:
     using ClipStateFn = std::function<ClipState (const std::string& file)>;
     using AddClipFn = std::function<void (const std::string& trackId, int bar)>;
     using MatchClipFn = std::function<void (const std::string& file)>;  // a clip's file, relative to the song
+    using OpenNotesFn = std::function<void (const std::string& trackId)>;
 
-    TrackRow (EditFn onEdit, ClipStateFn clipState, AddClipFn onAddClip, MatchClipFn onMatchClip);
+    TrackRow (EditFn onEdit, ClipStateFn clipState, AddClipFn onAddClip, MatchClipFn onMatchClip, OpenNotesFn onOpenNotes);
 
     void show (const commands::Track&);
-    void setPlayhead (int step);  // -1 for none
+    /** The step in the bar (-1 for none) and the song's bar, counted from 1. */
+    void setPlayhead (int step, int bar);
     /** Updates the clips' loading status (cheap; call from a timer). */
     void refreshClipStates();
 
@@ -48,9 +72,12 @@ private:
     ClipStateFn clipState;
     AddClipFn addClip;
     MatchClipFn matchClip;
+    OpenNotesFn openNotes;
     std::string id;
     juce::String name;
-    bool audio = false;
+    bool audio = false, synth = false;
+    int patternBars = 1;
+    NoteStrip noteStrip;
     std::vector<commands::Clip> clips;
     juce::Label nameLabel;
     std::array<juce::TextButton, commands::stepsPerBar> steps;

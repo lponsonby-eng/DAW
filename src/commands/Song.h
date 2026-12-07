@@ -72,6 +72,15 @@ std::string checkNotes (const std::vector<Note>& notes, int bars);
     lengths cut at the pattern's end. Assumes checkNotes passed. */
 std::vector<Note> tidyNotes (std::vector<Note> notes, int bars);
 
+/** The note editor's click on a cell (0-based step, key): removes the note sounding there (one that
+    starts on or before the step and is still held on it), or else adds a note of the given length
+    and velocity there, cut at the pattern's end. Returns the notes tidied. */
+std::vector<Note> clickNote (const std::vector<Note>& notes, int bars, int step, int key, int length, int velocity = 100);
+
+/** A pattern given a new length (1, 2 or 4 bars): made longer, it repeats to fill; made shorter,
+    it keeps its first bars and cuts notes held past the new end. */
+std::vector<Note> resizePattern (const std::vector<Note>& notes, int fromBars, int toBars);
+
 enum class TrackType { drum, audio, synth };
 
 struct Track

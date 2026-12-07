@@ -6,6 +6,7 @@
 #include "app/AudioHost.h"
 #include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
+#include "app/NoteEditor.h"
 #include "app/SoundMatcher.h"
 #include "app/TrackRow.h"
 #include "clips/AudioFileDecoder.h"
@@ -80,6 +81,9 @@ private:
     void chooseAudio (std::function<void (const std::string& relativePath)> then);
     std::string importAudio (const juce::File& file, juce::String& error);
     void addAudioTrack();
+    void addSynthTrack();
+    void openNotes (const std::string& trackId);
+    void refreshNoteEditor (const commands::Song& projected);
     void addClip (const std::string& trackId, int bar);
     void copyClipsTo (const juce::File& newFolder);
     void undo();
@@ -132,6 +136,10 @@ private:
     juce::TextButton newButton { "New" }, openButton { "Open..." }, saveButton { "Save" }, saveAsButton { "Save as..." };
     juce::Label songTitleLabel;
     juce::TextButton addAudioButton { "Add audio track..." };
+    juce::TextButton addSynthButton { "Add synth track" };
+    std::unique_ptr<NoteEditorWindow> noteWindow;
+    std::string noteTrackId;  // the synth track the note editor shows
+    int noteTrackBars = 1;
     juce::Component trackList;
     juce::Viewport trackViewport;
     std::vector<std::unique_ptr<TrackRow>> trackRows;

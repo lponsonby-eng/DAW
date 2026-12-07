@@ -184,6 +184,9 @@ MainComponent::MainComponent()
     addAndMakeVisible (addAudioButton);
     addAudioButton.setTooltip ("A track that plays an audio file (a stem or a loop) in time with the bars");
     addAudioButton.onClick = [this] { addAudioTrack(); };
+    addAndMakeVisible (addSynthButton);
+    addSynthButton.setTooltip ("A track of notes that play the synth plugin in time with the drums (one per song)");
+    addSynthButton.onClick = [this] { addSynthTrack(); };
     addAndMakeVisible (songTitleLabel);
     songTitleLabel.setColour (juce::Label::textColourId, juce::Colours::white);
     songTitleLabel.setFont (juce::FontOptions (18.0f, juce::Font::bold));
@@ -634,6 +637,8 @@ void MainComponent::refreshSongControls()
     rebuildTrackRows (projected);
     for (std::size_t i = 0; i < trackRows.size(); ++i)
         trackRows[i]->show (projected.tracks[i]);
+    addSynthButton.setEnabled (projected.synthTrack() == nullptr);
+    refreshNoteEditor (projected);
 
     updateWantedClips();
 
@@ -657,7 +662,8 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
             [this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) { edit (c, label, key); },
             [this] (const std::string& file) { return clipStateFor (file); },
             [this] (const std::string& trackId, int bar) { addClip (trackId, bar); },
-            [this] (const std::string& file) { matchSound (songFolder().getChildFile (juce::String::fromUTF8 (file.c_str()))); });
+            [this] (const std::string& file) { matchSound (songFolder().getChildFile (juce::String::fromUTF8 (file.c_str()))); },
+            [this] (const std::string& trackId) { openNotes (trackId); });
         trackList.addAndMakeVisible (*row);
         trackRows.push_back (std::move (row));
     }
@@ -858,6 +864,47 @@ void MainComponent::addAudioTrack()
         t.clips = { { relative, 1, 0 } };
         edit (commands::AddTrack { t }, "Add audio track " + juce::String (t.name));
     });
+}
+
+void MainComponent::addSynthTrack()
+{
+    const auto projected = store.projected();
+    if (projected.synthTrack() != nullptr)
+        return;
+    commands::Track t;
+    t.type = commands::TrackType::synth;
+    t.name = "Synth";
+    t.id = commands::uniqueTrackId (projected, "synth");
+    t.volume = 0.8f;
+    t.bars = 1;
+    edit (commands::AddTrack { t }, "Add synth track", std::nullopt);
+    openNotes (t.id);
+}
+
+void MainComponent::openNotes (const std::string& trackId)
+{
+    if (noteWindow == nullptr)
+        noteWindow = std::make_unique<NoteEditorWindow> (
+            [this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) { edit (c, label, key); });
+    noteTrackId = trackId;
+    noteWindow->setVisible (true);
+    refreshNoteEditor (store.projected());
+    noteWindow->toFront (true);
+}
+
+void MainComponent::refreshNoteEditor (const commands::Song& projected)
+{
+    if (noteWindow == nullptr || ! noteWindow->isVisible())
+        return;
+    const auto* track = projected.findTrack (noteTrackId);
+    if (track == nullptr || track->type != commands::TrackType::synth)
+    {
+        noteWindow->setVisible (false);  // the track was removed (or undone away)
+        return;
+    }
+    noteTrackBars = std::max (1, track->bars);
+    noteWindow->setName (juce::String (track->name) + " notes");
+    noteWindow->editor().show (*track);
 }
 
 void MainComponent::addClip (const std::string& trackId, int bar)
@@ -1098,8 +1145,11 @@ void MainComponent::timerCallback()
     songLabel.setText (song, juce::dontSendNotification);
     playButton.setButtonText (engine.isPlaying() ? "Stop  (Space)" : "Play  (Space)");
     const int playhead = engine.isPlaying() ? static_cast<int> (engine.beatInBar() * commands::stepsPerBeat) : -1;
+    const int bar = engine.currentBar();
     for (auto& row : trackRows)
-        row->setPlayhead (playhead);
+        row->setPlayhead (playhead, bar);
+    if (noteWindow != nullptr && noteWindow->isVisible())
+        noteWindow->editor().setPlayhead (playhead < 0 || bar < 1 ? -1 : ((bar - 1) % noteTrackBars) * commands::stepsPerBar + playhead);
 
     const auto s = engine.stats();
     juce::String text;
@@ -1251,6 +1301,8 @@ void MainComponent::resized()
     area.removeFromTop (8);
     auto bottomRow = area.removeFromTop (40);
     addAudioButton.setBounds (bottomRow.removeFromLeft (180).reduced (0, 4));
+    bottomRow.removeFromLeft (8);
+    addSynthButton.setBounds (bottomRow.removeFromLeft (140).reduced (0, 4));
     bottomRow.removeFromLeft (16);
     learnButton.setBounds (bottomRow.removeFromLeft (160).reduced (0, 4));
     trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
