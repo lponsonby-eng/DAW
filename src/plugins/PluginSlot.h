@@ -50,8 +50,13 @@ public:
     // --- Audio thread. Never allocate, lock or wait.
     void queueMidi (const std::uint8_t* bytes, int size, int sampleOffset) noexcept;
     void queueAllNotesOff() noexcept;
-    /** Adds the slot's audio into output, then sends this block's request. */
+    /** Adds the slot's audio into output, then sends this block's request: pullAudio then pushRequest. */
     void process (float* const* output, int numChannels, int numSamples) noexcept;
+    /** The first half of process(): adds the audio the host rendered for the previous block. MIDI
+        queued after this, before pushRequest(), still goes with this block's request. */
+    void pullAudio (float* const* output, int numChannels, int numSamples) noexcept;
+    /** The second half: sends this block's request (or keeps its MIDI for the next one). */
+    void pushRequest (int numSamples) noexcept;
 
     struct Stats
     {
@@ -79,6 +84,7 @@ private:
     std::uint64_t lastConsumed = 0;
     int lastRequestSamples = 0;
     bool wasReady = false;
+    bool pulledReady = false, pulledInFlight = false;  // from pullAudio, for pushRequest
     static constexpr int ringSize = 2 * ipc::maxBlockSize;
     std::vector<float> ring[ipc::maxChannels];  // sized once in the constructor
     int ringRead = 0, ringCount = 0;

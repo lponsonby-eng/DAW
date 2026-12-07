@@ -5,6 +5,7 @@
 #include "engine/DrumVoice.h"
 #include "engine/MidiQueue.h"
 #include "engine/SnapshotExchange.h"
+#include "plugins/ipc/Protocol.h"
 
 #include <array>
 #include <atomic>
@@ -26,8 +27,16 @@ struct EngineStats
 
 /**
  * The real-time audio engine: the song's tracks (16-step patterns on
- * built-in drum voices, and audio clips started on bar lines) through a mixer, the metronome, a test tone, one
- * out-of-process plugin slot, a sample-accurate bar clock, and PANIC.
+ * built-in drum voices, audio clips started on bar lines, and the synth track's note pattern played
+ * on the plugin) through a mixer, the metronome, a test tone, one out-of-process plugin slot, a
+ * sample-accurate bar clock, and PANIC.
+ *
+ * The synth track (docs/phase9-synth-tracks.md): the plugin's audio comes back one block late, so
+ * after each block the engine works out the next block's pattern notes, by running the same bar
+ * clock on from where this block ended, and sends them with this block's request. They sound on
+ * their exact sample, in time with the drums. Pattern notes go out on MIDI channel 2, live keys on
+ * the channel they came in on. With a synth track, the plugin's audio goes through that track's
+ * volume, pan, mute and solo and the song's master volume; without one, it's mixed in as it is.
  *
  * Songs arrive through songs(): a snapshot published "now" is used from the
  * next block; one published "at bar" is swapped in at the first sample of
@@ -108,11 +117,15 @@ private:
 
     void transportSample (const commands::Song*& song) noexcept;
     void mapTracks (const commands::Song* song) noexcept;
-    void mixTracks (float& left, float& right) noexcept;
+    void mixTracks (float& left, float& right, float pluginL, float pluginR) noexcept;
     void startBar() noexcept;
     void startClips (const commands::Song& song) noexcept;
     void resolveClipAudio() noexcept;
     void stopClips (bool fade) noexcept;
+    void scheduleSynth (const commands::Song* song, int numSamples) noexcept;
+    void triggerSynthStep (const commands::Song* song, int bar, std::int64_t stepInBar, int offset, std::int64_t at) noexcept;
+    void releaseSynthNotesDue (std::int64_t at, int offset) noexcept;
+    void releaseSynthNotes() noexcept;
 
     static constexpr int requestNone = 0, requestPlay = 1, requestStop = 2;
 
@@ -164,6 +177,7 @@ private:
         std::uint64_t idHash = 0;
         bool used = false;
         bool audioTrack = false;
+        bool synthTrack = false;
         DrumVoice voice;
         ClipVoice clip, fading;  // the playing clip, and the one it cut off as it fades out
         float gainL = 0.0f, gainR = 0.0f, targetL = 0.0f, targetR = 0.0f;
@@ -177,6 +191,15 @@ private:
     float songGain = 0.0f, songGainTarget = 0.0f;  // the song's master volume, ramped
     float gainStep = 1.0f / 96.0f;                 // per sample: a full swing takes fadeSeconds
     std::int64_t lastStep = -1;
+
+    // The synth track: the plugin's audio for this block, and the pattern notes it's holding.
+    static constexpr std::uint8_t synthChannel = 1;  // MIDI channel 2 (0-based); keys stay on their own
+    std::array<float, ipc::maxBlockSize> pluginLeft {}, pluginRight {};
+    bool synthMapped = false;                        // the song has a synth track: the plugin goes through it
+    std::array<std::int64_t, 128> synthOffAt {};     // sample (sampleClock time) each held key's note ends; -1 not held
+    std::int64_t nextSynthOff = -1;                  // the earliest of those, -1 if none
+    std::int64_t lastSynthStep = -1;                 // the last absolute step whose notes were sent
+    std::int64_t sampleClock = 0;                    // samples processed since prepare()
 
     // Metronome click.
     int clickRemaining = 0;

@@ -141,6 +141,12 @@ void PluginSlot::sendRequest (int numSamples) noexcept
 
 void PluginSlot::process (float* const* output, int numChannels, int numSamples) noexcept
 {
+    pullAudio (output, numChannels, numSamples);
+    pushRequest (numSamples);
+}
+
+void PluginSlot::pullAudio (float* const* output, int numChannels, int numSamples) noexcept
+{
     blockCount.fetch_add (1, std::memory_order_relaxed);
 
     const bool ready = isReady();
@@ -149,6 +155,7 @@ void PluginSlot::process (float* const* output, int numChannels, int numSamples)
         if (wasReady || numPending > 0 || ringCount > 0)
             resetAudioState (true);  // a dead or restarting host gets no MIDI; the new one starts clean
         wasReady = false;
+        pulledReady = false;
         return;
     }
     if (! wasReady)
@@ -161,6 +168,8 @@ void PluginSlot::process (float* const* output, int numChannels, int numSamples)
     const auto requested = shm->requestSeq.load (std::memory_order_relaxed);
     const auto done = shm->doneSeq.load (std::memory_order_acquire);
     const bool inFlight = requested != done;
+    pulledReady = true;
+    pulledInFlight = inFlight;
     if (! inFlight && done > lastConsumed)
     {
         consumeReply();
@@ -183,8 +192,18 @@ void PluginSlot::process (float* const* output, int numChannels, int numSamples)
     ringRead = (ringRead + available) % ringSize;
     ringCount -= available;
 
+}
+
+void PluginSlot::pushRequest (int numSamples) noexcept
+{
+    if (! pulledReady)
+    {
+        numPending = 0;  // a dead or restarting host gets no MIDI
+        carryOver = false;
+        return;
+    }
     // 3. Send this block's request, or keep the MIDI for the next one.
-    if (inFlight || numSamples > ipc::maxBlockSize)
+    if (pulledInFlight || numSamples > ipc::maxBlockSize)
         carryOver = numPending > 0;
     else
         sendRequest (numSamples);

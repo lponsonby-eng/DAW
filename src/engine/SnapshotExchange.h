@@ -76,6 +76,8 @@ public:
 
     const T* get() const noexcept { return current; }
     bool hasPendingBar() const noexcept { return pendingBar.snapshot != nullptr; }
+    /** The snapshot waiting for the next bar line, or nullptr. Valid until the next receive(). */
+    const T* peekPendingBar() const noexcept { return pendingBar.snapshot; }
 
     /** At a bar line: switch to the queued snapshot, if any. */
     void applyPendingBar() noexcept

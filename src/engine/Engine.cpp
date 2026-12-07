@@ -4,6 +4,7 @@
 #include "plugins/PluginSlot.h"
 
 #include <algorithm>
+#include <limits>
 #include <bit>
 #include <chrono>
 #include <cmath>
@@ -41,6 +42,10 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     phase = 0.0;
     gain = 0.0f;
     masterGain = muted.load() ? 0.0f : 1.0f;
+    synthOffAt.fill (-1);
+    nextSynthOff = -1;
+    lastSynthStep = -1;
+    sampleClock = 0;
     if (pluginSlot != nullptr)
         pluginSlot->prepare (sampleRate, maxBlockSize);
 }
@@ -56,6 +61,7 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         toneEnabled.store (false);
         muted.store (true);
         panicCount.fetch_add (1, std::memory_order_relaxed);
+        releaseSynthNotes();
         if (pluginSlot != nullptr)
             pluginSlot->queueAllNotesOff();
         transportRequest.store (requestStop);
@@ -86,9 +92,12 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
             {
                 playing = true;
                 barStartPending = true;
+                lastSynthStep = -1;
             }
             break;
         case requestStop:
+            if (playing)
+                releaseSynthNotes();
             playing = false;
             clickRemaining = 0;
             stopClips (true);
@@ -104,6 +113,17 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     // is shorter, so a PANIC is always silent by the end of the block.
     const int rampSamples = std::max (1, std::min (fadeSamples, numSamples));
     const float step = std::abs (target - gain) / static_cast<float> (rampSamples);
+
+    // The plugin's audio for this block (rendered from the previous block's request). It's mixed
+    // below: through the synth track if the song has one, else as it is.
+    const int pluginSamples = std::min (numSamples, ipc::maxBlockSize);
+    std::fill (pluginLeft.begin(), pluginLeft.begin() + pluginSamples, 0.0f);
+    std::fill (pluginRight.begin(), pluginRight.begin() + pluginSamples, 0.0f);
+    if (pluginSlot != nullptr)
+    {
+        float* pluginOut[] = { pluginLeft.data(), pluginRight.data() };
+        pluginSlot->pullAudio (pluginOut, 2, pluginSamples);
+    }
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -123,7 +143,9 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         songGain = songGain < songGainTarget ? std::min (songGainTarget, songGain + gainStep)
                                              : std::max (songGainTarget, songGain - gainStep);
         float left = 0.0f, right = 0.0f;
-        mixTracks (left, right);
+        const float pluginL = i < pluginSamples ? pluginLeft[static_cast<std::size_t> (i)] : 0.0f;
+        const float pluginR = i < pluginSamples ? pluginRight[static_cast<std::size_t> (i)] : 0.0f;
+        mixTracks (left, right, pluginL, pluginR);
         if (clickRemaining > 0)
         {
             const float click = metronomeLevel * clickAmplitude * static_cast<float> (std::cos (2.0 * std::numbers::pi * clickPhase));
@@ -136,6 +158,11 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         }
         left = left * songGain + tone;
         right = right * songGain + tone;
+        if (! synthMapped)
+        {
+            left += pluginL;  // no synth track: the plugin plays as it is, outside the song's mixer
+            right += pluginR;
+        }
 
         if (numChannels == 1)
         {
@@ -156,8 +183,12 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     playingNow.store (playing, std::memory_order_relaxed);
     beatInBarBits.store (toBits (playing ? static_cast<double> (tick) / static_cast<double> (ticksPerBeat) : 0.0), std::memory_order_relaxed);
 
+    // The next block's pattern notes go with this block's request (see the class comment).
+    if (playing)
+        scheduleSynth (song, numSamples);
     if (pluginSlot != nullptr)
-        pluginSlot->process (output, numChannels, numSamples);
+        pluginSlot->pushRequest (numSamples);
+    sampleClock += numSamples;
 
     // Master fade: muting (PANIC) silences everything within this block.
     const float masterTarget = isMuted ? 0.0f : 1.0f;
@@ -256,7 +287,17 @@ void Engine::mapTracks (const commands::Song* song) noexcept
         const bool audible = ! track.mute && (! anySolo || track.solo);
         const float g = audible ? track.volume : 0.0f;
         t.audioTrack = track.type == commands::TrackType::audio;
-        if (t.audioTrack)
+        t.synthTrack = track.type == commands::TrackType::synth;
+        if (t.synthTrack)
+        {
+            // The plugin is stereo: pan works as balance, as for audio.
+            t.targetL = g * std::min (1.0f, 1.0f - track.pan);
+            t.targetR = g * std::min (1.0f, 1.0f + track.pan);
+            t.clip = {};
+            t.fading = {};
+            t.voice.stop();
+        }
+        else if (t.audioTrack)
         {
             // Audio is usually stereo already: pan works as balance, unity in both channels at centre.
             t.targetL = g * std::min (1.0f, 1.0f - track.pan);
@@ -289,6 +330,14 @@ void Engine::mapTracks (const commands::Song* song) noexcept
             t.gainR = t.targetR;
         }
     }
+
+    // The synth track: gone, muted or soloed out, its held pattern notes end now.
+    const auto* synth = song != nullptr ? song->synthTrack() : nullptr;
+    synthMapped = false;
+    for (int i = 0; i < mappedTracks; ++i)
+        synthMapped = synthMapped || song->tracks[static_cast<std::size_t> (i)].type == commands::TrackType::synth;
+    if (synth == nullptr || synth->mute || (anySolo && ! synth->solo))
+        releaseSynthNotes();
 
     songGainTarget = song != nullptr ? song->masterVolume : 0.0f;
     if (first)
@@ -379,7 +428,7 @@ void Engine::startClips (const commands::Song& song) noexcept
     }
 }
 
-void Engine::mixTracks (float& left, float& right) noexcept
+void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR) noexcept
 {
     const auto approach = [this] (float& g, float target) {
         g = g < target ? std::min (target, g + gainStep) : std::max (target, g - gainStep);
@@ -389,6 +438,12 @@ void Engine::mixTracks (float& left, float& right) noexcept
         auto& t = trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])];
         approach (t.gainL, t.targetL);
         approach (t.gainR, t.targetR);
+        if (t.synthTrack)
+        {
+            left += pluginL * t.gainL;
+            right += pluginR * t.gainR;
+            continue;
+        }
         if (! t.audioTrack)
         {
             const float s = t.voice.next();
@@ -482,6 +537,114 @@ void Engine::transportSample (const commands::Song*& song) noexcept
 
     const double bpm = song != nullptr ? song->bpm : 120.0;
     tick += std::llround (bpm * 100.0);
+}
+
+// --- The synth track's pattern notes ---------------------------------------------------------
+
+void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
+{
+    if (pluginSlot == nullptr)
+        return;
+    const std::int64_t windowStart = sampleClock + numSamples;  // the next block, assumed the same size
+    const auto absoluteStep = [] (int bar, std::int64_t stepInBar) { return static_cast<std::int64_t> (bar - 1) * commands::stepsPerBar + stepInBar; };
+
+    // A step the transport reached in this block whose notes weren't sent yet (play was just
+    // pressed, or a tempo change moved a step boundary): send it now, at the next block's start.
+    releaseSynthNotesDue (windowStart, 0);
+    if (lastStep >= 0 && absoluteStep (songBar, lastStep) > lastSynthStep)
+    {
+        triggerSynthStep (song, songBar, lastStep, 0, windowStart);
+        lastSynthStep = absoluteStep (songBar, lastStep);
+    }
+
+    // Run the bar clock on through the next block, exactly as transportSample() will.
+    const std::int64_t barTicks = commands::beatsPerBar * ticksPerBeat;
+    const std::int64_t ticksPerStep = ticksPerBeat / commands::stepsPerBeat;
+    std::int64_t simTick = tick;
+    int simBar = songBar;
+    const commands::Song* simSong = song;
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const std::int64_t at = windowStart + i;
+        if (simTick >= barTicks)
+        {
+            ++simBar;
+            simTick -= barTicks;
+            if (songExchange.hasPendingBar())
+                simSong = songExchange.peekPendingBar();  // edits waiting for this bar line land on it
+        }
+        releaseSynthNotesDue (at, i);
+        const auto step = simTick / ticksPerStep;
+        if (absoluteStep (simBar, step) > lastSynthStep)
+        {
+            triggerSynthStep (simSong, simBar, step, i, at);
+            lastSynthStep = absoluteStep (simBar, step);
+        }
+        simTick += std::llround ((simSong != nullptr ? simSong->bpm : 120.0) * 100.0);
+    }
+}
+
+void Engine::triggerSynthStep (const commands::Song* song, int bar, std::int64_t stepInBar, int offset, std::int64_t at) noexcept
+{
+    const auto* track = song != nullptr ? song->synthTrack() : nullptr;
+    if (track == nullptr || track->mute || track->notes.empty())
+        return;
+    if (! track->solo && std::any_of (song->tracks.begin(), song->tracks.end(), [] (const commands::Track& t) { return t.solo; }))
+        return;
+    const auto patternStep = static_cast<int> (((bar - 1) % track->bars) * commands::stepsPerBar + stepInBar);
+    const double samplesPerStep = sampleRate * 60.0 / (song->bpm * commands::stepsPerBeat);
+    for (const auto& n : track->notes)
+    {
+        if (n.step < patternStep)
+            continue;
+        if (n.step > patternStep)
+            break;  // notes are sorted by step
+        const auto key = static_cast<std::size_t> (n.key);
+        if (synthOffAt[key] >= 0)  // the same key still held from an earlier note: end it first
+        {
+            const std::uint8_t off[] = { static_cast<std::uint8_t> (0x80 | synthChannel), static_cast<std::uint8_t> (n.key), 0 };
+            pluginSlot->queueMidi (off, 3, offset);
+        }
+        const std::uint8_t on[] = { static_cast<std::uint8_t> (0x90 | synthChannel), static_cast<std::uint8_t> (n.key),
+                                    static_cast<std::uint8_t> (n.velocity) };
+        pluginSlot->queueMidi (on, 3, offset);
+        synthOffAt[key] = at + std::max<std::int64_t> (1, std::llround (n.length * samplesPerStep));
+        if (nextSynthOff < 0 || synthOffAt[key] < nextSynthOff)
+            nextSynthOff = synthOffAt[key];
+    }
+}
+
+void Engine::releaseSynthNotesDue (std::int64_t at, int offset) noexcept
+{
+    if (nextSynthOff < 0 || at < nextSynthOff)
+        return;
+    nextSynthOff = -1;
+    for (std::size_t key = 0; key < synthOffAt.size(); ++key)
+    {
+        if (synthOffAt[key] < 0)
+            continue;
+        if (synthOffAt[key] <= at)
+        {
+            const std::uint8_t off[] = { static_cast<std::uint8_t> (0x80 | synthChannel), static_cast<std::uint8_t> (key), 0 };
+            if (pluginSlot != nullptr)
+                pluginSlot->queueMidi (off, 3, offset);
+            synthOffAt[key] = -1;
+        }
+        else if (nextSynthOff < 0 || synthOffAt[key] < nextSynthOff)
+        {
+            nextSynthOff = synthOffAt[key];
+        }
+    }
+}
+
+void Engine::releaseSynthNotes() noexcept
+{
+    if (nextSynthOff < 0)
+        return;
+    for (std::size_t key = 0; key < synthOffAt.size(); ++key)
+        if (synthOffAt[key] >= 0)
+            synthOffAt[key] = 0;  // due now
+    releaseSynthNotesDue (std::numeric_limits<std::int64_t>::max(), 0);
 }
 
 double Engine::beatInBar() const noexcept

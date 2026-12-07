@@ -166,6 +166,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/LearnTests.cpp
         tests/SongFileTests.cpp
         tests/SynthTrackTests.cpp
+        tests/SynthEngineTests.cpp
         tests/SoundMatchTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp

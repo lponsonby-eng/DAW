@@ -105,7 +105,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - The plugin host loads `.clap` instruments through the official CLAP SDK (decision 2), behind the same shared-memory slot, watchdog, presets and PANIC as VST3.
 - Tests: a test CLAP plugin built in the repo, for process and real-time-safety tests on Linux and Windows CI; manual script for Surge XT's CLAP on Windows.
 
-**Phase 9: synth tracks** — in progress (steps 1–2 of 6 built); design `docs/phase9-synth-tracks.md`
+**Phase 9: synth tracks** — in progress (steps 1–4 of 6 built); design `docs/phase9-synth-tracks.md`
 - A song track whose note pattern (1, 2 or 4 bars) plays the plugin, sample-accurate with the drums; the plugin's audio goes through the track mixer.
 - Edited on screen and by Claude through commands, with undo and the next-bar queue; saved in the song.
 - Tests: commands, song file, engine timing and note-off bookkeeping, real-time harness, scripted Claude; manual script with Surge XT on Windows.
