@@ -47,8 +47,10 @@ TEST_CASE ("the example song round-trips byte for byte", "[songfile]")
     REQUIRE (loaded.song.has_value());
     CHECK (loaded.song->title == "Example: four on the floor");
     CHECK (loaded.song->bpm == 124);
-    CHECK (loaded.song->tracks.size() == 4);
+    REQUIRE (loaded.song->tracks.size() == 5);
     CHECK (loaded.song->tracks[0].volume == 0.9f);
+    CHECK (loaded.song->tracks[4].type == TrackType::audio);
+    CHECK (loaded.song->tracks[4].clips == std::vector<Clip> { { "audio/bass-loop.wav", 1, 1 } });
     CHECK (songToJson (*loaded.song) == text);
 }
 

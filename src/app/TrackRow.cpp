@@ -7,8 +7,18 @@ namespace
     const juce::Colour stepOn (0xffe8a33d), stepOff (0xff2a2e38), stepOffBeat (0xff353a46), playheadColour (0xff6f7bd6);
 }
 
-TrackRow::TrackRow (EditFn onEdit) : edit (std::move (onEdit))
+TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip)
+    : edit (std::move (onEdit)), clipState (std::move (state)), addClip (std::move (onAddClip))
 {
+    addChildComponent (addClipButton);
+    addClipButton.setTooltip ("Add an audio file to this track, starting after its last clip");
+    addClipButton.onClick = [this] {
+        int bar = 1;
+        for (const auto& c : clips)
+            bar = std::max (bar, c.bar + std::max (1, c.loopBars));
+        addClip (id, clips.empty() ? 1 : bar);
+    };
+
     addAndMakeVisible (nameLabel);
     nameLabel.setColour (juce::Label::textColourId, juce::Colours::white);
 
@@ -67,6 +77,7 @@ TrackRow::TrackRow (EditFn onEdit) : edit (std::move (onEdit))
             child->setWantsKeyboardFocus (false);
             child->setMouseClickGrabsKeyboardFocus (false);
         }
+    addClipButton.setWantsKeyboardFocus (false);
     volume.setWantsKeyboardFocus (false);
     pan.setWantsKeyboardFocus (false);
 }
@@ -76,15 +87,118 @@ void TrackRow::show (const commands::Track& track)
     id = track.id;
     name = juce::String (track.name);
     nameLabel.setText (name, juce::dontSendNotification);
-    nameLabel.setTooltip ("id: " + juce::String (track.id) + ", " + juce::String (std::string (commands::toString (track.instrument))));
+    audio = track.type == commands::TrackType::audio;
+    nameLabel.setTooltip ("id: " + juce::String (track.id) + ", "
+                          + (audio ? juce::String ("audio") : juce::String (std::string (commands::toString (track.instrument)))));
     for (std::size_t i = 0; i < steps.size(); ++i)
+    {
+        steps[i].setVisible (! audio);
         steps[i].setToggleState (track.steps[i], juce::dontSendNotification);
+    }
+    addClipButton.setVisible (audio);
+    if (audio && (track.clips != clips || clipButtons.size() != track.clips.size()))
+    {
+        clips = track.clips;
+        clipButtons.clear();
+        for (std::size_t i = 0; i < clips.size(); ++i)
+        {
+            auto b = std::make_unique<juce::TextButton>();
+            b->setWantsKeyboardFocus (false);
+            b->setMouseClickGrabsKeyboardFocus (false);
+            b->onClick = [this, i] { showClipMenu (i); };
+            addAndMakeVisible (*b);
+            clipButtons.push_back (std::move (b));
+        }
+        layoutClips();
+    }
+    else if (! audio)
+    {
+        clips.clear();
+        clipButtons.clear();
+    }
+    refreshClipStates();
     if (! volume.isMouseButtonDown())
         volume.setValue (track.volume, juce::dontSendNotification);
     if (! pan.isMouseButtonDown())
         pan.setValue (track.pan, juce::dontSendNotification);
     muteButton.setToggleState (track.mute, juce::dontSendNotification);
     soloButton.setToggleState (track.solo, juce::dontSendNotification);
+}
+
+void TrackRow::refreshClipStates()
+{
+    for (std::size_t i = 0; i < clipButtons.size() && i < clips.size(); ++i)
+    {
+        const auto& c = clips[i];
+        const auto state = clipState (c.file);
+        auto text = juce::String (c.file).fromLastOccurrenceOf ("/", false, false) + "  @" + juce::String (c.bar);
+        if (c.loopBars > 0)
+            text << "  loop " << c.loopBars;
+        juce::String tip = juce::String (c.file) + "\nStarts at bar " + juce::String (c.bar)
+                         + (c.loopBars > 0 ? ", restarts every " + juce::String (c.loopBars) + " bars" : juce::String (", plays once"));
+        auto colour = juce::Colour (0xff3d6f8f);
+        switch (state.kind)
+        {
+            case ClipState::Kind::loading: text << "  ..."; colour = juce::Colour (0xff3a3f4b); tip << "\nLoading..."; break;
+            case ClipState::Kind::ready:   tip << "\n" << state.detail; break;
+            case ClipState::Kind::failed:  text << "  !"; colour = juce::Colour (0xff8f3d3d); tip << "\nCan't play: " << state.detail; break;
+        }
+        auto& b = *clipButtons[i];
+        if (b.getButtonText() != text)
+            b.setButtonText (text);
+        b.setColour (juce::TextButton::buttonColourId, colour);
+        b.setTooltip (tip + "\nClick to change");
+    }
+}
+
+void TrackRow::showClipMenu (std::size_t index)
+{
+    if (index >= clips.size())
+        return;
+    const auto clip = clips[index];
+    const auto label = name + " clip " + juce::String (clip.file).fromLastOccurrenceOf ("/", false, false);
+
+    juce::PopupMenu loop;
+    for (int n : { 0, 1, 2, 4, 8, 16 })
+        loop.addItem (n == 0 ? "Play once" : "Every " + juce::String (n) + (n == 1 ? " bar" : " bars"), true, clip.loopBars == n, [this, index, n, label] {
+            auto changed = clips;
+            changed[index].loopBars = n;
+            edit (commands::SetClips { id, changed }, label + (n == 0 ? " play once" : " loop " + juce::String (n)), std::nullopt);
+        });
+    juce::PopupMenu start;
+    for (int bar = 1; bar <= 32; ++bar)
+    {
+        const bool taken = bar != clip.bar && std::any_of (clips.begin(), clips.end(), [bar] (const commands::Clip& c) { return c.bar == bar; });
+        start.addItem ("Bar " + juce::String (bar), ! taken, clip.bar == bar, [this, index, bar, label] {
+            auto changed = clips;
+            changed[index].bar = bar;
+            edit (commands::SetClips { id, changed }, label + " to bar " + juce::String (bar), std::nullopt);
+        });
+    }
+    juce::PopupMenu menu;
+    menu.addSubMenu ("Loop", loop);
+    menu.addSubMenu ("Start at", start);
+    menu.addSeparator();
+    menu.addItem ("Remove clip", [this, index, label] {
+        auto changed = clips;
+        changed.erase (changed.begin() + static_cast<std::ptrdiff_t> (index));
+        edit (commands::SetClips { id, changed }, label + " removed", std::nullopt);
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (clipButtons[index].get()));
+}
+
+void TrackRow::layoutClips()
+{
+    auto r = clipArea;
+    const int count = static_cast<int> (clipButtons.size());
+    const int addWidth = 64;
+    const int each = count == 0 ? 0 : std::min (150, (r.getWidth() - addWidth - 4 * count) / count);
+    for (auto& b : clipButtons)
+    {
+        b->setBounds (r.removeFromLeft (each).reduced (0, 1));
+        r.removeFromLeft (4);
+    }
+    addClipButton.setBounds (r.removeFromLeft (addWidth).reduced (0, 1));
 }
 
 void TrackRow::setPlayhead (int step)
@@ -98,7 +212,7 @@ void TrackRow::setPlayhead (int step)
 
 void TrackRow::paint (juce::Graphics& g)
 {
-    if (playhead >= 0 && playhead < commands::stepsPerBar)
+    if (! audio && playhead >= 0 && playhead < commands::stepsPerBar)
     {
         g.setColour (playheadColour);
         g.fillRect (steps[static_cast<std::size_t> (playhead)].getBounds().expanded (2, 2));
@@ -109,6 +223,7 @@ void TrackRow::resized()
 {
     auto r = getLocalBounds().reduced (0, 3);
     nameLabel.setBounds (r.removeFromLeft (96));
+    clipArea = r.withWidth (16 * 26 + 3 * 6);
     for (int i = 0; i < commands::stepsPerBar; ++i)
     {
         if (i > 0 && i % 4 == 0)
@@ -123,5 +238,6 @@ void TrackRow::resized()
     muteButton.setBounds (r.removeFromLeft (28));
     r.removeFromLeft (4);
     soloButton.setBounds (r.removeFromLeft (28));
+    layoutClips();
 }
 }

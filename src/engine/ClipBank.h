@@ -22,8 +22,8 @@ struct DecodedAudio
 inline std::uint64_t clipFileHash (std::string_view file) noexcept
 {
     std::uint64_t h = 1469598103934665603ULL;
-    for (unsigned char c : file)
-        h = (h ^ c) * 1099511628211ULL;
+    for (char c : file)
+        h = (h ^ static_cast<unsigned char> (c)) * 1099511628211ULL;
     return h == 0 ? 1 : h;
 }
 

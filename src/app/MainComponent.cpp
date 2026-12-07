@@ -150,6 +150,9 @@ MainComponent::MainComponent()
     openButton.onClick = [this] { openSong(); };
     saveButton.onClick = [this] { saveSong (false); };
     saveAsButton.onClick = [this] { saveSong (true); };
+    addAndMakeVisible (addAudioButton);
+    addAudioButton.setTooltip ("A track that plays an audio file (a stem or a loop) in time with the bars");
+    addAudioButton.onClick = [this] { addAudioTrack(); };
     addAndMakeVisible (songTitleLabel);
     songTitleLabel.setColour (juce::Label::textColourId, juce::Colours::white);
     songTitleLabel.setFont (juce::FontOptions (18.0f, juce::Font::bold));
@@ -387,6 +390,8 @@ void MainComponent::refreshSongControls()
     for (std::size_t i = 0; i < trackRows.size(); ++i)
         trackRows[i]->show (projected.tracks[i]);
 
+    updateWantedClips();
+
     const bool dirty = store.version() != savedVersion;
     songTitleLabel.setText (juce::String (song.title) + (songFile != juce::File() ? "   (" + songFile.getFileName() + ")" : juce::String())
                                 + (dirty ? "  *" : ""), juce::dontSendNotification);
@@ -403,9 +408,10 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
     trackRows.clear();
     for (std::size_t i = 0; i < ids.size(); ++i)
     {
-        auto row = std::make_unique<TrackRow> ([this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) {
-            edit (c, label, key);
-        });
+        auto row = std::make_unique<TrackRow> (
+            [this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) { edit (c, label, key); },
+            [this] (const std::string& file) { return clipStateFor (file); },
+            [this] (const std::string& trackId, int bar) { addClip (trackId, bar); });
         trackList.addAndMakeVisible (*row);
         trackRows.push_back (std::move (row));
     }
@@ -490,12 +496,151 @@ void MainComponent::writeSong (const juce::File& file)
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't save the song", juce::String (error));
         return;
     }
+    if (songFile != juce::File() && file.getParentDirectory() != songFile.getParentDirectory())
+        copyClipsTo (file.getParentDirectory());
     songFile = file;
     savedVersion = store.version();
     settings->setValue ("songFile", file.getFullPathName());
     settings->setValue ("songFolder", file.getParentDirectory().getFullPathName());
     settings->saveIfNeeded();
     refreshSongControls();
+}
+
+// --- Audio clips --------------------------------------------------------------------------------
+
+void MainComponent::updateWantedClips()
+{
+    // Load what's playing and what's queued for the next bar, so a queued clip is ready in time.
+    std::vector<std::string> files;
+    const auto projected = store.projected();
+    for (const auto* song : { &store.present(), &projected })
+        for (const auto& t : song->tracks)
+            for (const auto& c : t.clips)
+                if (std::find (files.begin(), files.end(), c.file) == files.end())
+                    files.push_back (c.file);
+    const auto folder = songFile == juce::File() ? std::filesystem::path()
+                                                 : std::filesystem::path (songFile.getParentDirectory().getFullPathName().toStdString());
+    clipLoader.want (folder, files);
+}
+
+void MainComponent::sendClipBank()
+{
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        clipLoader.setSampleRate (device->getCurrentSampleRate());
+    if (clipLoader.poll())
+        bankUnsent = true;
+    if (bankUnsent)
+        bankUnsent = engine.clipBanks().publishNow (clipLoader.bank()) == 0;  // queue full: retry next tick
+    engine.clipBanks().collect();
+}
+
+TrackRow::ClipState MainComponent::clipStateFor (const std::string& file) const
+{
+    const auto status = clipLoader.status (file);
+    if (! status)
+        return {};
+    switch (status->state)
+    {
+        case ClipLoader::State::loading: return { TrackRow::ClipState::Kind::loading, {} };
+        case ClipLoader::State::failed:  return { TrackRow::ClipState::Kind::failed, juce::String (status->error) };
+        case ClipLoader::State::ready:
+            return { TrackRow::ClipState::Kind::ready, juce::String (static_cast<double> (status->bytes) / 1.0e6, 1) + " MB in memory" };
+    }
+    return {};
+}
+
+std::string MainComponent::importAudio (const juce::File& file, juce::String& error)
+{
+    // Clip files live in the song's folder; files from elsewhere are copied into its audio/ folder.
+    const auto folder = songFile.getParentDirectory();
+    auto target = file;
+    if (! file.isAChildOf (folder))
+    {
+        target = folder.getChildFile ("audio").getChildFile (file.getFileName());
+        if (target.existsAsFile() && target.getSize() != file.getSize())
+            target = target.getNonexistentSibling();
+        if (! target.existsAsFile())
+        {
+            target.getParentDirectory().createDirectory();
+            if (! file.copyFileTo (target))
+            {
+                error = "Couldn't copy " + file.getFileName() + " into " + target.getParentDirectory().getFullPathName();
+                return {};
+            }
+        }
+    }
+    const auto relative = target.getRelativePathFrom (folder).replaceCharacter ('\\', '/').toStdString();
+    if (! commands::isSafeClipPath (relative))
+    {
+        error = "Can't use \"" + juce::String (relative) + "\" as a clip path";
+        return {};
+    }
+    return relative;
+}
+
+void MainComponent::chooseAudio (std::function<void (const std::string&)> then)
+{
+    if (songFile == juce::File())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Save the song first",
+                                                "Audio files are kept next to the song file, so the song needs a folder. Save it, then add audio.");
+        return;
+    }
+    chooser = std::make_unique<juce::FileChooser> ("Choose an audio file", songFile.getParentDirectory(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this, then = std::move (then)] (const juce::FileChooser& fc) {
+                              const auto file = fc.getResult();
+                              if (file == juce::File())
+                                  return;
+                              juce::String error;
+                              const auto relative = importAudio (file, error);
+                              if (relative.empty())
+                                  juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't add the audio", error);
+                              else
+                                  then (relative);
+                          });
+}
+
+void MainComponent::addAudioTrack()
+{
+    chooseAudio ([this] (const std::string& relative) {
+        commands::Track t;
+        t.type = commands::TrackType::audio;
+        t.name = juce::File::createFileWithoutCheckingPath (relative).getFileNameWithoutExtension().toStdString();
+        t.id = commands::uniqueTrackId (store.projected(), t.name);
+        t.volume = 0.8f;
+        t.clips = { { relative, 1, 0 } };
+        edit (commands::AddTrack { t }, "Add audio track " + juce::String (t.name));
+    });
+}
+
+void MainComponent::addClip (const std::string& trackId, int bar)
+{
+    chooseAudio ([this, trackId, bar] (const std::string& relative) {
+        const auto* track = store.projected().findTrack (trackId);
+        if (track == nullptr)
+            return;
+        auto clips = track->clips;
+        clips.push_back ({ relative, bar, 0 });
+        edit (commands::SetClips { trackId, clips }, juce::String (track->name) + " clip " + juce::String (relative) + " at bar " + juce::String (bar));
+    });
+}
+
+void MainComponent::copyClipsTo (const juce::File& newFolder)
+{
+    // Save As to another folder: take the song's audio along, so it still plays from there.
+    const auto oldFolder = songFile.getParentDirectory();
+    for (const auto& t : store.present().tracks)
+        for (const auto& c : t.clips)
+        {
+            const auto from = oldFolder.getChildFile (juce::String (c.file));
+            const auto to = newFolder.getChildFile (juce::String (c.file));
+            if (from.existsAsFile() && ! to.exists())
+            {
+                to.getParentDirectory().createDirectory();
+                from.copyFileTo (to);
+            }
+        }
 }
 
 void MainComponent::togglePlay()
@@ -595,6 +740,9 @@ void MainComponent::refreshStatus()
 void MainComponent::timerCallback()
 {
     syncSong();
+    sendClipBank();
+    for (auto& row : trackRows)
+        row->refreshClipStates();
 
     juce::String song;
     if (engine.isPlaying())
@@ -614,6 +762,12 @@ void MainComponent::timerCallback()
         song << "nothing";
     for (std::size_t i = 0; i < pending.size(); ++i)
         song << (i > 0 ? ", " : "") << juce::String (pending[i]);
+    if (const auto bytes = clipLoader.totalBytes(); bytes > 0 || clipLoader.loadingCount() > 0)
+    {
+        song << "\nAudio in memory: " << juce::String (static_cast<double> (bytes) / 1.0e6, 1) << " MB";
+        if (const auto loading = clipLoader.loadingCount(); loading > 0)
+            song << ", loading " << loading;
+    }
     songLabel.setText (song, juce::dontSendNotification);
     playButton.setButtonText (engine.isPlaying() ? "Stop  (Space)" : "Play  (Space)");
     const int playhead = engine.isPlaying() ? static_cast<int> (engine.beatInBar() * commands::stepsPerBeat) : -1;
@@ -657,7 +811,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 4: sequencer, mixer, songs",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 4: sequencer, mixer, songs, audio clips",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)
@@ -689,7 +843,7 @@ void MainComponent::resized()
     right.removeFromTop (24);
     pluginLabel.setBounds (right.removeFromTop (150).reduced (8, 0));
     right.removeFromTop (24);
-    songLabel.setBounds (right.removeFromTop (40).reduced (8, 0));
+    songLabel.setBounds (right.removeFromTop (56).reduced (8, 0));
 
     // Left column: controls, transport, song.
     auto controls = area.removeFromTop (48);
@@ -741,7 +895,9 @@ void MainComponent::resized()
     songTitleLabel.setBounds (fileRow);
 
     area.removeFromBottom (52);
-    trackViewport.setBounds (area.removeFromTop (std::min (area.getHeight(), 8 * TrackRow::height + 4)));
+    trackViewport.setBounds (area.removeFromTop (std::min (area.getHeight() - 48, 8 * TrackRow::height + 4)));
+    area.removeFromTop (8);
+    addAudioButton.setBounds (area.removeFromTop (40).removeFromLeft (180).reduced (0, 4));
     trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
     for (std::size_t i = 0; i < trackRows.size(); ++i)
         trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);

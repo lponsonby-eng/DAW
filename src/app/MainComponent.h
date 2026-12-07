@@ -5,6 +5,8 @@
 
 #include "app/AudioHost.h"
 #include "app/TrackRow.h"
+#include "clips/AudioFileDecoder.h"
+#include "clips/ClipLoader.h"
 #include "commands/CommandStore.h"
 #include "commands/SongSync.h"
 #include "engine/Engine.h"
@@ -59,6 +61,14 @@ private:
     void saveSong (bool chooseFile);
     void writeSong (const juce::File&);
     juce::File songFolder() const;
+    void updateWantedClips();
+    void sendClipBank();
+    TrackRow::ClipState clipStateFor (const std::string& file) const;
+    void chooseAudio (std::function<void (const std::string& relativePath)> then);
+    std::string importAudio (const juce::File& file, juce::String& error);
+    void addAudioTrack();
+    void addClip (const std::string& trackId, int bar);
+    void copyClipsTo (const juce::File& newFolder);
     void undo();
     void redo();
 
@@ -67,6 +77,8 @@ private:
     Engine engine;
     commands::CommandStore store { commands::defaultSong() };
     commands::SongSync songSync { store, engine.songs() };
+    ClipLoader clipLoader { decodeAudioFile };
+    bool bankUnsent = false;
     AudioHost audioHost { engine };
     std::unique_ptr<HostSupervisor> supervisor;
     juce::AudioDeviceManager deviceManager;
@@ -94,6 +106,7 @@ private:
     juce::Label songLabel;
     juce::TextButton newButton { "New" }, openButton { "Open..." }, saveButton { "Save" }, saveAsButton { "Save as..." };
     juce::Label songTitleLabel;
+    juce::TextButton addAudioButton { "Add audio track..." };
     juce::Component trackList;
     juce::Viewport trackViewport;
     std::vector<std::unique_ptr<TrackRow>> trackRows;

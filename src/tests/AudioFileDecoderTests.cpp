@@ -121,3 +121,13 @@ TEST_CASE ("files that aren't audio are reported", "[decoder]")
     CHECK_THAT (result.error, ContainsSubstring ("isn't an audio file"));
     fs::remove (file);
 }
+
+TEST_CASE ("the example song's bass loop decodes to just under a bar at 48 kHz", "[decoder]")
+{
+    const auto result = decodeAudioFile (fs::path (LIVEDAW_SONGS_DIR) / "audio" / "bass-loop.wav", 48000);
+    INFO (result.error);
+    REQUIRE (result.audio != nullptr);
+    const double bar = 4 * 60.0 / 124.0 * 48000.0;
+    CHECK (result.audio->length() < bar);
+    CHECK (result.audio->length() > bar - 1000);
+}

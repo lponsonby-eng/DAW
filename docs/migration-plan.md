@@ -1,6 +1,6 @@
 # Migration plan: browser prototype → native live DAW
 
-Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows; phase 3 built (design: `docs/phase3-commands.md`), manual script to run; phase 4a (patterns, mixer, song files) built (design: `docs/phase4-sequencer-songs.md`), manual script `docs/tests/phase4-song.md` to run; phase 4b (audio clips and stems) next. Each phase below is a handful of small commits, and each ends with something you can run or test.
+Status: **agreed 2026-12-07**. Phase 0 done; phase 1 built, waiting on its manual test on Windows; phase 2 built (design: `docs/phase2-plugin-host.md`), waiting on its manual test with Surge XT on Windows; phase 3 built (design: `docs/phase3-commands.md`), manual script to run; phase 4 built (patterns, mixer, song files, audio clips and stems; design: `docs/phase4-sequencer-songs.md`), manual script `docs/tests/phase4-song.md` to run. Each phase below is a handful of small commits, and each ends with something you can run or test.
 
 ## Why change
 
@@ -84,7 +84,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Port the prototype's command schema, undo and bar-quantized queue to C++.
 - Tests: ported unit tests, plus "queued edit lands exactly on the downbeat" at sample level.
 
-**Phase 4: transport, sequencer, songs** — 4a built; manual script `docs/tests/phase4-song.md` to run; 4b (clips, stems) next
+**Phase 4: transport, sequencer, songs** — built; manual script `docs/tests/phase4-song.md` to run
 - Tempo, clips and patterns, mixer (volume, pan, mute, solo), loading and saving `/songs/*.json`.
 - Tests: offline render tests comparing samples; a song file round-trips unchanged.
 
