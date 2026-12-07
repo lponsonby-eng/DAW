@@ -2,6 +2,7 @@
 # Engine, commands and other real-time code will live here as phases land.
 add_library(livedaw_core STATIC
     commands/Song.cpp
+    commands/Tools.cpp
     common/BuildInfo.cpp
     engine/Engine.cpp
     engine/Realtime.cpp
@@ -13,7 +14,7 @@ add_library(livedaw_core STATIC
     plugins/ipc/SharedMemory.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
-target_link_libraries(livedaw_core PUBLIC Threads::Threads)
+target_link_libraries(livedaw_core PUBLIC Threads::Threads nlohmann_json::nlohmann_json)
 target_compile_definitions(livedaw_core PRIVATE
     LIVEDAW_VERSION="${PROJECT_VERSION}")
 if(MSVC)
@@ -103,6 +104,7 @@ if(LIVEDAW_BUILD_TESTS)
     add_executable(livedaw_tests
         tests/BuildInfoTests.cpp
         tests/CommandTests.cpp
+        tests/ToolTests.cpp
         tests/EnginePluginTests.cpp
         tests/EngineTests.cpp
         tests/IpcTests.cpp

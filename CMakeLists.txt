@@ -22,6 +22,13 @@ if(LIVEDAW_BUILD_APP)
     FetchContent_MakeAvailable(JUCE)
 endif()
 
+# JSON for the command layer (tool schemas, songs on disk). Never used on the audio thread.
+FetchContent_Declare(nlohmann_json
+    URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz
+    URL_HASH SHA256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(nlohmann_json)
+
 if(LIVEDAW_BUILD_TESTS)
     FetchContent_Declare(Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git
