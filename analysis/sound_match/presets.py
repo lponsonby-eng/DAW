@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import surgepy
-
 # 50 presets, weighted toward the categories a live set leans on.
 CATEGORY_QUOTAS: dict[str, int] = {
     "Basses": 8,
@@ -46,6 +44,8 @@ def transpose_semitones(patch_path: Path) -> int:
     settings (e.g. -12 for a bass set an octave down). Oscillator-level
     octave settings are ignored: they usually add layers, not shift the whole sound.
     """
+    import surgepy  # built from source by setup.sh
+
     synth = surgepy.createSurge(48_000)
     if not synth.loadPatch(str(patch_path)):
         raise RuntimeError(f"Surge could not load {patch_path}")

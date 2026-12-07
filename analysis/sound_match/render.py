@@ -14,7 +14,6 @@ from pathlib import Path
 
 import librosa
 import numpy as np
-import surgepy
 
 SAMPLE_RATE = 48_000
 # C2, C3, C4, C5: covers bass to lead registers.
@@ -60,6 +59,8 @@ def render_note(patch_path: Path, note: int, sample_rate: int = SAMPLE_RATE) -> 
     """Render one held note; returns stereo float32 audio, shape (2, n)."""
     if not patch_path.is_file():
         raise FileNotFoundError(patch_path)
+    import surgepy  # built from source by setup.sh; imported here so the rest of this module works without it
+
     synth = surgepy.createSurge(sample_rate)
     if not synth.loadPatch(str(patch_path)):
         raise RuntimeError(f"Surge could not load {patch_path}")
@@ -163,6 +164,8 @@ def main() -> None:
 
     args.out.mkdir(parents=True, exist_ok=True)
     renders = [r for patch in args.patch for r in render_preset(args.patches, patch, args.out)]
+    import surgepy
+
     manifest = {
         "surge_version": surgepy.getVersion(),
         "sample_rate": SAMPLE_RATE,
