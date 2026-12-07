@@ -4,6 +4,9 @@ add_library(livedaw_core STATIC
     common/BuildInfo.cpp
     engine/Engine.cpp
     engine/Realtime.cpp
+    plugins/HostConnection.cpp
+    plugins/PluginSlot.cpp
+    plugins/TestSynth.cpp
     plugins/ipc/SharedMemory.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
@@ -61,6 +64,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/BuildInfoTests.cpp
         tests/EngineTests.cpp
         tests/IpcTests.cpp
+        tests/PluginSlotTests.cpp
         tests/RealtimeGuard.cpp
         tests/RealtimeGuardTests.cpp)
     target_include_directories(livedaw_tests PRIVATE tests)
