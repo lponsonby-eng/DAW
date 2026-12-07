@@ -1,0 +1,204 @@
+// Live DAW plugin host: one plugin per process, so a crashing plugin can't take the show down.
+//
+//   LiveDAWPluginHost --slot NAME [--plugin PATH]
+//
+// Opens the slot the app created, loads the plugin (or the built-in test synth when no
+// --plugin is given), reports ready, then renders blocks on a real-time thread whenever the app
+// asks. Exits by itself if the app's heartbeat stops for 2 s, so no orphans are left behind.
+//
+// Test hooks: --test-hang-after-blocks N, --test-crash-after-blocks N.
+
+#include <juce_audio_processors/juce_audio_processors.h>
+
+#include "plugins/HostConnection.h"
+#include "plugins/TestSynth.h"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+
+namespace livedaw
+{
+namespace
+{
+    /** Runs a hosted plugin as a Renderer. Buffers are sized in prepare(), so render() doesn't allocate. */
+    class PluginRenderer final : public Renderer
+    {
+    public:
+        explicit PluginRenderer (std::unique_ptr<juce::AudioPluginInstance> p) : plugin (std::move (p)) {}
+
+        void prepare (double sampleRate, int maxSamplesPerBlock) override
+        {
+            plugin->releaseResources();
+            plugin->setRateAndBufferSizeDetails (sampleRate, maxSamplesPerBlock);
+            plugin->prepareToPlay (sampleRate, maxSamplesPerBlock);
+            const int channels = std::max ({ plugin->getTotalNumInputChannels(), plugin->getTotalNumOutputChannels(), ipc::maxChannels });
+            scratch.setSize (channels, maxSamplesPerBlock, false, true, false);
+            midi.ensureSize (static_cast<std::size_t> (ipc::maxMidiEvents) * 16);
+        }
+
+        void render (const ipc::MidiEvent* events, int numMidi, float* const* output, int numChannels, int numSamples) override
+        {
+            midi.clear();
+            for (int i = 0; i < numMidi; ++i)
+                midi.addEvent (events[i].bytes, events[i].size, static_cast<int> (events[i].sampleOffset));
+
+            juce::AudioBuffer<float> block (scratch.getArrayOfWritePointers(), scratch.getNumChannels(), numSamples);
+            block.clear();
+            plugin->processBlock (block, midi);
+
+            const int pluginOutputs = plugin->getTotalNumOutputChannels();
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                if (pluginOutputs == 0)
+                    std::fill (output[ch], output[ch] + numSamples, 0.0f);
+                else  // a mono plugin feeds both channels
+                    std::copy (block.getReadPointer (std::min (ch, pluginOutputs - 1)),
+                               block.getReadPointer (std::min (ch, pluginOutputs - 1)) + numSamples, output[ch]);
+            }
+        }
+
+    private:
+        std::unique_ptr<juce::AudioPluginInstance> plugin;
+        juce::AudioBuffer<float> scratch;
+        juce::MidiBuffer midi;
+    };
+
+    std::unique_ptr<Renderer> loadPlugin (const juce::String& path, double sampleRate, int blockSize, juce::String& error)
+    {
+        juce::AudioPluginFormatManager formats;
+        juce::addDefaultFormatsToManager (formats);
+        for (auto* format : formats.getFormats())
+        {
+            if (! format->fileMightContainThisPluginType (path))
+                continue;
+            juce::OwnedArray<juce::PluginDescription> types;
+            format->findAllTypesForFile (types, path);
+            for (auto* type : types)
+            {
+                if (! type->isInstrument && types.size() > 1)
+                    continue;
+                if (auto instance = formats.createPluginInstance (*type, sampleRate, blockSize, error))
+                {
+                    instance->enableAllBuses();
+                    return std::make_unique<PluginRenderer> (std::move (instance));
+                }
+            }
+        }
+        if (error.isEmpty())
+            error = "no plugin found in " + path;
+        return {};
+    }
+
+    class ProcessingThread final : public juce::Thread
+    {
+    public:
+        ProcessingThread (HostConnection& c, Renderer& r, long hangAfter, long crashAfter)
+            : Thread ("Plugin processing"), connection (c), renderer (r), hangAfterBlocks (hangAfter), crashAfterBlocks (crashAfter) {}
+
+        void run() override
+        {
+            using Clock = std::chrono::steady_clock;
+            auto& shm = connection.shared();
+            auto lastAppBeat = shm.appHeartbeat.load();
+            auto lastAppBeatAt = Clock::now();
+            long blocks = 0;
+
+            while (! threadShouldExit())
+            {
+                if (connection.serviceOnce (renderer, 20))
+                    ++blocks;
+
+                if (crashAfterBlocks > 0 && blocks >= crashAfterBlocks)
+                    std::abort();
+                if (hangAfterBlocks > 0 && blocks >= hangAfterBlocks)
+                    while (! threadShouldExit())
+                        sleep (10);  // no more heartbeats: the watchdog should restart us
+
+                const auto beat = shm.appHeartbeat.load (std::memory_order_relaxed);
+                if (beat != lastAppBeat)
+                {
+                    lastAppBeat = beat;
+                    lastAppBeatAt = Clock::now();
+                }
+                else if (Clock::now() - lastAppBeatAt > std::chrono::seconds (2))
+                {
+                    break;  // the app has gone: don't linger
+                }
+            }
+            juce::MessageManager::getInstance()->stopDispatchLoop();
+        }
+
+    private:
+        HostConnection& connection;
+        Renderer& renderer;
+        long hangAfterBlocks, crashAfterBlocks;
+    };
+
+    int runHost (const juce::StringArray& args)
+    {
+        const auto argAfter = [&args] (const char* flag) {
+            const int i = args.indexOf (flag);
+            return i >= 0 && i + 1 < args.size() ? args[i + 1] : juce::String();
+        };
+        const auto slotName = argAfter ("--slot");
+        if (slotName.isEmpty())
+        {
+            std::fprintf (stderr, "usage: LiveDAWPluginHost --slot NAME [--plugin PATH]\n");
+            return 2;
+        }
+
+        juce::ScopedJuceInitialiser_GUI juce;
+        std::unique_ptr<HostConnection> connection;
+        try
+        {
+            connection = std::make_unique<HostConnection> (slotName.toStdString());
+        }
+        catch (const std::exception& e)
+        {
+            std::fprintf (stderr, "plugin host: %s\n", e.what());
+            return 2;
+        }
+
+        auto& shm = connection->shared();
+        std::unique_ptr<Renderer> renderer;
+        if (const auto pluginPath = argAfter ("--plugin"); pluginPath.isNotEmpty())
+        {
+            juce::String error;
+            renderer = loadPlugin (pluginPath, shm.sampleRate, shm.maxSamplesPerBlock, error);
+            if (renderer == nullptr)
+            {
+                connection->markFailed (error.toStdString());
+                return 3;
+            }
+        }
+        else
+        {
+            renderer = std::make_unique<TestSynth>();
+        }
+
+        connection->markReady (*renderer);
+
+        ProcessingThread thread (*connection, *renderer,
+                                 argAfter ("--test-hang-after-blocks").getLargeIntValue(),
+                                 argAfter ("--test-crash-after-blocks").getLargeIntValue());
+        const auto options = juce::Thread::RealtimeOptions{}.withApproximateAudioProcessingTime (shm.maxSamplesPerBlock, shm.sampleRate);
+        if (! thread.startRealtimeThread (options))
+            thread.startThread (juce::Thread::Priority::highest);
+
+        juce::MessageManager::getInstance()->runDispatchLoop();
+        thread.stopThread (2000);
+        return 0;
+    }
+}
+}
+
+int main (int argc, char* argv[])
+{
+    juce::StringArray args;
+    for (int i = 1; i < argc; ++i)
+        args.add (juce::String::fromUTF8 (argv[i]));
+    return livedaw::runHost (args);
+}

@@ -4,7 +4,9 @@ add_library(livedaw_core STATIC
     common/BuildInfo.cpp
     engine/Engine.cpp
     engine/Realtime.cpp
+    plugins/ChildProcess.cpp
     plugins/HostConnection.cpp
+    plugins/HostSupervisor.cpp
     plugins/PluginSlot.cpp
     plugins/TestSynth.cpp
     plugins/ipc/SharedMemory.cpp)
@@ -54,6 +56,35 @@ if(LIVEDAW_BUILD_APP)
             juce::juce_recommended_warning_flags)
 endif()
 
+# --- The plugin host: a separate process per plugin (see docs/phase2-plugin-host.md).
+if(LIVEDAW_BUILD_APP)
+    juce_add_console_app(LiveDAWPluginHost
+        PRODUCT_NAME "LiveDAWPluginHost"
+        COMPANY_NAME "Live DAW"
+        BUNDLE_ID com.livedaw.pluginhost
+        VERSION ${PROJECT_VERSION})
+
+    target_sources(LiveDAWPluginHost PRIVATE plugin-host/Main.cpp)
+
+    target_compile_definitions(LiveDAWPluginHost PRIVATE
+        JUCE_PLUGINHOST_VST3=1
+        JUCE_PLUGINHOST_AU=0
+        JUCE_PLUGINHOST_LADSPA=0
+        JUCE_PLUGINHOST_LV2=0
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0)
+
+    target_link_libraries(LiveDAWPluginHost
+        PRIVATE
+            livedaw_core
+            juce::juce_audio_processors
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_lto_flags
+            juce::juce_recommended_warning_flags)
+endif()
+
 # --- Unit tests.
 if(LIVEDAW_BUILD_TESTS)
     # A helper process for the cross-process IPC tests.
@@ -70,6 +101,12 @@ if(LIVEDAW_BUILD_TESTS)
     target_include_directories(livedaw_tests PRIVATE tests)
     target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_IPC_PEER="$<TARGET_FILE:livedaw_ipc_peer>")
     add_dependencies(livedaw_tests livedaw_ipc_peer)
+    if(LIVEDAW_BUILD_APP)
+        # End-to-end tests against the real host process.
+        target_sources(livedaw_tests PRIVATE tests/HostProcessTests.cpp)
+        target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_PLUGIN_HOST="$<TARGET_FILE:LiveDAWPluginHost>")
+        add_dependencies(livedaw_tests LiveDAWPluginHost)
+    endif()
     target_link_libraries(livedaw_tests PRIVATE livedaw_core Catch2::Catch2WithMain ${CMAKE_DL_LIBS})
     include(Catch)
     catch_discover_tests(livedaw_tests)
