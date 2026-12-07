@@ -4,6 +4,12 @@ project(LiveDAW VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Source files are UTF-8 (labels like "·", test paths like "Über Pad.fxp"). MSVC otherwise reads
+# them in the Windows code page, which garbles u8"" literals.
+if(MSVC)
+    add_compile_options(/utf-8)
+endif()
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
