@@ -8,6 +8,7 @@
 #include "plugins/ChildProcess.h"
 #include "plugins/HostSupervisor.h"
 #include "plugins/PluginSlot.h"
+#include "ScopedEnv.h"
 
 #include <algorithm>
 #include <array>
@@ -278,4 +279,97 @@ TEST_CASE ("a real VST3 plays, and recovers after its host is killed", "[host][v
     audio.noteOn();
     CHECK (waitFor ([&] { return audio.lastPeak() > 0.01f; }, 5s));
     WARN ("late blocks: " << slot.stats().lateBlocks << " of " << slot.stats().blocks);
+}
+
+// --- CLAP plugins in the host process (docs/phase8-clap.md), with the test CLAP synth.
+
+namespace
+{
+HostSupervisor::Options clapOptions()
+{
+    auto o = hostOptions();
+    o.pluginPath = LIVEDAW_TEST_CLAP;
+    return o;
+}
+}
+
+TEST_CASE ("a CLAP plugin plays in the host process, and keeps its preset after a kill", "[host][clap]")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "livedaw-host-clap-tests";
+    std::filesystem::create_directories (dir);
+    std::ofstream (dir / "square.state", std::ios::trunc) << "wave=square\n";
+
+    PluginSlot slot;
+    slot.prepare (rate, blockSize);
+    HostSupervisor supervisor (slot, clapOptions());
+    supervisor.start();
+    REQUIRE (waitFor ([&] { const auto s = supervisor.status().state;
+                            return s == HostSupervisor::State::running || s == HostSupervisor::State::failed; }, 10s));
+    INFO ("host error: " << supervisor.status().error);
+    REQUIRE (running (supervisor));
+
+    FakeAudioThread audio (slot);
+    audio.noteOn();
+    REQUIRE (waitFor ([&] { return audio.lastPeak() > 0.1f; }, 2s));
+    CHECK (waitFor ([&] { return audio.lastShape() > 0.0f && audio.lastShape() < 0.85f; }, 1s));  // sine
+
+    const auto square = slot.requestPreset ((dir / "square.state").string());
+    REQUIRE (waitFor ([&] { return slot.presetStatus().done >= square; }, 2s));
+    CHECK (slot.presetStatus().error.empty());
+    CHECK (waitFor ([&] { return audio.lastShape() > 0.95f; }, 1s));
+
+    supervisor.killHost();
+    REQUIRE (waitFor ([&] { return supervisor.status().restarts == 1 && running (supervisor); }, 5s));
+    CHECK (supervisor.status().lastRecoveryMs < 2000.0);
+    audio.noteOn();
+    REQUIRE (waitFor ([&] { return audio.lastPeak() > 0.1f; }, 2s));
+    CHECK (waitFor ([&] { return audio.lastShape() > 0.95f; }, 1s));  // still square
+
+    // PANIC, as the engine sends it.
+    slot.queueAllNotesOff();
+    CHECK (waitFor ([&] { return audio.lastPeak() == 0.0f; }, 500ms));
+}
+
+TEST_CASE ("a crashing CLAP plugin is restarted", "[host][clap]")
+{
+    test::ScopedEnv crash ("LIVEDAW_TEST_CLAP_CRASH_AFTER_BLOCKS", "200");
+    PluginSlot slot;
+    slot.prepare (rate, blockSize);
+    HostSupervisor supervisor (slot, clapOptions());
+    supervisor.start();
+    REQUIRE (waitFor ([&] { return running (supervisor); }, 10s));
+    FakeAudioThread audio (slot);
+    REQUIRE (waitFor ([&] { return supervisor.status().restarts >= 1; }, 10s));
+    CHECK (supervisor.status().lastFailure == "the host process exited");
+    CHECK (waitFor ([&] { return running (supervisor); }, 5s));
+}
+
+TEST_CASE ("a hung CLAP plugin is detected and restarted", "[host][clap]")
+{
+    test::ScopedEnv hang ("LIVEDAW_TEST_CLAP_HANG_AFTER_BLOCKS", "200");
+    PluginSlot slot;
+    slot.prepare (rate, blockSize);
+    HostSupervisor supervisor (slot, clapOptions());
+    supervisor.start();
+    REQUIRE (waitFor ([&] { return running (supervisor); }, 10s));
+    FakeAudioThread audio (slot);
+    REQUIRE (waitFor ([&] { return supervisor.status().restarts >= 1; }, 10s));
+    CHECK (supervisor.status().lastFailure == "the host stopped responding");
+    CHECK (waitFor ([&] { return running (supervisor); }, 5s));
+    CHECK (supervisor.status().lastRecoveryMs < 2000.0);
+}
+
+TEST_CASE ("a CLAP plugin that won't start fails cleanly, with its reason", "[host][clap]")
+{
+    test::ScopedEnv fail ("LIVEDAW_TEST_CLAP_FAIL", "activate");
+    PluginSlot slot;
+    slot.prepare (rate, blockSize);
+    HostSupervisor supervisor (slot, clapOptions());
+    supervisor.start();
+    REQUIRE (waitFor ([&] { return supervisor.status().state == HostSupervisor::State::failed; }, 10s));
+    std::this_thread::sleep_for (200ms);
+    const auto status = supervisor.status();
+    CHECK (status.state == HostSupervisor::State::failed);
+    CHECK (status.error == "Live DAW Test CLAP Synth refused to start at 48000 Hz, 128 samples.");
+    CHECK (status.restarts == 0);
 }

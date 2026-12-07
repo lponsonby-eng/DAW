@@ -1,16 +1,18 @@
 // Live DAW plugin host: one plugin per process, so a crashing plugin can't take the show down.
 //
-//   LiveDAWPluginHost --slot NAME [--plugin PATH]
+//   LiveDAWPluginHost --slot NAME [--plugin PATH]     PATH: a .vst3 (through JUCE) or a .clap
 //
 // Opens the slot the app created, loads the plugin (or the built-in test synth when no
 // --plugin is given) and the preset the app last chose, reports ready, then renders blocks on a
 // real-time thread whenever the app asks. Presets the app asks for later are loaded on the main
-// thread. Exits by itself if the app's heartbeat stops for 2 s, so no orphans are left behind.
+// thread, as is any main-thread work a CLAP plugin asks for. Exits by itself if the app's
+// heartbeat stops for 2 s, so no orphans are left behind.
 //
 // Test hooks: --test-hang-after-blocks N, --test-crash-after-blocks N.
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "plugins/ClapRenderer.h"
 #include "plugins/HostConnection.h"
 #include "plugins/Presets.h"
 #include "plugins/TestSynth.h"
@@ -135,6 +137,13 @@ namespace
 
     std::unique_ptr<Renderer> loadPlugin (const juce::String& path, double sampleRate, int blockSize, juce::String& error)
     {
+        if (path.endsWithIgnoreCase (".clap"))  // JUCE doesn't host CLAP: the CLAP SDK does (docs/phase8-clap.md)
+        {
+            std::string why;
+            auto clap = ClapRenderer::load (path.toStdString(), sampleRate, blockSize, why);
+            error = juce::String::fromUTF8 (why.c_str());
+            return clap;
+        }
         juce::AudioPluginFormatManager formats;
         juce::addDefaultFormatsToManager (formats);
         for (auto* format : formats.getFormats())
@@ -195,6 +204,7 @@ namespace
                     break;  // the app has gone: don't linger
                 }
             }
+            renderer.audioThreadEnding();
             juce::MessageManager::getInstance()->stopDispatchLoop();
         }
 
@@ -253,7 +263,11 @@ namespace
         struct PresetTimer final : juce::Timer
         {
             PresetTimer (HostConnection& c, Renderer& r) : connection (c), renderer (r) {}
-            void timerCallback() override { connection.servicePreset (renderer); }
+            void timerCallback() override
+            {
+                renderer.idle();
+                connection.servicePreset (renderer);
+            }
             HostConnection& connection;
             Renderer& renderer;
         } presetTimer (*connection, *renderer);
