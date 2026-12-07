@@ -1,0 +1,279 @@
+// Audio clips on the bar clock, rendered offline and compared sample by sample.
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include "RealtimeGuard.h"
+#include "commands/Command.h"
+#include "engine/Engine.h"
+
+#include <array>
+#include <functional>
+#include <memory>
+#include <vector>
+
+using namespace livedaw;
+using namespace livedaw::commands;
+
+namespace
+{
+constexpr double rate = 48000.0;
+constexpr int barSamples = 96000;  // 4 beats at 120 BPM
+constexpr int fade = 96;           // Engine::fadeSeconds at 48 kHz
+
+struct Stereo
+{
+    std::vector<float> left, right;
+};
+
+struct Rig : Engine
+{
+    Rig() { prepare (rate, 1024); }
+
+    void publish (Song s) { songs().publishNow (std::make_shared<const Song> (std::move (s))); }
+    void publishAtBar (Song s) { songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
+    void publish (ClipBank b) { clipBanks().publishNow (std::make_shared<const ClipBank> (std::move (b))); }
+
+    Stereo render (int total, int blockSize = 128, const std::function<void (int)>& before = {})
+    {
+        Stereo out;
+        std::vector<float> l (static_cast<std::size_t> (blockSize)), r (l);
+        for (int start = 0; start < total; start += blockSize)
+        {
+            if (before)
+                before (start);
+            const int n = std::min (blockSize, total - start);
+            std::array<float*, 2> ch { l.data(), r.data() };
+            process (ch.data(), 2, n);
+            out.left.insert (out.left.end(), l.begin(), l.begin() + n);
+            out.right.insert (out.right.end(), r.begin(), r.begin() + n);
+            songs().collect();
+            clipBanks().collect();
+        }
+        return out;
+    }
+};
+
+/** Audio whose every sample is distinct and non-zero, so positions can be read back. */
+std::shared_ptr<const DecodedAudio> ramp (int length, bool stereo = false)
+{
+    auto a = std::make_shared<DecodedAudio>();
+    for (int i = 0; i < length; ++i)
+    {
+        a->left.push_back (0.1f + 0.5f * static_cast<float> (i) / static_cast<float> (length));
+        if (stereo)
+            a->right.push_back (-a->left.back());
+    }
+    return a;
+}
+
+ClipBank bankWith (std::vector<std::pair<std::string, std::shared_ptr<const DecodedAudio>>> files, double sampleRate = rate)
+{
+    ClipBank b;
+    b.sampleRate = sampleRate;
+    for (auto& [file, audio] : files)
+        b.entries.emplace_back (clipFileHash (file), audio);
+    return b;
+}
+
+Song audioSong (std::vector<Clip> clips, float pan = 0.0f)
+{
+    Song s;
+    s.bpm = 120;
+    s.masterVolume = 1.0f;
+    Track t;
+    t.id = "stem";
+    t.type = TrackType::audio;
+    t.volume = 1.0f;
+    t.pan = pan;
+    t.clips = tidyClips (std::move (clips));
+    s.tracks.push_back (t);
+    return s;
+}
+
+int firstSound (const std::vector<float>& x)
+{
+    for (std::size_t i = 0; i < x.size(); ++i)
+        if (x[i] != 0.0f)
+            return static_cast<int> (i);
+    return -1;
+}
+}
+
+TEST_CASE ("a clip starts on the exact sample of its bar line, at any block size", "[clips]")
+{
+    const int blockSize = GENERATE (32, 113, 128, 1024);
+    CAPTURE (blockSize);
+    const auto audio = ramp (5000);
+    Rig rig;
+    rig.publish (bankWith ({ { "a.wav", audio } }));
+    rig.publish (audioSong ({ { "a.wav", 2, 0 } }));
+    rig.play();
+    const auto out = rig.render (2 * barSamples, blockSize);
+    REQUIRE (firstSound (out.left) == barSamples);
+    for (int k = 0; k < audio->length(); ++k)
+        if (out.left[static_cast<std::size_t> (barSamples + k)] != audio->left[static_cast<std::size_t> (k)])
+            FAIL ("sample " << k << " differs");
+    CHECK (out.right == out.left);  // mono plays in both channels, unity at centre
+    CHECK (out.left[static_cast<std::size_t> (barSamples + audio->length())] == 0.0f);  // then it ends
+}
+
+TEST_CASE ("a looping clip restarts every N bars, cutting itself off with a short fade", "[clips]")
+{
+    const auto audio = ramp (barSamples + barSamples / 2);  // 1.5 bars long
+    Rig rig;
+    rig.publish (bankWith ({ { "loop.wav", audio } }));
+    rig.publish (audioSong ({ { "loop.wav", 1, 1 } }));
+    rig.play();
+    const auto out = rig.render (3 * barSamples);
+    for (int bar = 0; bar < 3; ++bar)
+    {
+        CAPTURE (bar);
+        const auto at = [&] (int k) { return out.left[static_cast<std::size_t> (bar * barSamples + k)]; };
+        // After the fade-out of the previous pass, only the new pass sounds, from its start.
+        CHECK (at (fade + 2) == audio->left[static_cast<std::size_t> (fade + 2)]);
+        CHECK (at (5000) == audio->left[5000]);
+        if (bar > 0)
+            CHECK (at (0) > audio->left[0]);  // the old pass is still fading out on top
+    }
+}
+
+TEST_CASE ("a looping clip shorter than its loop leaves silence until the next start", "[clips]")
+{
+    const auto audio = ramp (1000);
+    Rig rig;
+    rig.publish (bankWith ({ { "hit.wav", audio } }));
+    rig.publish (audioSong ({ { "hit.wav", 1, 2 } }));
+    rig.play();
+    const auto out = rig.render (5 * barSamples);
+    std::vector<int> starts;
+    for (int i = 0; i < static_cast<int> (out.left.size()); ++i)
+        if (out.left[static_cast<std::size_t> (i)] != 0.0f && (i == 0 || out.left[static_cast<std::size_t> (i - 1)] == 0.0f))
+            starts.push_back (i);
+    CHECK (starts == std::vector<int> { 0, 2 * barSamples, 4 * barSamples });
+}
+
+TEST_CASE ("a new clip on the track cuts off the one before", "[clips]")
+{
+    const auto first = ramp (4 * barSamples);
+    const auto second = ramp (1000);
+    Rig rig;
+    rig.publish (bankWith ({ { "long.wav", first }, { "fill.wav", second } }));
+    rig.publish (audioSong ({ { "long.wav", 1, 0 }, { "fill.wav", 2, 0 } }));
+    rig.play();
+    const auto out = rig.render (3 * barSamples);
+    CHECK (out.left[barSamples - 1] == first->left[barSamples - 1]);
+    CHECK (out.left[static_cast<std::size_t> (barSamples + fade + 10)] == second->left[static_cast<std::size_t> (fade + 10)]);
+    CHECK (out.left[static_cast<std::size_t> (barSamples + 1000 + fade + 2)] == 0.0f);  // fill over, long clip not resumed
+}
+
+TEST_CASE ("audio that arrives late joins at the right place, fading in", "[clips]")
+{
+    const auto audio = ramp (barSamples);
+    Rig rig;
+    rig.publish (audioSong ({ { "late.wav", 1, 0 } }));
+    rig.play();
+    const auto before = rig.render (10240);
+    CHECK (firstSound (before.left) == -1);  // not loaded yet: silent, but its playhead runs
+    rig.publish (bankWith ({ { "late.wav", audio } }));
+    const auto after = rig.render (2048);
+    CHECK (after.left[0] < 0.02f * audio->left[10240]);                    // fading in from silence
+    CHECK (after.left[fade + 2] == audio->left[10240 + fade + 2]);                   // then exactly in place
+    CHECK (after.left[1000] == audio->left[10240 + 1000]);
+}
+
+TEST_CASE ("a bank for another sample rate is ignored", "[clips]")
+{
+    Rig rig;
+    rig.publish (bankWith ({ { "a.wav", ramp (1000) } }, 44100.0));
+    rig.publish (audioSong ({ { "a.wav", 1, 0 } }));
+    rig.play();
+    CHECK (firstSound (rig.render (4096).left) == -1);
+}
+
+TEST_CASE ("removing the playing clip, stopping and PANIC all silence it quickly", "[clips]")
+{
+    const auto audio = ramp (4 * barSamples);
+    const auto bank = bankWith ({ { "a.wav", audio } });
+
+    SECTION ("edited away")
+    {
+        Rig rig;
+        rig.publish (bank);
+        rig.publish (audioSong ({ { "a.wav", 1, 0 } }));
+        rig.play();
+        rig.render (10000);
+        rig.publish (audioSong ({}));
+        const auto out = rig.render (1024);
+        CHECK (out.left[fade + 2] == 0.0f);
+        CHECK (out.left[0] != 0.0f);  // faded, not cut
+    }
+    SECTION ("stop")
+    {
+        Rig rig;
+        rig.publish (bank);
+        rig.publish (audioSong ({ { "a.wav", 1, 0 } }));
+        rig.play();
+        rig.render (10000);
+        rig.stop();
+        const auto out = rig.render (1024);
+        CHECK (out.left[0] != 0.0f);
+        CHECK (out.left[fade + 2] == 0.0f);
+    }
+    SECTION ("PANIC")
+    {
+        Rig rig;
+        rig.publish (bank);
+        rig.publish (audioSong ({ { "a.wav", 1, 0 } }));
+        rig.play();
+        rig.render (10000);
+        rig.panic();
+        const auto out = rig.render (256);
+        CHECK (out.left[127] == 0.0f);  // silent by the end of the block
+        rig.unmute();
+        CHECK (firstSound (rig.render (barSamples).left) == -1);  // and it doesn't come back
+    }
+}
+
+TEST_CASE ("stereo clips: pan works as balance", "[clips][mixer]")
+{
+    const auto audio = ramp (2000, true);
+    Rig rig;
+    rig.publish (bankWith ({ { "st.wav", audio } }));
+    rig.publish (audioSong ({ { "st.wav", 1, 0 } }, -1.0f));
+    rig.play();
+    const auto out = rig.render (2048);
+    CHECK (out.left[100] == audio->left[100]);
+    CHECK (out.right[100] == 0.0f);
+    CHECK (firstSound (out.right) == -1);
+}
+
+TEST_CASE ("clips edited and banks swapped while playing: real-time safe", "[clips][realtime]")
+{
+    std::vector<std::shared_ptr<const DecodedAudio>> audio;
+    for (int i = 0; i < 4; ++i)
+        audio.push_back (ramp (20000 + 7000 * i, i % 2 == 0));
+    Rig rig;
+    rig.publish (audioSong ({ { "f0.wav", 1, 1 } }));
+    rig.play();
+    test::resetRealtimeViolations();
+    int n = 0;
+    rig.render (48000 * 10, 128, [&] (int start) {
+        if (start % 6400 != 0)
+            return;
+        ++n;
+        if (n % 3 == 0)
+        {
+            std::vector<std::pair<std::string, std::shared_ptr<const DecodedAudio>>> files;
+            for (int i = 0; i <= n % 4; ++i)
+                files.emplace_back ("f" + std::to_string (i) + ".wav", audio[static_cast<std::size_t> (i)]);
+            rig.publish (bankWith (files));
+        }
+        auto song = audioSong ({ { "f" + std::to_string (n % 4) + ".wav", 1 + n % 3, n % 2 }, { "f1.wav", 4, 2 } });
+        if (n % 2 == 0)
+            rig.publishAtBar (song);
+        else
+            rig.publish (song);
+    });
+    CHECK_FALSE (test::realtimeViolations().any());
+}

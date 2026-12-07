@@ -121,6 +121,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/RealtimeGuard.cpp
         tests/RealtimeGuardTests.cpp
         tests/SequencerTests.cpp
+        tests/ClipTests.cpp
         tests/SongFileTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp)

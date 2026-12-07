@@ -1,6 +1,7 @@
 #pragma once
 
 #include "commands/Song.h"
+#include "engine/ClipBank.h"
 #include "engine/DrumVoice.h"
 #include "engine/MidiQueue.h"
 #include "engine/SnapshotExchange.h"
@@ -25,12 +26,14 @@ struct EngineStats
 
 /**
  * The real-time audio engine: the song's tracks (16-step patterns on
- * built-in drum voices) through a mixer, the metronome, a test tone, one
+ * built-in drum voices, and audio clips started on bar lines) through a mixer, the metronome, a test tone, one
  * out-of-process plugin slot, a sample-accurate bar clock, and PANIC.
  *
  * Songs arrive through songs(): a snapshot published "now" is used from the
  * next block; one published "at bar" is swapped in at the first sample of
- * the next bar line while playing.
+ * the next bar line while playing. Decoded clip audio arrives separately,
+ * through clipBanks() (publishNow only); a clip whose audio isn't there yet
+ * runs silently and fades in where it should be once the audio arrives.
  *
  * Threading: prepare() runs before audio starts, off the audio thread.
  * process() runs on the audio thread and never allocates, locks or does
@@ -63,6 +66,8 @@ public:
 
     // --- Song and transport (any thread) -------------------------------------
     SnapshotExchange<commands::Song>& songs() noexcept { return songExchange; }
+    /** Decoded audio for clips. A bank at another sample rate than the engine's is ignored. */
+    SnapshotExchange<ClipBank>& clipBanks() noexcept { return bankExchange; }
     /** Starts from the top of a bar. Play and stop are not song edits, so they aren't undoable. */
     void play() noexcept { transportRequest.store (requestPlay); }
     void stop() noexcept { transportRequest.store (requestStop); }
@@ -103,11 +108,15 @@ private:
     void mapTracks (const commands::Song* song) noexcept;
     void mixTracks (float& left, float& right) noexcept;
     void startBar() noexcept;
+    void startClips (const commands::Song& song) noexcept;
+    void resolveClipAudio() noexcept;
+    void stopClips (bool fade) noexcept;
 
     static constexpr int requestNone = 0, requestPlay = 1, requestStop = 2;
 
     MidiQueue midiIn;
     SnapshotExchange<commands::Song> songExchange;
+    SnapshotExchange<ClipBank> bankExchange;
     std::atomic<int> transportRequest { requestNone };
     std::atomic<bool> playingNow { false };
     std::atomic<std::uint64_t> barsPassed { 0 };
@@ -136,17 +145,32 @@ private:
 
     // Tracks: engine-side state for each song track, matched by id so tracks can be added,
     // removed or reordered without allocating. Gains ramp per sample toward their targets.
+    /** One clip playing on an audio track. Its playhead runs even while its audio is missing. */
+    struct ClipVoice
+    {
+        bool active = false;
+        std::uint64_t fileHash = 0;
+        int clipBar = 0;              // the start bar of the clip it plays, to notice edits
+        std::int64_t pos = 0;         // samples since the clip started
+        const DecodedAudio* audio = nullptr;
+        float level = 1.0f, target = 1.0f;  // fade in (late audio) and fade out (cut off)
+    };
+
     struct TrackState
     {
         std::uint64_t idHash = 0;
         bool used = false;
+        bool audioTrack = false;
         DrumVoice voice;
+        ClipVoice clip, fading;  // the playing clip, and the one it cut off as it fades out
         float gainL = 0.0f, gainR = 0.0f, targetL = 0.0f, targetR = 0.0f;
     };
     std::array<TrackState, maxTracks> trackStates {};
     std::array<int, maxTracks> trackSlot {};  // song track index -> trackStates index
     int mappedTracks = 0;
     const commands::Song* mappedSong = nullptr;
+    const ClipBank* mappedBank = nullptr;
+    int songBar = 0;  // 1-based bar since play was pressed
     float songGain = 0.0f, songGainTarget = 0.0f;  // the song's master volume, ramped
     float gainStep = 1.0f / 96.0f;                 // per sample: a full swing takes fadeSeconds
     std::int64_t lastStep = -1;

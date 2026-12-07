@@ -32,7 +32,12 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     barStartPending = playing;
     gainStep = 1.0f / static_cast<float> (fadeSamples);
     for (auto& t : trackStates)
+    {
         t.voice.prepare (sampleRate);
+        t.clip = {};
+        t.fading = {};
+    }
+    mappedBank = nullptr;  // re-resolve: a bank for the old rate no longer counts
     phase = 0.0;
     gain = 0.0f;
     masterGain = muted.load() ? 0.0f : 1.0f;
@@ -56,6 +61,7 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         transportRequest.store (requestStop);
         for (auto& t : trackStates)
             t.voice.stop();
+        stopClips (false);  // the master fade below silences them within this block
     }
 
     // MIDI input goes to the plugin, unless muted after a PANIC.
@@ -67,9 +73,12 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
 
     // Songs and transport.
     songExchange.receive();
+    bankExchange.receive();
     const commands::Song* song = songExchange.get();
     if (song != mappedSong)
         mapTracks (song);
+    else if (bankExchange.get() != mappedBank)
+        resolveClipAudio();  // before any sample is read: the old bank may be freed at any time now
     switch (transportRequest.exchange (requestNone))
     {
         case requestPlay:
@@ -82,6 +91,7 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         case requestStop:
             playing = false;
             clickRemaining = 0;
+            stopClips (true);
             break;
         default:
             break;
@@ -213,6 +223,8 @@ void Engine::mapTracks (const commands::Song* song) noexcept
         {
             trackStates[j].used = false;
             trackStates[j].voice.stop();
+            trackStates[j].clip = {};
+            trackStates[j].fading = {};
         }
     // 3. New tracks take free state.
     for (int i = 0; i < mappedTracks; ++i)
@@ -226,6 +238,8 @@ void Engine::mapTracks (const commands::Song* song) noexcept
                 t.used = true;
                 t.idHash = hashId (song->tracks[static_cast<std::size_t> (i)].id);
                 t.voice.stop();
+                t.clip = {};
+                t.fading = {};
                 trackSlot[static_cast<std::size_t> (i)] = static_cast<int> (j);
                 break;
             }
@@ -241,9 +255,34 @@ void Engine::mapTracks (const commands::Song* song) noexcept
         auto& t = trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])];
         const bool audible = ! track.mute && (! anySolo || track.solo);
         const float g = audible ? track.volume : 0.0f;
-        const double angle = (static_cast<double> (track.pan) + 1.0) * std::numbers::pi / 4.0;
-        t.targetL = g * static_cast<float> (std::cos (angle));
-        t.targetR = g * static_cast<float> (std::sin (angle));
+        t.audioTrack = track.type == commands::TrackType::audio;
+        if (t.audioTrack)
+        {
+            // Audio is usually stereo already: pan works as balance, unity in both channels at centre.
+            t.targetL = g * std::min (1.0f, 1.0f - track.pan);
+            t.targetR = g * std::min (1.0f, 1.0f + track.pan);
+
+            // A clip that was edited away (removed, or its file changed) fades out.
+            const auto stillThere = [&track] (const ClipVoice& v) {
+                return std::any_of (track.clips.begin(), track.clips.end(), [&v] (const commands::Clip& c) {
+                    return c.bar == v.clipBar && clipFileHash (c.file) == v.fileHash;
+                });
+            };
+            if (t.clip.active && ! stillThere (t.clip))
+            {
+                t.fading = t.clip;
+                t.fading.target = 0.0f;
+                t.clip.active = false;
+            }
+        }
+        else
+        {
+            const double angle = (static_cast<double> (track.pan) + 1.0) * std::numbers::pi / 4.0;
+            t.targetL = g * static_cast<float> (std::cos (angle));
+            t.targetR = g * static_cast<float> (std::sin (angle));
+            t.clip = {};
+            t.fading = {};
+        }
         if (! matched[static_cast<std::size_t> (i)])
         {
             t.gainL = t.targetL;  // a new track is silent anyway: start at its level, don't fade in
@@ -254,6 +293,90 @@ void Engine::mapTracks (const commands::Song* song) noexcept
     songGainTarget = song != nullptr ? song->masterVolume : 0.0f;
     if (first)
         songGain = songGainTarget;
+    resolveClipAudio();
+}
+
+void Engine::resolveClipAudio() noexcept
+{
+    mappedBank = bankExchange.get();
+    const ClipBank* bank = mappedBank != nullptr && mappedBank->sampleRate == sampleRate ? mappedBank : nullptr;
+    for (auto& t : trackStates)
+    {
+        if (! t.used)
+            continue;
+        if (t.clip.active)
+        {
+            const auto* audio = bank != nullptr ? bank->find (t.clip.fileHash) : nullptr;
+            if (audio != t.clip.audio)
+            {
+                t.clip.audio = audio;
+                if (t.clip.pos > 0)
+                {
+                    t.clip.level = 0.0f;  // joining mid-clip: fade in where it should be
+                    t.clip.target = 1.0f;
+                }
+            }
+        }
+        if (t.fading.active)
+        {
+            const auto* audio = bank != nullptr ? bank->find (t.fading.fileHash) : nullptr;
+            if (audio != t.fading.audio)
+                t.fading = {};  // nothing sensible to fade out: drop it
+        }
+    }
+}
+
+void Engine::stopClips (bool fade) noexcept
+{
+    for (auto& t : trackStates)
+    {
+        if (fade && t.clip.active && t.clip.audio != nullptr)
+        {
+            t.fading = t.clip;
+            t.fading.target = 0.0f;
+        }
+        else if (! fade)
+        {
+            t.fading = {};
+        }
+        t.clip = {};
+    }
+}
+
+void Engine::startClips (const commands::Song& song) noexcept
+{
+    const ClipBank* bank = mappedBank != nullptr && mappedBank->sampleRate == sampleRate ? mappedBank : nullptr;
+    for (int i = 0; i < mappedTracks; ++i)
+    {
+        const auto& track = song.tracks[static_cast<std::size_t> (i)];
+        if (track.type != commands::TrackType::audio)
+            continue;
+        // The clip in charge at this bar is the last one starting at or before it (clips are sorted).
+        const commands::Clip* current = nullptr;
+        for (const auto& c : track.clips)
+            if (c.bar <= songBar)
+                current = &c;
+        if (current == nullptr)
+            continue;
+        const bool starts = current->bar == songBar
+                         || (current->loopBars > 0 && (songBar - current->bar) % current->loopBars == 0);
+        if (! starts)
+            continue;
+
+        auto& t = trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])];
+        if (t.clip.active && t.clip.audio != nullptr && t.clip.pos < t.clip.audio->length())
+        {
+            t.fading = t.clip;  // cut off the clip before, with a short fade
+            t.fading.target = 0.0f;
+        }
+        t.clip.active = true;
+        t.clip.fileHash = clipFileHash (current->file);
+        t.clip.clipBar = current->bar;
+        t.clip.pos = 0;
+        t.clip.audio = bank != nullptr ? bank->find (t.clip.fileHash) : nullptr;
+        t.clip.level = 1.0f;
+        t.clip.target = 1.0f;
+    }
 }
 
 void Engine::mixTracks (float& left, float& right) noexcept
@@ -266,9 +389,43 @@ void Engine::mixTracks (float& left, float& right) noexcept
         auto& t = trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])];
         approach (t.gainL, t.targetL);
         approach (t.gainR, t.targetR);
-        const float s = t.voice.next();
-        left += s * t.gainL;
-        right += s * t.gainR;
+        if (! t.audioTrack)
+        {
+            const float s = t.voice.next();
+            left += s * t.gainL;
+            right += s * t.gainR;
+            continue;
+        }
+        float l = 0.0f, r = 0.0f;
+        for (auto* v : { &t.clip, &t.fading })
+        {
+            if (! v->active)
+                continue;
+            if (v->audio != nullptr)
+            {
+                if (v->pos >= v->audio->length())
+                {
+                    v->active = false;  // the clip has finished
+                    continue;
+                }
+                approach (v->level, v->target);
+                const auto idx = static_cast<std::size_t> (v->pos);
+                const float a = v->audio->left[idx];
+                const float b = v->audio->isStereo() ? v->audio->right[idx] : a;
+                l += a * v->level;
+                r += b * v->level;
+                if (v->level == 0.0f && v->target == 0.0f)
+                    v->active = false;  // faded out
+            }
+            else if (v->target == 0.0f)
+            {
+                v->active = false;
+                continue;
+            }
+            ++v->pos;
+        }
+        left += l * t.gainL;
+        right += r * t.gainR;
     }
 }
 
@@ -284,6 +441,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
     const std::int64_t barTicks = commands::beatsPerBar * ticksPerBeat;
     if (barStartPending || tick >= barTicks)
     {
+        songBar = barStartPending ? 1 : songBar + 1;
         tick = barStartPending ? 0 : tick - barTicks;  // keep the remainder: no drift
         barStartPending = false;
         songExchange.applyPendingBar();  // queued edits land on this exact sample
@@ -291,6 +449,8 @@ void Engine::transportSample (const commands::Song*& song) noexcept
         if (song != mappedSong)
             mapTracks (song);
         startBar();
+        if (song != nullptr)
+            startClips (*song);
     }
 
     const auto beat = tick / ticksPerBeat;
