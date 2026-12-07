@@ -39,6 +39,7 @@ if(LIVEDAW_BUILD_APP)
         PRIVATE
             livedaw_core
             juce::juce_gui_basics
+            juce::juce_audio_devices
             juce::juce_audio_utils
         PUBLIC
             juce::juce_recommended_config_flags

@@ -17,6 +17,8 @@ public:
         setResizable (true, true);
         centreWithSize (getWidth(), getHeight());
         setVisible (true);
+        // Focus the content so Escape reaches PANIC without a click first.
+        getContentComponent()->grabKeyboardFocus();
     }
 
     void closeButtonPressed() override
