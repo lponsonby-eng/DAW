@@ -35,6 +35,13 @@ FetchContent_Declare(nlohmann_json
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(nlohmann_json)
 
+# CLAP plugins (docs/phase8-clap.md): the official SDK, MIT, C headers only.
+FetchContent_Declare(clap
+    GIT_REPOSITORY https://github.com/free-audio/clap.git
+    GIT_TAG 1.2.11
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(clap)
+
 if(LIVEDAW_BUILD_TESTS)
     FetchContent_Declare(Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git

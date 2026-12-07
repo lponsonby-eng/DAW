@@ -21,6 +21,7 @@ add_library(livedaw_core STATIC
     engine/Engine.cpp
     engine/Realtime.cpp
     plugins/ChildProcess.cpp
+    plugins/ClapRenderer.cpp
     plugins/HostConnection.cpp
     plugins/HostSupervisor.cpp
     plugins/PluginSlot.cpp
@@ -30,7 +31,7 @@ add_library(livedaw_core STATIC
     soundmatch/SoundMatch.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
-target_link_libraries(livedaw_core PUBLIC Threads::Threads nlohmann_json::nlohmann_json)
+target_link_libraries(livedaw_core PUBLIC Threads::Threads nlohmann_json::nlohmann_json clap ${CMAKE_DL_LIBS})
 if(WIN32)
     target_link_libraries(livedaw_core PUBLIC ws2_32)  # the local socket to the Claude sidecar
 endif()
@@ -131,6 +132,12 @@ endif()
 
 # --- Unit tests.
 if(LIVEDAW_BUILD_TESTS)
+    # A CLAP instrument for testing the CLAP host (docs/phase8-clap.md).
+    add_library(livedaw_test_clap MODULE tests/clap-test-synth/TestClapSynth.cpp)
+    target_link_libraries(livedaw_test_clap PRIVATE clap)
+    set_target_properties(livedaw_test_clap PROPERTIES PREFIX "" SUFFIX ".clap" OUTPUT_NAME "LiveDAWTestSynth"
+        CXX_VISIBILITY_PRESET hidden)
+
     # A helper process for the cross-process IPC tests.
     add_executable(livedaw_ipc_peer tests/IpcPeer.cpp)
     target_link_libraries(livedaw_ipc_peer PRIVATE livedaw_core)
@@ -160,6 +167,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp
         tests/ClaudeSessionTests.cpp
+        tests/ClapRendererTests.cpp
         tests/PresetsTests.cpp
         tests/PromptTests.cpp
         tests/SidecarClientTests.cpp)
@@ -168,7 +176,9 @@ if(LIVEDAW_BUILD_TESTS)
         LIVEDAW_IPC_PEER="$<TARGET_FILE:livedaw_ipc_peer>"
         LIVEDAW_SONGS_DIR="${PROJECT_SOURCE_DIR}/songs"
         LIVEDAW_CONTROLLERS_DIR="${PROJECT_SOURCE_DIR}/controllers"
-        LIVEDAW_SIDECAR_DIR="${PROJECT_SOURCE_DIR}/sidecar")
+        LIVEDAW_SIDECAR_DIR="${PROJECT_SOURCE_DIR}/sidecar"
+        LIVEDAW_TEST_CLAP="$<TARGET_FILE:livedaw_test_clap>")
+    target_include_directories(livedaw_tests PRIVATE tests/clap-test-synth)
     # End-to-end tests against the real Claude sidecar in scripted mode (no API calls), if Python 3.11+ is here.
     find_package(Python3 3.11 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
@@ -188,7 +198,7 @@ if(LIVEDAW_BUILD_TESTS)
         target_compile_definitions(livedaw_tests PRIVATE LIVEDAW_ANALYSIS_PYTHON="${analysis_python}"
             LIVEDAW_ANALYSIS_DIR="${PROJECT_SOURCE_DIR}/analysis")
     endif()
-    add_dependencies(livedaw_tests livedaw_ipc_peer)
+    add_dependencies(livedaw_tests livedaw_ipc_peer livedaw_test_clap)
     if(LIVEDAW_BUILD_APP)
         # End-to-end tests against the real host process.
         target_sources(livedaw_tests PRIVATE tests/HostProcessTests.cpp)
