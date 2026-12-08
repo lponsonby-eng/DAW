@@ -114,7 +114,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Record (button, R key, MPK Rec) overdubs what you play on the keys into the synth pattern, quantised to 16ths and corrected for output latency; one take is one undo; a one-bar count-in when started from stop.
 - Tests: the pure NoteRecorder, takes in the command store, engine stamps and count-in, the real-time harness, the controller action; manual script with the MPK on Windows.
 
-**Open (2026-12-08): Windows CI hangs in the test step** since the phase 8 CLAP commits (Linux passes). CI now fails any test that runs over 2 minutes, by name, and stops the job after an hour; the first run with that (commit 8c32542) should name the test. Suspects: the CLAP host-process tests that crash or hang a host on purpose (`src/tests/HostProcessTests.cpp`).
+**Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.
 
 ## Decisions (agreed 2026-12-07)
 
