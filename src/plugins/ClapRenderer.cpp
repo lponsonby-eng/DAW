@@ -34,9 +34,15 @@ struct ClapRenderer::Library
     }
     bool open (const std::string& utf8Path, std::string& error)
     {
+        // Without this, a file that isn't a valid DLL makes Windows show a "Bad Image" box and wait
+        // for a click: a stalled host on stage, and a hung test on CI.
+        DWORD previousMode = 0;
+        SetThreadErrorMode (SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &previousMode);
         handle = LoadLibraryW (presets::pathFromUtf8 (utf8Path).wstring().c_str());
+        const auto loadError = GetLastError();
+        SetThreadErrorMode (previousMode, nullptr);
         if (handle == nullptr)
-            error = "Windows error " + std::to_string (GetLastError());
+            error = "Windows error " + std::to_string (loadError);
         return handle != nullptr;
     }
     void* symbol (const char* name) const { return reinterpret_cast<void*> (GetProcAddress (handle, name)); }

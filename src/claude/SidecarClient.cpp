@@ -277,8 +277,10 @@ void SidecarClient::readLoop (net::Socket& conn)
     static constexpr std::size_t maxLine = 64u << 20;
     std::string buffer;
     std::vector<char> chunk (64 * 1024);
-    for (;;)
+    while (! stopping)
     {
+        if (! conn.waitReadable (100))
+            continue;  // check stopping: on Windows, stop()'s shutdown doesn't wake receive()
         const long n = conn.receive (chunk.data(), chunk.size());
         if (n <= 0)
             return;

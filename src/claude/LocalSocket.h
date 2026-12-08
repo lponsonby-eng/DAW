@@ -32,7 +32,12 @@ public:
     bool sendAll (std::string_view bytes);
     /** Blocks for data: > 0 bytes read, 0 when the peer closed, < 0 on error. */
     long receive (char* buffer, std::size_t size);
-    /** Wakes a thread blocked in receive() or accept(); the socket stays open until close(). */
+    /** Waits up to timeoutMs: true if receive() won't block (data, the peer closed, or an error).
+        Readers loop on this and a stop flag, because on Windows shutdown() doesn't wake a thread
+        already blocked in receive(). */
+    bool waitReadable (int timeoutMs);
+    /** Ends the connection, so the peer sees it closed. On Linux it also wakes a thread blocked in
+        receive() or accept(); on Windows it doesn't (see waitReadable). The socket stays open until close(). */
     void shutdown() noexcept;
     void close() noexcept;
 

@@ -168,6 +168,11 @@ bool Socket::sendAll (std::string_view bytes)
     return bytes.empty();
 }
 
+bool Socket::waitReadable (int timeoutMs)
+{
+    return ! valid() || pollOne (native (handle), POLLIN, timeoutMs) != 0;
+}
+
 long Socket::receive (char* buffer, std::size_t size)
 {
     if (! valid())

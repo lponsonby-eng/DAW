@@ -7,6 +7,7 @@
 
 #include "claude/SidecarClient.h"
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <functional>
 #include <sstream>
+#include <mutex>
 #include <thread>
 
 using namespace livedaw;
@@ -75,8 +77,10 @@ public:
             socket.sendAll (json { { "type", "hello" }, { "version", 1 }, { "token", token } }.dump() + "\n");
             std::string buffer;
             char chunk[4096];
-            for (;;)
+            while (! stopRequested)
             {
+                if (! socket.waitReadable (50))
+                    continue;  // as the client does: shutdown doesn't wake receive() on Windows
                 const long n = socket.receive (chunk, sizeof chunk);
                 if (n <= 0)
                     break;
@@ -101,6 +105,7 @@ public:
 
     void stop() noexcept override
     {
+        stopRequested = true;
         {
             const std::lock_guard lock (socketMutex);
             socket.shutdown();
@@ -109,12 +114,14 @@ public:
             thread.join();
         socket.close();
         alive = false;
+        stopRequested = false;
     }
 
 private:
     std::shared_ptr<Shared> shared;
     std::thread thread;
     std::mutex socketMutex;
+    std::atomic<bool> stopRequested { false };
     net::Socket socket;
     std::atomic<bool> alive { false };
 };
