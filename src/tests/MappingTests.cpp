@@ -39,6 +39,13 @@ TEST_CASE ("the MPK mini Plus mapping loads and round-trips byte for byte", "[ma
             ++panicStops;
     CHECK (panicStops == 3);
 
+    // Rec records, as MMC or as CC 118 (phase 10).
+    int records = 0;
+    for (const auto& b : m.bindings)
+        if (b.action == Action::record)
+            ++records;
+    CHECK (records == 2);
+
     const std::vector<Mapping> all { m };
     CHECK (findMapping (all, "MPK mini Plus MIDI 1") == &all[0]);
     CHECK (findMapping (all, "mpk MINI plus") == &all[0]);
@@ -57,6 +64,7 @@ TEST_CASE ("every kind of binding survives save and load", "[mapping]")
         { ControlKind::program, 5, 16, Action::undo, 0, KnobMode::absolute, Action::redo },
         { ControlKind::mmc, static_cast<int> (Mmc::record), 0, Action::metronome, 0, KnobMode::absolute, std::nullopt },
         { ControlKind::realtime, static_cast<int> (Realtime::cont), 0, Action::playStop, 0, KnobMode::absolute, std::nullopt },
+        { ControlKind::cc, 118, 0, Action::record, 0, KnobMode::absolute, std::nullopt },
     };
     const auto text = mappingToJson (m);
     const auto back = mappingFromJson (text);

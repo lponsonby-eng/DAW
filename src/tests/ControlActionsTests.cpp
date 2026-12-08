@@ -120,6 +120,7 @@ TEST_CASE ("buttons: mute and solo toggle, the rest pass through", "[actions]")
     CHECK (actions.apply (press (Action::redo), song).kind == Kind::redo);
     CHECK (actions.apply (press (Action::cancelQueued), song).kind == Kind::cancelQueued);
     CHECK (actions.apply (press (Action::metronome), song).label == "Metronome on");
+    CHECK (actions.apply (press (Action::record), song).kind == Kind::record);
     const auto panic = actions.apply (press (Action::panic), song);
     CHECK ((panic.kind == Kind::none && panic.note == "PANIC"));  // done already, on the MIDI thread
 }

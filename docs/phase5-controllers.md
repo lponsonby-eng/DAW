@@ -9,6 +9,7 @@ Goal: play the set from the Akai MPK mini Plus (and a second controller, once na
 | `panic` | button | the engine directly, from the MIDI thread |
 | `play`, `stop`, `play-stop` | button | the engine directly, from the MIDI thread |
 | `undo`, `redo`, `cancel-queued`, `metronome` | button | the message thread → command store |
+| `record` (phase 10) | button | the message thread: starts or ends a recording take, as the Record button does |
 | `track-mute`, `track-solo` | button, with `track` (1–64, position in the song) | command store |
 | `track-volume`, `track-pan`, `master-volume`, `tempo` | knob | command store, one undo step per turn |
 

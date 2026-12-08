@@ -47,6 +47,15 @@ Because you play along with what you hear, the stamp is moved **back by the outp
 - **App**: a recorded take seen in the row and the editor, in the virtual display, by injecting MIDI.
 - **Manual script** `docs/tests/phase10-note-recording.md` for Windows: record a riff from the MPK over the drums, with and without count-in; check it plays back in time; one undo; Rec from the MPK; PANIC mid-take.
 
+## As built
+
+- **Undo during a take doesn't end it.** The take carries on, recording on top of the song as the undo left it, in a new undo step. So Undo while recording takes out the pass you just played, and you can keep going. The same happens when the editor or Claude changes the pattern mid-take: the next note is recorded on top of their change.
+- **Record latency** is the device's output latency plus two buffers: one for the plugin's block, and one because keys are stamped at the start of the block after they arrive. The engine stamps at block starts, so a key's position is exact to within one block, a small part of a 16th.
+- **The count-in** is bar 0 of the transport: clicks on its beats (accent on the first), even with the metronome off, and no drums, clips or synth notes. Synth notes after a count-in land exactly on bar 1. With plain Play the first one is a block late, since the lookahead can't see play coming.
+- **Keys played in the count-in** count if they round to bar 1's first 16th (half a 16th early at most); earlier ones are ignored.
+- **The take ends** on Record again, R, MPK Rec, Stop, or PANIC. After PANIC, held notes are dropped and finished ones kept, as designed. If the synth track is removed mid-take, the take ends and keeps what it recorded.
+- **Checked in the app** (virtual display, no audio device): the Record button, its count-in colour, and Record adding a synth track, which an empty take then undoes in one step. Recording itself needs a running audio device, so it is covered by the engine and recorder tests and the manual script.
+
 ## Steps (one commit each)
 
 1. `NoteRecorder` and its tests.

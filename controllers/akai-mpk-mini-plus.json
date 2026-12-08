@@ -11,6 +11,8 @@
     { "realtime": "continue", "action": "play" },
     { "cc": 116, "action": "stop", "doubleTap": "panic" },
     { "cc": 117, "action": "play" },
+    { "mmc": "record", "action": "record" },
+    { "cc": 118, "action": "record" },
     { "cc": 70, "action": "track-volume", "track": 1, "knob": "absolute" },
     { "cc": 71, "action": "track-volume", "track": 2, "knob": "absolute" },
     { "cc": 72, "action": "track-volume", "track": 3, "knob": "absolute" },

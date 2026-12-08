@@ -20,7 +20,7 @@ enum class Realtime { start = 0xFA, cont = 0xFB, stop = 0xFC };
 /** What a binding does. See docs/phase5-controllers.md. */
 enum class Action
 {
-    panic, play, stop, playStop, undo, redo, cancelQueued, metronome,  // buttons
+    panic, play, stop, playStop, undo, redo, cancelQueued, metronome, record,  // buttons
     trackMute, trackSolo,                                               // buttons on a track
     trackVolume, trackPan, masterVolume, tempo                          // knobs
 };

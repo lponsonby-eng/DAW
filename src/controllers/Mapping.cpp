@@ -13,7 +13,7 @@ using json::Json;
 
 namespace
 {
-    constexpr std::array<std::pair<Action, std::string_view>, 14> actionNames { {
+    constexpr std::array<std::pair<Action, std::string_view>, 15> actionNames { {
         { Action::panic, "panic" },
         { Action::play, "play" },
         { Action::stop, "stop" },
@@ -22,6 +22,7 @@ namespace
         { Action::redo, "redo" },
         { Action::cancelQueued, "cancel-queued" },
         { Action::metronome, "metronome" },
+        { Action::record, "record" },
         { Action::trackMute, "track-mute" },
         { Action::trackSolo, "track-solo" },
         { Action::trackVolume, "track-volume" },

@@ -12,7 +12,7 @@ namespace livedaw::controllers
 /** What one controller event comes to on the message thread. */
 struct ActionResult
 {
-    enum class Kind { none, edit, undo, redo, cancelQueued };
+    enum class Kind { none, edit, undo, redo, cancelQueued, record };
     Kind kind = Kind::none;
     std::optional<commands::Command> command;  // edit
     std::string label;                         // edit: its name in the undo history

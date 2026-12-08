@@ -352,6 +352,7 @@ void MainComponent::showLearnMenu()
     item ("Redo", Action::redo);
     item ("Cancel queued", Action::cancelQueued);
     item ("Metronome", Action::metronome);
+    item ("Record", Action::record);
     item ("Tempo (knob)", Action::tempo);
     item ("Master volume (knob)", Action::masterVolume);
     menu.addSeparator();
@@ -409,6 +410,7 @@ void MainComponent::handleControl (const ControllerHub::Event& ev)
             case controllers::ActionResult::Kind::undo:         undo(); break;
             case controllers::ActionResult::Kind::redo:         redo(); break;
             case controllers::ActionResult::Kind::cancelQueued: store.cancelLastPending(); syncSong(); break;
+            case controllers::ActionResult::Kind::record:       toggleRecord(); break;
             case controllers::ActionResult::Kind::none:         break;
         }
         line << juce::String (r.note);
@@ -1341,7 +1343,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 9: synth tracks",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 10: note recording",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     if (mutedShown)

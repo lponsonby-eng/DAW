@@ -30,6 +30,7 @@ Mapping testMapping()
         { ControlKind::realtime, static_cast<int> (Realtime::stop), 0, Action::stop, 0, KnobMode::absolute, Action::panic },
         { ControlKind::program, 3, 1, Action::playStop, 0, KnobMode::absolute, std::nullopt },
         { ControlKind::cc, 20, 0, Action::undo, 0, KnobMode::absolute, std::nullopt },
+        { ControlKind::mmc, static_cast<int> (Mmc::record), 0, Action::record, 0, KnobMode::absolute, std::nullopt },
     };
     return m;
 }
@@ -202,4 +203,15 @@ TEST_CASE ("the router never allocates or locks", "[router][realtime]")
         }
     }
     CHECK_FALSE (test::realtimeViolations().any());
+}
+
+TEST_CASE ("MMC Record reaches the record action, for the message thread", "[router][recording]")
+{
+    Rig rig;
+    CHECK (rig.send ({ 0xF0, 0x7F, 0x7F, 0x06, 0x06, 0xF7 }));  // MMC record
+    rig.renderPeak();
+    CHECK_FALSE (rig.engine.isPlaying());  // not a transport action: the app starts the count-in
+    const auto e = rig.drain();
+    REQUIRE (e.size() == 1);
+    CHECK ((e[0].kind == ControlEvent::Kind::press && e[0].action == Action::record && ! e[0].direct));
 }

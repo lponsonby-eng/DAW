@@ -52,6 +52,7 @@ ActionResult ControlActions::apply (const ControlEvent& e, const commands::Song&
         case Action::undo:         r.kind = ActionResult::Kind::undo; r.note = "undo"; return r;
         case Action::redo:         r.kind = ActionResult::Kind::redo; r.note = "redo"; return r;
         case Action::cancelQueued: r.kind = ActionResult::Kind::cancelQueued; r.note = "cancel queued edits"; return r;
+        case Action::record:       r.kind = ActionResult::Kind::record; r.note = "record"; return r;
         case Action::metronome:
             r.kind = ActionResult::Kind::edit;
             r.command = commands::SetMetronome { ! song.metronome };
