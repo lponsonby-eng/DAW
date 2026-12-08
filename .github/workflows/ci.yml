@@ -16,6 +16,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Install Linux build dependencies
@@ -35,7 +36,8 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel 4
       - name: Test
-        run: ctest --test-dir build --build-config Release --output-on-failure
+        # A test that hangs fails after 2 minutes, by name, instead of holding the job for hours.
+        run: ctest --test-dir build --build-config Release --output-on-failure --timeout 120
 
   analysis:
     name: Analysis sidecar (Python 3.11)
