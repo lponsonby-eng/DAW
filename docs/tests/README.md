@@ -13,3 +13,5 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase6-claude-panel.md](phase6-claude-panel.md) | The Claude panel: replies streaming in, edits as commands with undo and next-bar timing, errors, the sidecar starting and stopping |
 | [phase7-sound-match.md](phase7-sound-match.md) | Sound match: a clip to the closest Surge XT presets, choosing one at the next bar, undo, presets kept across a host crash and in the song file |
 | [phase8-clap.md](phase8-clap.md) | Surge XT as a CLAP: latency, 30-minute run, crash recovery, PANIC from the MPK, a sound-match preset through CLAP state, switching VST3 and CLAP |
+| [phase9-synth-tracks.md](phase9-synth-tracks.md) | Synth tracks: Surge playing the example riff in time with the drums, the note editor, the mixer on the plugin, PANIC and a killed host mid-pattern |
+| [phase10-note-recording.md](phase10-note-recording.md) | Recording from the MPK keys: count-in, timing, overdub, one undo per take, the MPK's Rec button, PANIC mid-take |
