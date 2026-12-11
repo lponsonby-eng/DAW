@@ -115,6 +115,8 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Tests: the pure NoteRecorder, takes in the command store, engine stamps and count-in, the real-time harness, the controller action; manual script with the MPK on Windows.
 
 **Phase 11: gig safety** — built, except the second controller's mapping (waiting for its model); design `docs/phase11-gig-safety.md`; manual script `docs/tests/phase11-gig-safety.md` to run
+
+**Phase 12: song sections** — designed, waiting for the go-ahead; design `docs/phase12-song-sections.md`
 - An always-on master limiter (-1 dBFS, no added latency) and a guard against bad numbers from plugins; recovery when the audio interface drops out; autosave and crash recovery; PANIC on the second controller and a warning for any controller without PANIC; Windows kept awake.
 - Tests: limiter and guard (with the real-time harness), the device watch with a fake clock, autosave and recovery, controller checks; manual script on Windows.
 
