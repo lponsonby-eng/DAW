@@ -84,7 +84,7 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         const int kind = m.size >= 3 ? (m.bytes[0] & 0xf0) : 0;
         if (stamping && (kind == 0x90 || kind == 0x80))
         {
-            const commands::KeyStamp k { stampPosition, m.bytes[1] & 0x7f, m.bytes[2] & 0x7f, kind == 0x90 && m.bytes[2] > 0 };
+            const commands::KeyStamp k { stampPosition, m.bytes[1] & 0x7f, m.bytes[2] & 0x7f, kind == 0x90 && m.bytes[2] > 0, playingKey };
             if (! keyStamps.push (k))
                 keyStampsDropped.fetch_add (1, std::memory_order_relaxed);
         }
@@ -98,6 +98,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         mapTracks (song);
     else if (bankExchange.get() != mappedBank)
         resolveClipAudio();  // before any sample is read: the old bank may be freed at any time now
+    if (! playing)
+        takeLaunchRequest();  // while stopped, a launch picks where Play starts
     switch (const int request = transportRequest.exchange (requestNone))
     {
         case requestPlay:
@@ -108,14 +110,18 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
                 barStartPending = true;
                 countInPending = request == requestPlayCountIn;
                 lastSynthStep = -1;
+                // Where play starts is known now, so key stamps in the count-in carry it.
+                if (song != nullptr && ! song->sections.empty())
+                {
+                    auto launch = pendingLaunch (song);
+                    position = startPosition (*song, launch, followOrder.load());
+                    usedLaunch (launch);
+                    playingKey = sectionKey (song->sections[static_cast<std::size_t> (position.section)].id);
+                }
             }
             break;
         case requestStop:
-            if (playing)
-                releaseSynthNotes();
-            playing = false;
-            clickRemaining = 0;
-            stopClips (true);
+            stopTransport();
             break;
         default:
             break;
@@ -226,6 +232,12 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     positionBits.store (toBits (playing ? songPosition (recordLatency.load()) : 0.0), std::memory_order_relaxed);
     beatInBarBits.store (toBits (playing ? static_cast<double> (tick) / static_cast<double> (ticksPerBeat) : 0.0), std::memory_order_relaxed);
 
+    // A launch is taken here, before the lookahead, so the synth notes and the transport agree on
+    // where it lands.
+    if (playing)
+        takeLaunchRequest();
+    publishSectionState();
+
     // The next block's pattern notes go with this block's request (see the class comment).
     if (playing)
         scheduleSynth (song, numSamples);
@@ -268,6 +280,74 @@ namespace
             h = (h ^ c) * 1099511628211ULL;
         return h == 0 ? 1 : h;
     }
+}
+
+void Engine::stopTransport() noexcept
+{
+    if (playing)
+        releaseSynthNotes();
+    playing = false;
+    clickRemaining = 0;
+    stopClips (true);
+}
+
+void Engine::takeLaunchRequest() noexcept
+{
+    const auto seq = launchSeq.load();
+    if (seq == seenLaunchSeq)
+        return;
+    seenLaunchSeq = seq;
+    pendingKey = launchKey.load();
+    pendingNextBar = launchNextBar.load();
+}
+
+PendingLaunch Engine::pendingLaunch (const commands::Song* song) const noexcept
+{
+    PendingLaunch p;
+    if (song != nullptr && pendingKey != 0)
+    {
+        p.section = findSection (*song, pendingKey);
+        p.atNextBar = pendingNextBar;
+    }
+    return p;
+}
+
+void Engine::usedLaunch (const PendingLaunch& after) noexcept
+{
+    if (after.section < 0)
+        pendingKey = 0;  // it fired (or its section went away)
+}
+
+void Engine::findPlayingSection (const commands::Song* song) noexcept
+{
+    // After an edit, the playing section may have moved, been renamed... or removed: find it by id,
+    // or fall back to the first.
+    if (song == nullptr || song->sections.empty())
+        return;
+    const int found = playingKey != 0 ? findSection (*song, playingKey) : -1;
+    position.section = found >= 0 ? found : 0;
+    position.bar = std::clamp (position.bar, 1, song->sections[static_cast<std::size_t> (position.section)].bars);
+    playingKey = sectionKey (song->sections[static_cast<std::size_t> (position.section)].id);
+}
+
+void Engine::publishSectionState() noexcept
+{
+    const auto* song = songExchange.get();
+    if (! playing && song != nullptr && ! song->sections.empty())
+    {
+        // Stopped: show where Play would start.
+        auto launch = pendingLaunch (song);
+        const auto start = startPosition (*song, launch, followOrder.load());
+        playingKeyNow.store (sectionKey (song->sections[static_cast<std::size_t> (start.section)].id), std::memory_order_relaxed);
+        launchedKeyNow.store (0, std::memory_order_relaxed);
+        sectionBarNow.store (0, std::memory_order_relaxed);
+        orderPosNow.store (start.orderPos, std::memory_order_relaxed);
+        return;
+    }
+    playingKeyNow.store (playingKey, std::memory_order_relaxed);
+    launchedKeyNow.store (pendingKey, std::memory_order_relaxed);
+    sectionBarNow.store (songBar >= 1 ? position.bar : 0, std::memory_order_relaxed);
+    orderPosNow.store (position.orderPos, std::memory_order_relaxed);
 }
 
 void Engine::mapTracks (const commands::Song* song) noexcept
@@ -386,6 +466,7 @@ void Engine::mapTracks (const commands::Song* song) noexcept
     songGainTarget = song != nullptr ? song->masterVolume : 0.0f;
     if (first)
         songGain = songGainTarget;
+    findPlayingSection (song);
     resolveClipAudio();
 }
 
@@ -446,19 +527,28 @@ void Engine::startClips (const commands::Song& song) noexcept
             continue;
         // The clip in charge at this bar is the last one starting at or before it (clips are sorted).
         // Clip bars count from the section's start.
-        const int bar = sectionBar (&song, songBar);
+        const int bar = position.bar;
         const commands::Clip* current = nullptr;
         for (const auto& c : playingPart (track).clips)
             if (c.bar <= bar)
                 current = &c;
+        auto& t = trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])];
+        if (bar == 1 && position.runBar == 0 && t.clip.active && (current == nullptr || current->bar != 1))
+        {
+            // Another section starts, with no clip of its own here: the clip from before fades out.
+            t.fading = t.clip;
+            t.fading.target = 0.0f;
+            t.clip.active = false;
+        }
         if (current == nullptr)
             continue;
-        const bool starts = current->bar == bar
-                         || (current->loopBars > 0 && (bar - current->bar) % current->loopBars == 0);
+        // A looping clip restarts every loopBars from its start bar, on every pass of the section;
+        // a clip played once plays once each time the section starts (not again as it loops).
+        const bool starts = current->loopBars > 0 ? (bar - current->bar) % current->loopBars == 0
+                                                  : current->bar == bar && position.runBar == bar - 1;
         if (! starts)
             continue;
 
-        auto& t = trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])];
         if (t.clip.active && t.clip.audio != nullptr && t.clip.pos < t.clip.audio->length())
         {
             t.fading = t.clip;  // cut off the clip before, with a short fade
@@ -542,6 +632,8 @@ void Engine::transportSample (const commands::Song*& song) noexcept
     const std::int64_t barTicks = commands::beatsPerBar * ticksPerBeat;
     if (barStartPending || tick >= barTicks)
     {
+        const bool starting = barStartPending;
+        const int previousBar = songBar;
         songBar = barStartPending ? (countInPending ? 0 : 1) : songBar + 1;
         countInPending = false;
         currentBarNow.store (songBar, std::memory_order_relaxed);
@@ -551,6 +643,21 @@ void Engine::transportSample (const commands::Song*& song) noexcept
         song = songExchange.get();
         if (song != mappedSong)
             mapTracks (song);
+        if (song != nullptr && ! song->sections.empty())
+        {
+            auto launch = pendingLaunch (song);
+            if (! starting && previousBar >= 1)  // (play set the start; the count-in's end isn't a move)
+                position = nextBar (*song, position, launch, followOrder.load());
+            usedLaunch (launch);
+            playingKey = sectionKey (song->sections[static_cast<std::size_t> (position.section)].id);
+            if (position.stop)
+            {
+                // The song order ended: stop on this bar line.
+                position = {};
+                stopTransport();
+                return;
+            }
+        }
         startBar();
         if (song != nullptr && songBar >= 1)  // nothing but clicks in the count-in
             startClips (*song);
@@ -578,7 +685,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
             {
                 const auto& track = song->tracks[static_cast<std::size_t> (i)];
                 const auto& part = playingPart (track);
-                const auto partStep = ((sectionBar (song, songBar) - 1) % part.bars) * commands::stepsPerBar + step;
+                const auto partStep = ((position.bar - 1) % part.bars) * commands::stepsPerBar + step;
                 if (track.type == commands::TrackType::drum && part.steps[static_cast<std::size_t> (partStep)])
                     trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])].voice.trigger (track.instrument);
             }
@@ -602,7 +709,7 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
     releaseSynthNotesDue (windowStart, 0);
     if (lastStep >= 0 && songBar >= 1 && absoluteStep (songBar, lastStep) > lastSynthStep)
     {
-        triggerSynthStep (song, songBar, lastStep, 0, windowStart);
+        triggerSynthStep (song, position, lastStep, 0, windowStart);
         lastSynthStep = absoluteStep (songBar, lastStep);
     }
 
@@ -612,36 +719,56 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
     std::int64_t simTick = tick;
     int simBar = songBar;
     const commands::Song* simSong = song;
+    SectionPosition simPos = position;
+    std::uint64_t simKey = playingKey;
+    auto simLaunchKey = pendingKey;
     for (int i = 0; i < numSamples; ++i)
     {
         const std::int64_t at = windowStart + i;
         if (simTick >= barTicks)
         {
+            const int previousBar = simBar;
             ++simBar;
             simTick -= barTicks;
             if (songExchange.hasPendingBar())
                 simSong = songExchange.peekPendingBar();  // edits waiting for this bar line land on it
+            // The section clock moves on exactly as transportSample() will move it.
+            if (simSong != nullptr && ! simSong->sections.empty())
+            {
+                const int found = findSection (*simSong, simKey);
+                simPos.section = found >= 0 ? found : 0;
+                PendingLaunch launch;
+                if (simLaunchKey != 0)
+                    launch = { findSection (*simSong, simLaunchKey), pendingNextBar };
+                if (previousBar >= 1)
+                    simPos = nextBar (*simSong, simPos, launch, followOrder.load());
+                if (launch.section < 0)
+                    simLaunchKey = 0;
+                simKey = sectionKey (simSong->sections[static_cast<std::size_t> (simPos.section)].id);
+                if (simPos.stop)
+                    break;  // the order ends here: nothing more to play
+            }
         }
         releaseSynthNotesDue (at, i);
         const auto step = simTick / ticksPerStep;
         if (simBar >= 1 && absoluteStep (simBar, step) > lastSynthStep)
         {
-            triggerSynthStep (simSong, simBar, step, i, at);
+            triggerSynthStep (simSong, simPos, step, i, at);
             lastSynthStep = absoluteStep (simBar, step);
         }
         simTick += std::llround ((simSong != nullptr ? simSong->bpm : 120.0) * 100.0);
     }
 }
 
-void Engine::triggerSynthStep (const commands::Song* song, int bar, std::int64_t stepInBar, int offset, std::int64_t at) noexcept
+void Engine::triggerSynthStep (const commands::Song* song, const SectionPosition& where, std::int64_t stepInBar, int offset, std::int64_t at) noexcept
 {
     const auto* track = song != nullptr ? song->synthTrack() : nullptr;
-    if (track == nullptr || track->mute || playingPart (*track).notes.empty())
+    if (track == nullptr || track->mute || partIn (*track, where.section).notes.empty())
         return;
     if (! track->solo && std::any_of (song->tracks.begin(), song->tracks.end(), [] (const commands::Track& t) { return t.solo; }))
         return;
-    const auto& part = playingPart (*track);
-    const auto patternStep = static_cast<int> (((sectionBar (song, bar) - 1) % part.bars) * commands::stepsPerBar + stepInBar);
+    const auto& part = partIn (*track, where.section);
+    const auto patternStep = static_cast<int> (((where.bar - 1) % part.bars) * commands::stepsPerBar + stepInBar);
     const double samplesPerStep = sampleRate * 60.0 / (song->bpm * commands::stepsPerBeat);
     for (const auto& n : part.notes)
     {
@@ -701,7 +828,8 @@ double Engine::songPosition (std::int64_t latencySamples) const noexcept
 {
     // Where the transport is at the start of the next sample; a bar about to start (play was just
     // pressed) counts as its first sample.
-    const int bar = barStartPending ? (countInPending ? 0 : 1) : songBar;
+    // In the section's own time: 16ths since it started playing (bar 1 is 0); negative in the count-in.
+    const int bar = barStartPending ? (countInPending ? 0 : 1) : (songBar < 1 ? 0 : position.runBar + 1);
     const double ticks = barStartPending ? 0.0 : static_cast<double> (tick);
     const auto* song = songExchange.get();
     const double ticksPerSample = std::round ((song != nullptr ? song->bpm : 120.0) * 100.0);

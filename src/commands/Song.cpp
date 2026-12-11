@@ -189,7 +189,7 @@ int legacySectionBars (const Song& song)
             if (t.type != TrackType::audio)
                 bars = std::max (bars, p.bars);
             for (const auto& c : p.clips)
-                bars = std::max (bars, c.bar - 1 + (c.loopBars > 0 ? c.loopBars : maxSectionBars));
+                bars = std::max (bars, c.bar - 1 + std::max (1, c.loopBars));
         }
     return std::min (bars, maxSectionBars);
 }

@@ -357,3 +357,208 @@ TEST_CASE ("after a count-in, the synth's first note lands exactly on bar 1", "[
     rig.runUntil (2 * barSamples + 2 * blockSize);
     CHECK (rig.plugin.times (0x90) == std::vector<std::int64_t> { barSamples, barSamples + 12 * stepSamples, 2 * barSamples });
 }
+
+// --- Sections (phase 12) ---------------------------------------------------------------------------
+
+namespace
+{
+/** A synth track playing one key on step 1 of every bar, a different key in each section:
+    "a" (key 40), "b" (50), "c" (60); each section is barsEach long. */
+Song sectionSong (int barsEach = 1)
+{
+    Song s = songWith ({ synth ({}) });
+    s.sections = { { "a", "A", barsEach }, { "b", "B", barsEach }, { "c", "C", barsEach } };
+    conform (s);
+    int key = 40;
+    for (auto& p : s.tracks[0].parts)
+    {
+        p.notes = { note (0, key, 1) };
+        key += 10;
+    }
+    return s;
+}
+
+std::vector<int> keysAtBars (const Recorder& plugin, int bars)
+{
+    // The key sounding at each bar line (the very first one is a block late after Play).
+    std::vector<int> keys;
+    for (int b = 0; b < bars; ++b)
+    {
+        int found = 0;
+        for (const auto& e : plugin.notes (0x90))
+            if (e.at >= static_cast<std::int64_t> (b) * barSamples && e.at < static_cast<std::int64_t> (b) * barSamples + 1024)
+                found = e.key;
+        keys.push_back (found);
+    }
+    return keys;
+}
+}
+
+TEST_CASE ("a launched section starts exactly when the playing one ends", "[engine][sections]")
+{
+    const int blockSize = GENERATE (64, 113, 128);
+    CAPTURE (blockSize);
+    SynthRig rig (blockSize);
+    rig.publishNow (sectionSong (2));
+    rig.engine.play();
+    rig.runUntil (barSamples / 2);
+    rig.engine.launch ("b", false);  // mid bar 1 of a 2-bar section: waits for its end
+    rig.runUntil (5 * barSamples - 2000);
+    CHECK (keysAtBars (rig.plugin, 5) == std::vector<int> { 40, 40, 50, 50, 50 });
+    CHECK (rig.plugin.times (0x90, 50).front() == 2 * barSamples);  // on the exact sample
+    CHECK (rig.engine.sectionBar() == 1);  // B's bar 1 again: it loops
+    CHECK (rig.engine.playingSectionKey() == sectionKey ("b"));
+    CHECK (rig.engine.launchedSectionKey() == 0);
+}
+
+TEST_CASE ("launching at the next bar switches on the next bar line", "[engine][sections]")
+{
+    SynthRig rig;
+    rig.publishNow (sectionSong (4));
+    rig.engine.play();
+    rig.runUntil (barSamples + 1000);
+    rig.engine.launch ("c", true);
+    CHECK (rig.engine.playingSectionKey() == sectionKey ("a"));
+    rig.runUntil (barSamples + 2000);
+    CHECK (rig.engine.launchedSectionKey() == sectionKey ("c"));  // waiting, shown on screen
+    rig.runUntil (4 * barSamples - 2000);
+    CHECK (keysAtBars (rig.plugin, 4) == std::vector<int> { 40, 40, 60, 60 });
+    CHECK (rig.engine.sectionBar() == 2);  // C started from its own bar 1
+}
+
+TEST_CASE ("a launch in the last block before the bar line still lands on it", "[engine][sections]")
+{
+    SynthRig rig (128);
+    rig.publishNow (sectionSong (1));
+    rig.engine.play();
+    rig.runUntil (barSamples - 128);  // the next block ends exactly on the bar line
+    rig.engine.launch ("b", true);
+    rig.runUntil (2 * barSamples - 2000);
+    CHECK (rig.plugin.times (0x90, 50) == std::vector<std::int64_t> { barSamples });
+    CHECK (rig.plugin.times (0x90, 40).size() == 1);  // only the first bar
+}
+
+TEST_CASE ("following the song order plays it through, then stops or loops", "[engine][sections]")
+{
+    for (const bool loops : { false, true })
+    {
+        CAPTURE (loops);
+        SynthRig rig;
+        auto song = sectionSong (1);
+        song.order = { "a", "b", "b", "c" };
+        song.orderLoops = loops;
+        rig.publishNow (song);
+        rig.engine.setFollowOrder (true);
+        rig.engine.play();
+        rig.runUntil (6 * barSamples - 2000);
+        if (loops)
+        {
+            CHECK (keysAtBars (rig.plugin, 6) == std::vector<int> { 40, 50, 50, 60, 40, 50 });
+            CHECK (rig.engine.isPlaying());
+        }
+        else
+        {
+            CHECK (keysAtBars (rig.plugin, 6) == std::vector<int> { 40, 50, 50, 60, 0, 0 });
+            CHECK_FALSE (rig.engine.isPlaying());
+            // Nothing hangs once it stopped.
+            int held = 0;
+            for (const auto& e : rig.plugin.events)
+                held += (e.status & 0xf0) == 0x90 ? 1 : (e.status & 0xf0) == 0x80 ? -1 : 0;
+            CHECK (held == 0);
+        }
+    }
+}
+
+TEST_CASE ("a section launched by hand carries the order on from there", "[engine][sections]")
+{
+    SynthRig rig;
+    auto song = sectionSong (1);
+    song.order = { "a", "b", "c" };
+    rig.publishNow (song);
+    rig.engine.setFollowOrder (true);
+    rig.engine.play();
+    rig.runUntil (barSamples / 2);
+    rig.engine.launch ("c", false);  // skip b
+    rig.runUntil (3 * barSamples - 2000);
+    // a, then c (launched), then the order is over: stop.
+    CHECK (keysAtBars (rig.plugin, 3) == std::vector<int> { 40, 60, 0 });
+    CHECK_FALSE (rig.engine.isPlaying());
+}
+
+TEST_CASE ("a section that isn't following the order loops until launched", "[engine][sections]")
+{
+    SynthRig rig;
+    rig.publishNow (sectionSong (1));
+    rig.engine.play();
+    rig.runUntil (4 * barSamples - 2000);
+    CHECK (keysAtBars (rig.plugin, 4) == std::vector<int> { 40, 40, 40, 40 });
+}
+
+TEST_CASE ("launched while stopped, play starts there", "[engine][sections]")
+{
+    SynthRig rig;
+    rig.publishNow (sectionSong (1));
+    rig.engine.launch ("c", false);
+    rig.runUntil (2 * rig.blockSize);
+    CHECK (rig.engine.playingSectionKey() == sectionKey ("c"));  // where Play will start
+    rig.engine.play();
+    rig.runUntil (2 * barSamples - 2000);
+    CHECK (rig.plugin.times (0x90, 40).empty());
+    CHECK (rig.plugin.times (0x90, 60).size() == 2);
+}
+
+TEST_CASE ("the playing section is found again after it's renamed, moved or removed", "[engine][sections]")
+{
+    SynthRig rig;
+    auto song = sectionSong (1);
+    rig.publishNow (song);
+    rig.engine.launch ("b", false);
+    rig.engine.play();
+    rig.runUntil (barSamples / 2);
+    song = apply (song, MoveSection { "b", 2 });  // B moves to the end: it keeps playing
+    rig.publishNow (song);
+    rig.runUntil (2 * barSamples - 2000);
+    CHECK (rig.plugin.times (0x90, 50).size() == 2);
+    song = apply (song, RemoveSection { "b" });   // B goes: the first section plays
+    rig.publishNow (song);
+    rig.runUntil (3 * barSamples - 2000);
+    CHECK (keysAtBars (rig.plugin, 3).back() == 40);
+}
+
+TEST_CASE ("no synth note hangs across a section switch", "[engine][sections]")
+{
+    SynthRig rig;
+    auto song = sectionSong (1);
+    song.tracks[0].parts[0].notes = { note (8, 40, 16) };  // held over A's end
+    rig.publishNow (song);
+    rig.engine.play();
+    rig.runUntil (barSamples / 4);
+    rig.engine.launch ("b", false);
+    rig.runUntil (3 * barSamples);
+    rig.engine.stop();
+    rig.runUntil (3 * barSamples + 4 * rig.blockSize);
+    int held = 0;
+    for (const auto& e : rig.plugin.events)
+        held += (e.status & 0xf0) == 0x90 ? 1 : (e.status & 0xf0) == 0x80 ? -1 : 0;
+    CHECK (held == 0);
+}
+
+TEST_CASE ("launching and following sections is real-time safe", "[engine][sections][realtime]")
+{
+    SynthRig rig;
+    auto song = sectionSong (1);
+    song.order = { "a", "b", "c" };
+    song.orderLoops = true;
+    rig.publishNow (song);
+    rig.engine.setFollowOrder (true);
+    rig.engine.play();
+    rig.runUntil (barSamples);
+    test::resetRealtimeViolations();
+    rig.runUntil (2 * barSamples + 500);
+    rig.engine.launch ("c", true);
+    rig.runUntil (4 * barSamples);
+    const auto v = test::realtimeViolations();
+    CHECK (v.allocations == 0);
+    CHECK (v.deallocations == 0);
+    CHECK (v.locks == 0);
+}

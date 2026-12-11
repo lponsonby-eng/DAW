@@ -277,3 +277,39 @@ TEST_CASE ("clips edited and banks swapped while playing: real-time safe", "[cli
     });
     CHECK_FALSE (test::realtimeViolations().any());
 }
+
+// --- Sections (phase 12) ---------------------------------------------------------------------------
+
+TEST_CASE ("a clip played once plays through as its section loops, once per launch", "[clips][sections]")
+{
+    const auto stem = ramp (3 * barSamples);
+    Rig rig;
+    rig.publish (bankWith ({ { "stem.wav", stem } }));
+    rig.publish (audioSong ({ { "stem.wav", 1, 0 } }));  // a 1-bar section
+    rig.play();
+    const auto out = rig.render (4 * barSamples);
+    CHECK (out.left[static_cast<std::size_t> (2 * barSamples + 10)] == stem->left[static_cast<std::size_t> (2 * barSamples + 10)]);  // not restarted
+    CHECK (out.left[static_cast<std::size_t> (3 * barSamples + 10)] == 0.0f);  // over, and not again
+}
+
+TEST_CASE ("launching another section fades out a clip it doesn't have, and starts its own on the bar", "[clips][sections]")
+{
+    const auto a = ramp (8 * barSamples);
+    const auto b = ramp (8 * barSamples, true);
+    Rig rig;
+    rig.publish (bankWith ({ { "a.wav", a }, { "b.wav", b } }));
+    auto song = audioSong ({ { "a.wav", 1, 0 } });
+    song.sections.push_back ({ "quiet", "Quiet", 1 });
+    song.sections.push_back ({ "other", "Other", 2 });
+    conform (song);
+    song.tracks[0].parts[2].clips = { { "b.wav", 1, 2 } };
+    rig.publish (song);
+    rig.play();
+    auto out = rig.render (barSamples / 2);
+    rig.launch ("quiet", false);
+    out = rig.render (barSamples);  // through the switch, at sample barSamples / 2 of this render
+    CHECK (out.left[static_cast<std::size_t> (barSamples / 2 + fade + 2)] == 0.0f);  // faded out within the fade
+    rig.launch ("other", true);
+    out = rig.render (barSamples);  // the switch is at barSamples / 2 again
+    CHECK (out.right[static_cast<std::size_t> (barSamples / 2 + 10)] == b->right[10]);  // b from its start, on the bar
+}

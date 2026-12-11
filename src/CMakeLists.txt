@@ -22,6 +22,7 @@ add_library(livedaw_core STATIC
     controllers/Router.cpp
     engine/DrumVoice.cpp
     engine/Engine.cpp
+    engine/SectionClock.cpp
     engine/Realtime.cpp
     plugins/ChildProcess.cpp
     plugins/ClapRenderer.cpp

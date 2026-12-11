@@ -55,7 +55,8 @@ bool NoteRecorder::release (int key, double position)
         return false;  // played in the count-in, more than half a 16th before bar 1
     const int steps = patternBars * stepsPerBar;
     const int length = std::clamp (static_cast<int> (std::floor (position - h.position + 0.5)), 1, steps);
-    const Note n { static_cast<int> (start % steps), key, length, h.velocity };
+    const auto inSection = sectionBars > 0 ? start % (sectionBars * stepsPerBar) : start;
+    const Note n { static_cast<int> (inSection % steps), key, length, h.velocity };
 
     const bool replaces = std::any_of (pattern.begin(), pattern.end(), [&n] (const Note& o) { return o.step == n.step && o.key == n.key; });
     if (! replaces && static_cast<int> (pattern.size()) >= maxSynthNotes)

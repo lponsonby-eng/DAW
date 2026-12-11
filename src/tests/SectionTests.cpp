@@ -79,8 +79,8 @@ TEST_CASE ("the length of a migrated section covers its patterns and clips", "[s
     audio.parts[0].clips = { { "a.wav", 1, 4 } };
     s.tracks.push_back (audio);
     CHECK (legacySectionBars (s) == 4);
-    s.tracks.back().parts[0].clips.push_back ({ "b.wav", 3, 0 });  // played once: give it room
-    CHECK (legacySectionBars (s) == maxSectionBars);
+    s.tracks.back().parts[0].clips.push_back ({ "b.wav", 6, 0 });  // played once, from bar 6
+    CHECK (legacySectionBars (s) == 6);
 }
 
 TEST_CASE ("songs with sections round-trip byte for byte, as version 3", "[sections][songfile]")
@@ -345,4 +345,80 @@ TEST_CASE ("content tools work on the edited section, or the one named", "[secti
     o = planToolCall ("set_pattern", { { "track_id", "kick" }, { "steps", { 3 } }, { "mode", "add" } }, s, "gone");
     REQUIRE (o.kind == ToolOutcome::Kind::edit);
     CHECK (applyAll (s, o.commands).tracks[0].parts[0].steps[2]);
+}
+
+// --- Step 3: the section clock, and recording in a section ------------------------------------------
+
+#include "commands/NoteRecorder.h"
+#include "engine/SectionClock.h"
+
+using livedaw::PendingLaunch;
+using livedaw::SectionPosition;
+
+TEST_CASE ("the section clock: loops, launches, and the song order", "[sections][clock]")
+{
+    const auto s = threeSections();  // intro 1 bar, verse 4, chorus 2
+    PendingLaunch none;
+
+    SectionPosition p = livedaw::startPosition (s, none, false);
+    CHECK (p.section == 0);
+    p = livedaw::nextBar (s, p, none, false);  // intro loops
+    CHECK (p == SectionPosition { 0, 1, 1, -1, false });
+
+    PendingLaunch toChorus { 2, false };
+    p = livedaw::nextBar (s, p, toChorus, false);
+    CHECK (p.section == 2);
+    CHECK (p.runBar == 0);
+    CHECK (toChorus.section == -1);  // used up
+
+    // Mid-section, a launch waits for the end, unless it's for the next bar.
+    PendingLaunch toVerse { 1, false };
+    p = livedaw::nextBar (s, { 2, 1, 0, -1, false }, toVerse, false);
+    CHECK (p.section == 2);
+    CHECK (p.bar == 2);
+    CHECK (toVerse.section == 1);
+    PendingLaunch now { 1, true };
+    CHECK (livedaw::nextBar (s, { 2, 1, 0, -1, false }, now, false).section == 1);
+
+    // Following the order: intro, verse, verse, chorus, then loop (the song loops).
+    PendingLaunch start;
+    p = livedaw::startPosition (s, start, true);
+    CHECK (p.orderPos == 0);
+    std::vector<int> sections;
+    for (int bar = 0; bar < 12; ++bar)
+    {
+        sections.push_back (p.section);
+        p = livedaw::nextBar (s, p, none, true);
+    }
+    CHECK (sections == std::vector<int> { 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 0 });
+
+    // The verse playing twice in a row is one run: its bars keep counting.
+    p = { 1, 4, 3, 1, false };
+    p = livedaw::nextBar (s, p, none, true);
+    CHECK (p.section == 1);
+    CHECK (p.runBar == 4);
+    CHECK (p.orderPos == 2);
+
+    auto stops = s;
+    stops.orderLoops = false;
+    p = livedaw::nextBar (stops, { 2, 2, 1, 3, false }, none, true);
+    CHECK (p.stop);
+}
+
+TEST_CASE ("a take in a section wraps where the section does", "[sections][recording]")
+{
+    // A 3-bar section with a 2-bar pattern: each pass of the section starts the pattern again.
+    NoteRecorder r ({}, 2);
+    r.setSectionBars (3);
+    const auto press = [&r] (double at, int key) {
+        r.add ({ at, key, 100, true });
+        r.add ({ at + 1, key, 0, false });
+    };
+    press (2 * 16 + 4, 40);  // the section's bar 3 is the pattern's bar 1: step 5
+    press (3 * 16 + 8, 41);  // the second pass, bar 1: step 9
+    press (4 * 16 + 2, 42);  // the second pass, bar 2: step 19
+    REQUIRE (r.notes().size() == 3);
+    CHECK (r.notes()[0].step == 4);
+    CHECK (r.notes()[1].step == 8);
+    CHECK (r.notes()[2].step == 18);
 }

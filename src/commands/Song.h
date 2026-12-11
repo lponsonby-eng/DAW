@@ -161,7 +161,8 @@ struct Song
 void conform (Song&);
 
 /** The length to give the single section of a song made before sections: enough for its longest
-    pattern and its looping clips (a clip played once counts as 16 bars), at most maxSectionBars. */
+    pattern and its clips' starts and loops, at most maxSectionBars. (A clip played once plays
+    once each time its section starts, so it isn't cut off as the section loops.) */
 int legacySectionBars (const Song&);
 
 /** A new section id that isn't used yet, derived from a name ("chorus", "chorus-2"). */

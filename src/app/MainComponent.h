@@ -160,7 +160,10 @@ private:
     bool reopenAudioDevice();
     std::unique_ptr<commands::NoteRecorder> take;  // while recording
     std::string takeTrackId;
-    std::string takeSection;  // the section a take records into
+    std::string takeSection;  // the section a take records into: the one playing
+    std::uint64_t takeKey = 0;  // its sectionKey; a take ends when another section starts
+    /** The section the engine is playing (or will start from), in this song; -1 if unknown. */
+    int playingIndex (const commands::Song&) const;
     bool takeSawPlaying = false;
     double takeLastPosition = 0.0;
     std::uint64_t takeVersion = 0;  // the store's version when the take last looked

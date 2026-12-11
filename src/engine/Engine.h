@@ -5,6 +5,7 @@
 #include "engine/ClipBank.h"
 #include "engine/DrumVoice.h"
 #include "engine/Limiter.h"
+#include "engine/SectionClock.h"
 #include "engine/MidiQueue.h"
 #include "engine/SnapshotExchange.h"
 #include "engine/SpscQueue.h"
@@ -91,6 +92,31 @@ public:
     bool isCountingIn() const noexcept { return countingInNow.load (std::memory_order_relaxed); }
     void stop() noexcept { transportRequest.store (requestStop); }
     bool isPlaying() const noexcept { return playingNow.load(); }
+    // --- Sections (phase 12) ------------------------------------------------
+    /** Launches a section by id: it starts when the playing one reaches its end, or at the next
+        bar line. Launched while stopped, Play starts there. A newer launch replaces one waiting. */
+    void launch (std::string_view sectionId, bool atNextBar) noexcept
+    {
+        launchKey.store (sectionKey (sectionId));
+        launchNextBar.store (atNextBar);
+        launchSeq.fetch_add (1);
+    }
+    void cancelLaunch() noexcept
+    {
+        launchKey.store (0);
+        launchSeq.fetch_add (1);
+    }
+    /** At a section's end, play the next one in the song order (and stop or loop at its end). */
+    void setFollowOrder (bool on) noexcept { followOrder.store (on); }
+    /** The section playing (or about to, when stopped: where Play starts), and the one launched
+        and waiting (0: none), as sectionKey()s of their ids. */
+    std::uint64_t playingSectionKey() const noexcept { return playingKeyNow.load (std::memory_order_relaxed); }
+    std::uint64_t launchedSectionKey() const noexcept { return launchedKeyNow.load (std::memory_order_relaxed); }
+    /** The bar within the playing section, from 1; 0 when stopped or counting in. */
+    int sectionBar() const noexcept { return playingNow.load() ? sectionBarNow.load (std::memory_order_relaxed) : 0; }
+    /** The song order entry playing (0-based), or -1. */
+    int orderPosition() const noexcept { return orderPosNow.load (std::memory_order_relaxed); }
+
     /** Bar lines passed since the app started (the first bar of each play counts). */
     std::uint64_t barCount() const noexcept { return barsPassed.load(); }
     /** The bar playing now, counted from 1 at play (clip bars use the same numbers); 0 when stopped. */
@@ -157,21 +183,19 @@ private:
     void resolveClipAudio() noexcept;
     void stopClips (bool fade) noexcept;
     void scheduleSynth (const commands::Song* song, int numSamples) noexcept;
-    void triggerSynthStep (const commands::Song* song, int bar, std::int64_t stepInBar, int offset, std::int64_t at) noexcept;
-    /** The section playing now, and a song bar's place in it (1-based). */
-    int playingSection = 0;
-    const commands::Part& playingPart (const commands::Track& t) const noexcept
+    void triggerSynthStep (const commands::Song* song, const SectionPosition& at, std::int64_t stepInBar, int offset, std::int64_t atSample) noexcept;
+    /** A track's part in a section (clamped: a conformed song has one per section). */
+    static const commands::Part& partIn (const commands::Track& t, int section) noexcept
     {
-        return t.parts[static_cast<std::size_t> (std::min<int> (playingSection, static_cast<int> (t.parts.size()) - 1))];
+        return t.parts[static_cast<std::size_t> (std::clamp (section, 0, static_cast<int> (t.parts.size()) - 1))];
     }
-    int sectionBar (const commands::Song* song, int bar) const noexcept
-    {
-        if (song == nullptr || bar < 1)
-            return bar;
-        const auto& sections = song->sections;
-        const int bars = sections[static_cast<std::size_t> (std::min<int> (playingSection, static_cast<int> (sections.size()) - 1))].bars;
-        return (bar - 1) % bars + 1;
-    }
+    const commands::Part& playingPart (const commands::Track& t) const noexcept { return partIn (t, position.section); }
+    void takeLaunchRequest() noexcept;
+    PendingLaunch pendingLaunch (const commands::Song* song) const noexcept;
+    void usedLaunch (const PendingLaunch& after) noexcept;
+    void findPlayingSection (const commands::Song* song) noexcept;
+    void publishSectionState() noexcept;
+    void stopTransport() noexcept;
     void releaseSynthNotesDue (std::int64_t at, int offset) noexcept;
     void releaseSynthNotes() noexcept;
 
@@ -182,6 +206,10 @@ private:
     SnapshotExchange<commands::Song> songExchange;
     SnapshotExchange<ClipBank> bankExchange;
     std::atomic<int> transportRequest { requestNone };
+    std::atomic<std::uint64_t> launchKey { 0 }, launchSeq { 0 };
+    std::atomic<bool> launchNextBar { false }, followOrder { false };
+    std::atomic<std::uint64_t> playingKeyNow { 0 }, launchedKeyNow { 0 };
+    std::atomic<int> sectionBarNow { 0 }, orderPosNow { -1 };
     std::atomic<bool> playingNow { false };
     std::atomic<bool> countingInNow { false };
     std::atomic<bool> recording { false };
@@ -248,6 +276,12 @@ private:
     const commands::Song* mappedSong = nullptr;
     const ClipBank* mappedBank = nullptr;
     int songBar = 0;  // 1-based bar since play was pressed
+    // Sections: where we are, and the launch waiting (audio thread).
+    SectionPosition position;
+    std::uint64_t playingKey = 0;     // position.section's id key, to find it again after edits
+    std::uint64_t pendingKey = 0;     // the launched section's key, 0 if none
+    bool pendingNextBar = false;
+    std::uint64_t seenLaunchSeq = 0;
     float songGain = 0.0f, songGainTarget = 0.0f;  // the song's master volume, ramped
     float gainStep = 1.0f / 96.0f;                 // per sample: a full swing takes fadeSeconds
     std::int64_t lastStep = -1;

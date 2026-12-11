@@ -1110,9 +1110,14 @@ void MainComponent::startTake()
         }
     }
     takeTrackId = track->id;
-    takeSection = editSectionId (projected);
-    const auto& takePart = track->parts[static_cast<std::size_t> (std::max (0, projected.sectionIndex (takeSection)))];
+    // A take records into the section playing (or where Play will start).
+    const int playing = playingIndex (projected);
+    const int takeIndex = playing >= 0 ? playing : editIndex (projected);
+    takeSection = projected.sections[static_cast<std::size_t> (takeIndex)].id;
+    takeKey = sectionKey (takeSection);
+    const auto& takePart = track->parts[static_cast<std::size_t> (takeIndex)];
     take = std::make_unique<commands::NoteRecorder> (takePart.notes, takePart.bars);
+    take->setSectionBars (projected.sections[static_cast<std::size_t> (takeIndex)].bars);
     takeVersion = store.version();
     takeSawPlaying = false;
     takeLastPosition = 0.0;
@@ -1176,11 +1181,33 @@ void MainComponent::pollTake()
         const auto& part = track->parts[static_cast<std::size_t> (takeIndex)];
         if (part.notes != take->notes() || part.bars != take->bars())
             take->setPattern (part.notes, part.bars);
+        take->setSectionBars (present.sections[static_cast<std::size_t> (takeIndex)].bars);
     }
     commands::KeyStamp k;
     bool changed = false;
+    bool sectionChanged = engine.isPlaying() && engine.playingSectionKey() != takeKey;
     while (engine.popKeyStamp (k))
+    {
+        if (k.section != takeKey)
+        {
+            sectionChanged = true;  // keys played in the next section aren't this take's
+            continue;
+        }
         changed = take->add (k) || changed;
+        takeLastPosition = k.position;
+    }
+    if (sectionChanged)
+    {
+        // Another section started: the take ends there, keys still held end with it.
+        take->finish (takeLastPosition);
+        applyTake();
+        engine.setRecording (false);
+        store.endTake();
+        take.reset();
+        monitorLines.add ("Take ended: another section started");
+        syncSong();
+        return;
+    }
     if (changed)
         applyTake();
     if (engine.isPlaying())
@@ -1188,6 +1215,11 @@ void MainComponent::pollTake()
         takeSawPlaying = true;
         takeLastPosition = engine.recordPosition();
     }
+}
+
+int MainComponent::playingIndex (const commands::Song& song) const
+{
+    return findSection (song, engine.playingSectionKey());
 }
 
 void MainComponent::undo()
@@ -1232,6 +1264,8 @@ std::string MainComponent::songState()
     context.audioFiles = audioFilesInSongFolder();
     const auto projected = store.projected();
     context.editingSection = editSectionId (projected);
+    if (const int playing = playingIndex (projected); engine.isPlaying() && playing >= 0)
+        context.playingSection = projected.sections[static_cast<std::size_t> (playing)].id;
     return claude::describeSong (projected, context);
 }
 
@@ -1424,13 +1458,14 @@ void MainComponent::timerCallback()
     songLabel.setText (song, juce::dontSendNotification);
     playButton.setButtonText (engine.isPlaying() ? "Stop  (Space)" : "Play  (Space)");
     const int playhead = engine.isPlaying() && ! engine.isCountingIn() ? static_cast<int> (engine.beatInBar() * commands::stepsPerBeat) : -1;
-    int bar = engine.currentBar();
-    if (const int sectionBars = store.present().sections.front().bars; bar >= 1)
-        bar = (bar - 1) % sectionBars + 1;  // the bar within the section
+    // The playhead shows in the grid when the section shown is the one playing.
+    const int bar = engine.sectionBar();
+    const auto& present = store.present();
+    const int shownPlayhead = playingIndex (present) == editIndex (present) ? playhead : -1;
     for (auto& row : trackRows)
-        row->setPlayhead (playhead, bar);
+        row->setPlayhead (shownPlayhead, bar);
     if (noteWindow != nullptr && noteWindow->isVisible())
-        noteWindow->editor().setPlayhead (playhead < 0 || bar < 1 ? -1 : ((bar - 1) % noteTrackBars) * commands::stepsPerBar + playhead);
+        noteWindow->editor().setPlayhead (shownPlayhead < 0 || bar < 1 ? -1 : ((bar - 1) % noteTrackBars) * commands::stepsPerBar + shownPlayhead);
 
     const auto s = engine.stats();
     juce::String text;
