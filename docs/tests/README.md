@@ -15,3 +15,4 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase8-clap.md](phase8-clap.md) | Surge XT as a CLAP: latency, 30-minute run, crash recovery, PANIC from the MPK, a sound-match preset through CLAP state, switching VST3 and CLAP |
 | [phase9-synth-tracks.md](phase9-synth-tracks.md) | Synth tracks: Surge playing the example riff in time with the drums, the note editor, the mixer on the plugin, PANIC and a killed host mid-pattern |
 | [phase10-note-recording.md](phase10-note-recording.md) | Recording from the MPK keys: count-in, timing, overdub, one undo per take, the MPK's Rec button, PANIC mid-take |
+| [phase11-gig-safety.md](phase11-gig-safety.md) | Master limiter, unplugging the interface mid-song, recovery after a crash, the no-PANIC warning, staying awake |

@@ -53,6 +53,19 @@ A USB interface knocked loose, a driver hiccup, a power blip to the interface.
 4. Staying awake, the missing-PANIC check, and the second controller's mapping (once named).
 5. Manual script, plan marked built, version line "phase 11: gig safety".
 
+## As built
+
+All four parts are built as designed, with these differences:
+
+- **Quitting with unsaved changes**: the app has never asked to save on quit, so "asks as it does now" wasn't true. Instead, the autosave of unsaved changes is kept on a clean quit too, and the next start offers it: "Live DAW was closed without saving. Recover...". After a crash the wording is "didn't close properly". Saving, or undoing back to the saved song, removes the autosave, so there's nothing to offer then.
+- **A device that never opened**: if the saved interface isn't there when the app starts, the red banner shows from the start and the app keeps trying to open it. Plugging it in late picks it up, as after a dropout.
+- **The missing-PANIC warning** is a line in the Controllers panel ("WARNING: no PANIC on ..."), in the panel's text colour rather than orange. It also covers a connected controller with no mapping at all.
+- **Staying awake**: on Windows the app calls `SetThreadExecutionState` directly. JUCE's own screen-saver switch only works while the app is the front window.
+- **Releasing notes on a dropout** is a new `Engine::releaseAll()`: it stops the transport and sends all-notes-off to the plugin, without the PANIC mute, so the keys still play when the sound returns.
+- **Not built yet**: the second controller's mapping. Its make and model are still needed. Until then, the warning names it, and **Learn MIDI... > PANIC** gives it one.
+
+Code: `src/engine/Limiter.h`, `src/common/DeviceWatch.*`, `src/commands/Autosave.*`, `src/app/KeepAwake.*`, `hasPanic` in `src/controllers/Mapping.*`. Tests: `LimiterTests`, `DeviceWatchTests`, `AutosaveTests`, the PANIC test in `MappingTests`, and `releaseAll` in `SynthEngineTests`.
+
 ## Out of scope
 
 - Switching to a backup interface automatically (plan B is your choice, by hand).
