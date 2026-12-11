@@ -71,6 +71,9 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         stopClips (false);  // the master fade below silences them within this block
     }
 
+    if (allNotesOffRequested.exchange (false) && pluginSlot != nullptr)
+        pluginSlot->queueAllNotesOff();
+
     // MIDI input goes to the plugin, unless muted after a PANIC.
     const bool isMuted = muted.load();
     const bool stamping = playing && ! isMuted && recording.load();

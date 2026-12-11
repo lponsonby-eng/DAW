@@ -138,7 +138,11 @@ MainComponent::MainComponent()
 
     addAndMakeVisible (playButton);
     playButton.onClick = [this] { togglePlay(); };
+    addChildComponent (otherDeviceButton);
+    otherDeviceButton.setTooltip ("The audio interface hasn't come back: choose another output (e.g. the computer's own) to carry on");
+    otherDeviceButton.onClick = [this] { openAudioSettings(); };
     addAndMakeVisible (recordButton);
+
     recordButton.setTooltip ("Record what you play on the keys into the synth track's pattern, quantised to 16ths. "
                              "From stop: one bar of count-in first. Press again (or Stop) to end the take; one Undo takes it out.");
     recordButton.setWantsKeyboardFocus (false);
@@ -433,6 +437,12 @@ void MainComponent::sendTestNote (bool on)
 
 void MainComponent::saveAudioSettings()
 {
+    // While the interface is lost, the device manager's state is "nothing open": saving that would
+    // forget the interface we're trying to get back. Save only a working device, or a deliberate change.
+    auto* device = deviceManager.getCurrentAudioDevice();
+    const bool working = device != nullptr && device->isPlaying();
+    if (! working && audioSettingsWindow == nullptr)
+        return;
     if (auto state = deviceManager.createStateXml())
         settings->setValue ("audioDevice", state.get());
     settings->saveIfNeeded();
@@ -455,7 +465,7 @@ void MainComponent::openAudioSettings()
     options.dialogBackgroundColour = background;
     options.useNativeTitleBar = true;
     options.resizable = false;
-    options.launchAsync();
+    audioSettingsWindow = options.launchAsync();
 }
 
 // --- Plugin host --------------------------------------------------------------------------------
@@ -951,6 +961,64 @@ void MainComponent::togglePlay()
         engine.play();
 }
 
+void MainComponent::watchAudioDevice()
+{
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    if (now - deviceWatchAt < 100.0)
+        return;
+    deviceWatchAt = now;
+
+    // A device is wanted if one is saved, and the user isn't changing it right now.
+    bool saved = false;
+    if (auto xml = settings->getXmlValue ("audioDevice"))
+        saved = xml->getStringAttribute ("audioOutputDeviceName").isNotEmpty();
+    auto* device = deviceManager.getCurrentAudioDevice();
+    DeviceWatch::Input in;
+    in.nowMs = now;
+    in.deviceWanted = saved && audioSettingsWindow == nullptr;
+    in.deviceOpen = device != nullptr && device->isPlaying();
+    in.blocks = engine.stats().blocks;
+    in.driverError = audioHost.takeDriverError();
+    const auto actions = deviceWatch.update (in);
+
+    if (actions.stopTransport)
+    {
+        endTake (false);  // a recording take ends with what it has
+        engine.releaseAll();
+        monitorLines.add ("Audio interface lost: stopped, reconnecting");
+    }
+    if (actions.tryReopen)
+        reopenAudioDevice();
+
+    const auto state = deviceWatch.state();
+    otherDeviceButton.setVisible (deviceWatch.offerPlanB (now));
+    if (state != deviceStateShown || state == DeviceWatch::State::lost)
+    {
+        if (state == DeviceWatch::State::back && deviceStateShown == DeviceWatch::State::lost)
+        {
+            monitorLines.add ("Audio back after " + juce::String (deviceWatch.lastOutageMs() / 1000.0, 1) + " s");
+            refreshStatus();
+        }
+        deviceStateShown = state;
+        repaint();  // the banner
+    }
+}
+
+bool MainComponent::reopenAudioDevice()
+{
+    auto xml = settings->getXmlValue ("audioDevice");
+    if (xml == nullptr)
+        return false;
+    // The device may have left the driver's list and come back: look again first.
+    const auto typeName = xml->getStringAttribute ("deviceType");
+    for (auto* type : deviceManager.getAvailableDeviceTypes())
+        if (type->getTypeName() == typeName)
+            type->scanForDevices();
+    const auto error = deviceManager.initialise (0, 2, xml.get(), false);
+    auto* device = deviceManager.getCurrentAudioDevice();
+    return error.isEmpty() && device != nullptr && device->isPlaying();
+}
+
 void MainComponent::toggleRecord()
 {
     if (take != nullptr)
@@ -1227,6 +1295,7 @@ void MainComponent::timerCallback()
         else
             pollTake();
     }
+    watchAudioDevice();
     claudePanel->tick();
 
     if (SoundMatcher::Reply reply; soundMatcher->poll (reply))
@@ -1350,7 +1419,20 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 10: note recording",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
-    if (mutedShown)
+    if (const auto state = deviceWatch.state(); state == DeviceWatch::State::lost || state == DeviceWatch::State::back)
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        auto banner = getLocalBounds().removeFromBottom (44);
+        g.setColour (state == DeviceWatch::State::lost ? danger : juce::Colour (0xff2e8b57));
+        g.fillRect (banner);
+        g.setColour (juce::Colours::white);
+        g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
+        g.drawText (state == DeviceWatch::State::lost
+                        ? "Audio interface lost: reconnecting...  (" + juce::String (deviceWatch.lostForMs (now) / 1000.0, 0) + " s)"
+                        : "Audio back after " + juce::String (deviceWatch.lastOutageMs() / 1000.0, 1) + " s - press Play to go on",
+                    banner.withTrimmedRight (otherDeviceButton.isVisible() ? 220 : 0), juce::Justification::centred);
+    }
+    else if (mutedShown)
     {
         auto banner = getLocalBounds().removeFromBottom (44);
         g.setColour (danger);
@@ -1450,6 +1532,7 @@ void MainComponent::resized()
     addAudioButton.setBounds (bottomRow.removeFromLeft (180).reduced (0, 4));
     bottomRow.removeFromLeft (8);
     addSynthButton.setBounds (bottomRow.removeFromLeft (140).reduced (0, 4));
+    otherDeviceButton.setBounds (getLocalBounds().removeFromBottom (44).removeFromRight (220).reduced (8, 6));
     bottomRow.removeFromLeft (16);
     learnButton.setBounds (bottomRow.removeFromLeft (160).reduced (0, 4));
     trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);

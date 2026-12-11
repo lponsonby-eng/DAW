@@ -13,6 +13,7 @@ add_library(livedaw_core STATIC
     commands/SongSync.cpp
     commands/Tools.cpp
     common/BuildInfo.cpp
+    common/DeviceWatch.cpp
     common/JsonFile.cpp
     controllers/Mapping.cpp
     controllers/ControlActions.cpp
@@ -172,6 +173,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/NoteRecorderTests.cpp
         tests/RecordingEngineTests.cpp
         tests/LimiterTests.cpp
+        tests/DeviceWatchTests.cpp
         tests/SoundMatchTests.cpp
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp

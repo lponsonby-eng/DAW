@@ -121,6 +121,13 @@ public:
      * MIDI input, until unmute() is called.
      */
     void panic() noexcept { panicRequested.store (true); }
+    /** Stops the transport and sends all-notes-off to the plugin, without muting (the audio
+        interface was lost: nothing may hang when it's back). Done at the next block. */
+    void releaseAll() noexcept
+    {
+        transportRequest.store (requestStop);
+        allNotesOffRequested.store (true);
+    }
     void unmute() noexcept { muted.store (false); }
 
     bool isMuted() const noexcept { return muted.load(); }
@@ -139,6 +146,7 @@ private:
     std::atomic<float> toneHz { defaultToneHz };
     std::atomic<float> toneLevel { defaultToneLevel };
     std::atomic<bool> panicRequested { false };
+    std::atomic<bool> allNotesOffRequested { false };
     std::atomic<bool> muted { false };
 
     void transportSample (const commands::Song*& song) noexcept;

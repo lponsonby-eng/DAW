@@ -4,6 +4,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "app/AudioHost.h"
+#include "common/DeviceWatch.h"
 #include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
 #include "app/NoteEditor.h"
@@ -145,6 +146,14 @@ private:
     juce::TextButton addAudioButton { "Add audio track..." };
     juce::TextButton addSynthButton { "Add synth track" };
     juce::TextButton recordButton { "Record  (R)" };
+    // The audio interface dropping out (phase 11).
+    DeviceWatch deviceWatch;
+    double deviceWatchAt = 0.0;
+    DeviceWatch::State deviceStateShown = DeviceWatch::State::idle;
+    juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;
+    juce::TextButton otherDeviceButton { "Use another device..." };
+    void watchAudioDevice();
+    bool reopenAudioDevice();
     std::unique_ptr<commands::NoteRecorder> take;  // while recording
     std::string takeTrackId;
     bool takeSawPlaying = false;

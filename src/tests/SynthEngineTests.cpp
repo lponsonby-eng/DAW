@@ -282,6 +282,33 @@ TEST_CASE ("the plugin's audio goes through the synth track's mixer", "[engine][
     }
 }
 
+TEST_CASE ("releaseAll stops, sends all-notes-off, and leaves the keys working", "[engine][synth]")
+{
+    // What the app does when the audio interface is lost: nothing may hang when it's back.
+    SynthRig rig;
+    rig.publishNow (songWith ({ synth ({ note (0, 40, 16) }) }));
+    rig.engine.play();
+    rig.runUntil (2 * rig.blockSize);
+    const std::uint8_t held[] = { 0x90, 60, 100 };  // a live key, still down
+    rig.engine.pushMidi (held, 3);
+    rig.runUntil (4 * rig.blockSize);
+
+    rig.engine.releaseAll();
+    rig.runUntil (rig.played + 2 * rig.blockSize);
+    CHECK_FALSE (rig.engine.isPlaying());
+    CHECK_FALSE (rig.engine.isMuted());
+    int allOff = 0;
+    for (const auto& e : rig.plugin.events)
+        allOff += (e.status & 0xf0) == 0xb0 && e.key == 123 ? 1 : 0;
+    CHECK (allOff >= 1);
+
+    // Not a PANIC: the keys still play.
+    const auto onsBefore = rig.plugin.notes (0x90).size();
+    rig.engine.pushMidi (held, 3);
+    rig.runUntil (rig.played + 2 * rig.blockSize);
+    CHECK (rig.plugin.notes (0x90).size() == onsBefore + 1);
+}
+
 TEST_CASE ("live keys still reach the plugin on their own channel", "[engine][synth]")
 {
     SynthRig rig;

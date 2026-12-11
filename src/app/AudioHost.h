@@ -4,6 +4,8 @@
 
 #include "engine/Engine.h"
 
+#include <atomic>
+
 namespace livedaw
 {
 /** Connects the engine to the audio device. Its callbacks run on the audio thread. */
@@ -26,7 +28,12 @@ public:
 
     void audioDeviceStopped() override {}
 
+    /** The driver reported an error (any thread); the device watch reads it, once. */
+    void audioDeviceError (const juce::String&) override { driverError.store (true); }
+    bool takeDriverError() noexcept { return driverError.exchange (false); }
+
 private:
+    std::atomic<bool> driverError { false };
     Engine& engine;
 };
 }
