@@ -1,10 +1,17 @@
 {
   "format": "livedaw-song",
-  "version": 2,
-  "title": "Example: four on the floor",
+  "version": 3,
+  "title": "Example: intro, verse, chorus",
   "bpm": 124,
   "metronome": false,
   "masterVolume": 0.8,
+  "sections": [
+    { "id": "intro", "name": "Intro", "bars": 4 },
+    { "id": "verse", "name": "Verse", "bars": 8 },
+    { "id": "chorus", "name": "Chorus", "bars": 8 }
+  ],
+  "order": ["intro", "verse", "chorus", "verse", "chorus"],
+  "orderLoops": false,
   "tracks": [
     {
       "id": "kick",
@@ -15,7 +22,17 @@
       "pan": 0,
       "mute": false,
       "solo": false,
-      "steps": [1, 5, 9, 13]
+      "parts": {
+        "intro": {
+          "steps": [1, 5, 9, 13]
+        },
+        "verse": {
+          "steps": [1, 5, 9, 13]
+        },
+        "chorus": {
+          "steps": [1, 5, 9, 13]
+        }
+      }
     },
     {
       "id": "clap",
@@ -26,7 +43,15 @@
       "pan": 0.1,
       "mute": false,
       "solo": false,
-      "steps": [5, 13]
+      "parts": {
+        "verse": {
+          "steps": [5, 13]
+        },
+        "chorus": {
+          "bars": 2,
+          "steps": [5, 13, 21, 29, 32]
+        }
+      }
     },
     {
       "id": "open-hat",
@@ -37,7 +62,17 @@
       "pan": -0.3,
       "mute": false,
       "solo": false,
-      "steps": [3, 7, 11, 15]
+      "parts": {
+        "intro": {
+          "steps": [3, 7, 11, 15]
+        },
+        "verse": {
+          "steps": [3, 7, 11, 15]
+        },
+        "chorus": {
+          "steps": [3, 7, 11, 15]
+        }
+      }
     },
     {
       "id": "hat-16ths",
@@ -48,7 +83,11 @@
       "pan": 0.35,
       "mute": false,
       "solo": false,
-      "steps": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+      "parts": {
+        "chorus": {
+          "steps": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        }
+      }
     },
     {
       "id": "bass",
@@ -58,9 +97,18 @@
       "pan": 0,
       "mute": false,
       "solo": false,
-      "clips": [
-        { "file": "audio/bass-loop.wav", "bar": 1, "loopBars": 1 }
-      ]
+      "parts": {
+        "verse": {
+          "clips": [
+            { "file": "audio/bass-loop.wav", "bar": 1, "loopBars": 1 }
+          ]
+        },
+        "chorus": {
+          "clips": [
+            { "file": "audio/bass-loop.wav", "bar": 1, "loopBars": 1 }
+          ]
+        }
+      }
     },
     {
       "id": "synth",
@@ -70,21 +118,42 @@
       "pan": 0,
       "mute": false,
       "solo": false,
-      "bars": 2,
-      "notes": [
-        { "step": 1, "key": "A2", "length": 2, "velocity": 110 },
-        { "step": 4, "key": "A2", "length": 1, "velocity": 80 },
-        { "step": 6, "key": "C3", "length": 1, "velocity": 90 },
-        { "step": 9, "key": "E3", "length": 2, "velocity": 100 },
-        { "step": 12, "key": "D3", "length": 1, "velocity": 80 },
-        { "step": 14, "key": "C3", "length": 2, "velocity": 90 },
-        { "step": 17, "key": "A2", "length": 2, "velocity": 110 },
-        { "step": 20, "key": "A2", "length": 1, "velocity": 80 },
-        { "step": 22, "key": "G2", "length": 1, "velocity": 90 },
-        { "step": 25, "key": "E2", "length": 2, "velocity": 100 },
-        { "step": 28, "key": "G2", "length": 1, "velocity": 80 },
-        { "step": 30, "key": "B2", "length": 2, "velocity": 90 }
-      ]
+      "parts": {
+        "intro": {
+          "bars": 2,
+          "notes": [
+            { "step": 1, "key": "A2", "length": 2, "velocity": 110 },
+            { "step": 4, "key": "A2", "length": 1, "velocity": 80 },
+            { "step": 6, "key": "C3", "length": 1, "velocity": 90 },
+            { "step": 9, "key": "E3", "length": 2, "velocity": 100 },
+            { "step": 12, "key": "D3", "length": 1, "velocity": 80 },
+            { "step": 14, "key": "C3", "length": 2, "velocity": 90 },
+            { "step": 17, "key": "A2", "length": 2, "velocity": 110 },
+            { "step": 20, "key": "A2", "length": 1, "velocity": 80 },
+            { "step": 22, "key": "G2", "length": 1, "velocity": 90 },
+            { "step": 25, "key": "E2", "length": 2, "velocity": 100 },
+            { "step": 28, "key": "G2", "length": 1, "velocity": 80 },
+            { "step": 30, "key": "B2", "length": 2, "velocity": 90 }
+          ]
+        },
+        "chorus": {
+          "bars": 2,
+          "notes": [
+            { "step": 1, "key": "A2", "length": 2, "velocity": 110 },
+            { "step": 4, "key": "A2", "length": 1, "velocity": 80 },
+            { "step": 6, "key": "C3", "length": 1, "velocity": 90 },
+            { "step": 9, "key": "E3", "length": 2, "velocity": 100 },
+            { "step": 12, "key": "D3", "length": 1, "velocity": 80 },
+            { "step": 14, "key": "C3", "length": 2, "velocity": 90 },
+            { "step": 17, "key": "A2", "length": 2, "velocity": 110 },
+            { "step": 20, "key": "A2", "length": 1, "velocity": 80 },
+            { "step": 22, "key": "G2", "length": 1, "velocity": 90 },
+            { "step": 25, "key": "E2", "length": 2, "velocity": 100 },
+            { "step": 28, "key": "G2", "length": 1, "velocity": 80 },
+            { "step": 30, "key": "B2", "length": 2, "velocity": 90 }
+          ]
+        }
+      }
     }
   ]
 }

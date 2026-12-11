@@ -115,10 +115,12 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Tests: the pure NoteRecorder, takes in the command store, engine stamps and count-in, the real-time harness, the controller action; manual script with the MPK on Windows.
 
 **Phase 11: gig safety** — built, except the second controller's mapping (waiting for its model); design `docs/phase11-gig-safety.md`; manual script `docs/tests/phase11-gig-safety.md` to run
-
-**Phase 12: song sections** — designed, waiting for the go-ahead; design `docs/phase12-song-sections.md`
 - An always-on master limiter (-1 dBFS, no added latency) and a guard against bad numbers from plugins; recovery when the audio interface drops out; autosave and crash recovery; PANIC on the second controller and a warning for any controller without PANIC; Windows kept awake.
 - Tests: limiter and guard (with the real-time harness), the device watch with a fake clock, autosave and recovery, controller checks; manual script on Windows.
+
+**Phase 12: song sections** — built; design `docs/phase12-song-sections.md`; manual script `docs/tests/phase12-song-sections.md` to run
+- Up to 16 sections (1–16 bars), each with its own drum steps (1, 2 or 4 bars), synth notes and clips; launched live from the screen, keys 1–9 or MPK pads, at the section's end or the next bar; an optional song order to follow; edited by hand and by Claude with undo. Old songs open as one section and save in the old format.
+- Tests: the model, file format and migration, section commands and tools, the pure section clock, engine launch timing at several block sizes, the real-time harness, controller actions; manual script on Windows.
 
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.
 

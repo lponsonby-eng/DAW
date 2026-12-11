@@ -28,7 +28,9 @@ LearnResult learn (const Mapping& mapping, ControlKind kind, int channel, int nu
     b.number = number;
     b.channel = kind == ControlKind::mmc || kind == ControlKind::realtime ? 0 : std::clamp (channel, 1, 16);
     b.action = action;
-    b.track = isTrackAction (action) ? std::clamp (track, 1, maxTrackNumber) : 0;
+    b.track = isTrackAction (action)     ? std::clamp (track, 1, maxTrackNumber)
+            : isSectionAction (action) ? std::clamp (track, 1, maxSectionNumber)
+                                       : 0;
 
     if (isKnob (action) && kind != ControlKind::cc)
     {

@@ -53,7 +53,7 @@ std::string errorFor (const std::string& text)
 
 TEST_CASE ("songs saved before sections open as one section, and save back unchanged", "[sections][songfile]")
 {
-    const auto file = fs::path (LIVEDAW_SONGS_DIR) / "example.json";
+    const auto file = fs::path (LIVEDAW_SONGS_DIR) / "one-loop.json";
     const auto loaded = loadSongFile (file);
     INFO (loaded.error);
     REQUIRE (loaded.song.has_value());

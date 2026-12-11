@@ -3,7 +3,7 @@
 Checks sound match (`docs/phase7-sound-match.md`) end to end: an audio clip goes to the analysis sidecar, the closest Surge XT factory presets come back, choosing one switches Surge XT at the next bar line, and one Undo switches it back. Also: a crashed host keeps the sound, the song file keeps the preset, and failures say what's wrong. **No API calls**: matching runs locally.
 
 **Needs:**
-- a build from `docs/tests/phase0-skeleton.md` steps 1–3, the ASIO interface at 128 samples, and `songs/example.json`;
+- a build from `docs/tests/phase0-skeleton.md` steps 1–3, the ASIO interface at 128 samples, and `songs/one-loop.json`;
 - **Surge XT** installed (its VST3, and its factory patches in `C:\ProgramData\Surge XT\patches_factory`);
 - **Python 3.11 with the analysis requirements** (numpy, librosa; not surgepy, which is only for building the library):
 
@@ -26,7 +26,7 @@ The test clip is `analysis\examples\bass-3-a2.wav`: Surge XT's **Bass 3** played
 | 3 | **Match a sound...** → `analysis\examples\bass-3-a2.wav`. | Within a few seconds (the first match starts the sidecar): a menu headed "bass-3-a2.wav: 1.2 s from 0:00.2, sounding A2". **Bass 3 · Basses** is first, around 85 %, well ahead of the rest (around 30 %). Note the scores: ______ | |
 | 4 | With the song stopped, choose **Bass 3**. Play some keys. | Within a moment, "Synth preset: Bass 3". **The keys play Bass 3**, not Init Saw. (If the status says "couldn't load", write down the message: the `.fxp` → VST3 state route is the one part I couldn't test.) | |
 | 5 | **Undo**. Play keys. | "Synth preset: none (the plugin's own sound)", and Surge plays Init Saw again. **Redo**: Bass 3 again. | |
-| 6 | Open `songs/example.json`. Tick **Edits wait for the next bar**. Press **Play**. Click the bass loop's clip chip → **Find a matching synth sound**. | A menu headed "bass-loop.wav: 0.5 s from 0:00.7, sounding A1". The scores are low, around 10 %: the loop is a synthesised saw, not a Surge preset. | |
+| 6 | Open `songs/one-loop.json`. Tick **Edits wait for the next bar**. Press **Play**. Click the bass loop's clip chip → **Find a matching synth sound**. | A menu headed "bass-loop.wav: 0.5 s from 0:00.7, sounding A1". The scores are low, around 10 %: the loop is a synthesised saw, not a Surge preset. | |
 | 7 | Hold a key. Choose any preset from the menu (not the one ticked). | "Waiting for the next bar" lists "Synth: …". The sound changes **on the next downbeat**, not before. | |
 | 8 | **Undo** (still playing). | The synth goes back to its previous sound. One Undo. | |
 | 9 | Choose a preset again and let it land. Press **Kill host (test)**. When the host is back, hold a key. | The host restarts (restarts: 1) and plays **the same preset**, not Init Saw. | |

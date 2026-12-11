@@ -31,11 +31,11 @@ Expect **All tests passed**.
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
 | 1 | Start `Live DAW.exe`. | The version line says "phase 11: gig safety". The status panel has a line "Limiter (-1 dBFS): idle". | |
-| 2 | Open `songs/example.json` and press **Play**. | It sounds as before. The limiter line stays "idle", or shows only a dB or two on the loudest hits. | |
+| 2 | Open `songs/one-loop.json` and press **Play**. | It sounds as before. The limiter line stays "idle", or shows only a dB or two on the loudest hits. | |
 | 3 | Stop. Set **Tone level** to 0 dB and click **Test tone**. | The tone plays, a little quieter than full scale, and the limiter line says about "-1.0 dB now". Turn the tone off: the line goes back to "idle" within a second. | |
 | 4 | Load Surge XT, pick a loud patch (e.g. a saw lead), and play a big chord on the MPK keys, hard, with the synth track's volume up. | No harsh clipping: it gets louder up to a point, then stops getting louder. The limiter line shows how much it took off, and "most" remembers the biggest. | |
 | 5 | Close the app and start it again. | No "Recover" question: the last quit was clean and nothing was unsaved. | |
-| 6 | Open the example song and press **Play**. While it plays, **unplug the audio interface's USB cable**. | Within about half a second, a red banner: "Audio interface lost: reconnecting... (N s)", counting. The song is stopped (Play shows as stopped). The app doesn't freeze or crash. | |
+| 6 | Open `songs/one-loop.json` and press **Play**. While it plays, **unplug the audio interface's USB cable**. | Within about half a second, a red banner: "Audio interface lost: reconnecting... (N s)", counting. The song is stopped (Play shows as stopped). The app doesn't freeze or crash. | |
 | 7 | Wait more than 10 seconds. | A **Use another device...** button appears on the left of the banner. Don't click it yet. | |
 | 8 | Plug the interface back in. | Within a few seconds the banner turns green: "Audio back after N s - press Play to go on". The song does **not** start by itself. | |
 | 9 | Press **Play**. | It plays normally, with no hanging note from before the unplug. After 5 s the green banner goes. | |

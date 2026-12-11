@@ -78,6 +78,20 @@ Goal: a song becomes more than one loop. You build **sections** (intro, verse, c
 4. The app: section strip, launching, Alt-click editing, the section menu, drum bar buttons.
 5. The song order window; controller actions and the MPK pads; the example song gets an intro, verse and chorus; the manual script and version line "phase 12: song sections".
 
+## As built
+
+Built as designed, with these differences:
+
+- **MPK pads:** the second pad bank already solos tracks 1–8, so section launching uses the pads in **Prog Change** mode instead: program changes 0–15 (bank A, then bank B) launch sections 1–16. The MPK's forward (>>) button is "next section". The drum mute and solo pads are unchanged.
+- **Play-once clips** play once each time their section is launched, rather than on every pass of a section that loops. A stem in a 4-bar section would otherwise restart every 4 bars.
+- **A section grows to fit its parts:** its length is at least its longest drum or synth pattern and covers every clip, so a part can never be cut off by the section's end. Shrinking a section trims parts to fit.
+- **Recording:** a take records into the section playing, and ends by itself when another section starts.
+- **Controls:** "Switch at section end / next bar", "Follow song order" and "Order..." sit on a row under the section strip, with the Bar 1–4 buttons that choose which bar of 2- and 4-bar drum patterns the grid shows. A drum track's pattern length is set by right-clicking its name.
+- **"Next section"** launches the section to the right of the one playing (or waiting to start), wrapping round; it doesn't follow the song order.
+- **Example songs:** `songs/example.json` now has an Intro (4 bars), Verse (8) and Chorus (8, with a snare fill in a 2-bar pattern) and the order Intro, Verse, Chorus, Verse, Chorus. The old single-loop example is kept as `songs/one-loop.json`, which the earlier manual scripts now use.
+
+Code: `src/engine/SectionClock.*`, sections in `src/commands/Song.*`, `SongFile.cpp` and `Tools.cpp`, `src/app/SectionStrip.*`, `src/app/SongOrder.*`. Tests: `SectionTests`, section cases in `SynthEngineTests`, `ClipTests`, `MappingTests` and `ControlActionsTests`.
+
 ## Out of scope
 
 - A linear timeline (an arrangement view with clips laid out over the whole song). Sections and the song order cover a live set, and a timeline is a large UI of its own.

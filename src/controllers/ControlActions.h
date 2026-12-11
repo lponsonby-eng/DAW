@@ -12,12 +12,13 @@ namespace livedaw::controllers
 /** What one controller event comes to on the message thread. */
 struct ActionResult
 {
-    enum class Kind { none, edit, undo, redo, cancelQueued, record };
+    enum class Kind { none, edit, undo, redo, cancelQueued, record, launchSection };
     Kind kind = Kind::none;
     std::optional<commands::Command> command;  // edit
     std::string label;                         // edit: its name in the undo history
     std::optional<std::string> coalesceKey;    // edit: knob turns coalesce into one undo step
     std::string note;                          // for the MIDI monitor: what happened
+    int section = -1;                          // launchSection: 0-based index, or -1 for the next section
 };
 
 /**

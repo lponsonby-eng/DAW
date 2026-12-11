@@ -16,3 +16,6 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase9-synth-tracks.md](phase9-synth-tracks.md) | Synth tracks: Surge playing the example riff in time with the drums, the note editor, the mixer on the plugin, PANIC and a killed host mid-pattern |
 | [phase10-note-recording.md](phase10-note-recording.md) | Recording from the MPK keys: count-in, timing, overdub, one undo per take, the MPK's Rec button, PANIC mid-take |
 | [phase11-gig-safety.md](phase11-gig-safety.md) | Master limiter, unplugging the interface mid-song, recovery after a crash, the no-PANIC warning, staying awake |
+| [phase12-song-sections.md](phase12-song-sections.md) | Song sections: launching on the beat from the screen, keys and MPK pads, editing ahead, longer drum patterns, the song order, old songs |
+
+Scripts for phases 4–11 use `songs/one-loop.json`, the single-loop example from before sections; `songs/example.json` now has an intro, verse and chorus.

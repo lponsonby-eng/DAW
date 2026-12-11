@@ -13,7 +13,7 @@ using json::Json;
 
 namespace
 {
-    constexpr std::array<std::pair<Action, std::string_view>, 15> actionNames { {
+    constexpr std::array<std::pair<Action, std::string_view>, 17> actionNames { {
         { Action::panic, "panic" },
         { Action::play, "play" },
         { Action::stop, "stop" },
@@ -29,6 +29,8 @@ namespace
         { Action::trackPan, "track-pan" },
         { Action::masterVolume, "master-volume" },
         { Action::tempo, "tempo" },
+        { Action::launchSection, "launch-section" },
+        { Action::nextSection, "next-section" },
     } };
 
     constexpr std::array<std::pair<Mmc, std::string_view>, 6> mmcNames { {
@@ -106,8 +108,8 @@ namespace
         if (! j.is_object())
             fail (where, "must be an object");
         for (const auto& [key, value] : j.items())
-            if (! valueOf (kindKeys, key) && key != "channel" && key != "action" && key != "track" && key != "knob" && key != "doubleTap")
-                fail (where, "has an unknown key \"" + key + "\" (known keys: note, cc, program, mmc, realtime, channel, action, track, knob, doubleTap)");
+            if (! valueOf (kindKeys, key) && key != "channel" && key != "action" && key != "track" && key != "section" && key != "knob" && key != "doubleTap")
+                fail (where, "has an unknown key \"" + key + "\" (known keys: note, cc, program, mmc, realtime, channel, action, track, section, knob, doubleTap)");
 
         Binding b;
         int kinds = 0;
@@ -164,6 +166,16 @@ namespace
         {
             fail (path (where, "track"), "doesn't apply to " + std::string (toString (b.action)));
         }
+        if (isSectionAction (b.action))
+        {
+            if (! j.contains ("section"))
+                fail (path (where, "section"), "is missing: launch-section needs a section number (1 is the leftmost section)");
+            b.track = readInt (j, where, "section", 1, maxSectionNumber);
+        }
+        else if (j.contains ("section"))
+        {
+            fail (path (where, "section"), "doesn't apply to " + std::string (toString (b.action)));
+        }
 
         if (isKnob (b.action))
         {
@@ -186,7 +198,7 @@ namespace
             if (j.contains ("doubleTap"))
             {
                 const auto tap = actionFromString (j["doubleTap"].is_string() ? j["doubleTap"].get<std::string>() : std::string());
-                if (! tap || isKnob (*tap) || isTrackAction (*tap))
+                if (! tap || isKnob (*tap) || isTrackAction (*tap) || isSectionAction (*tap))
                     fail (path (where, "doubleTap"), "must be a button action that needs no track: panic, play, stop, play-stop, undo, redo, cancel-queued or metronome");
                 b.doubleTap = *tap;
             }
@@ -261,6 +273,8 @@ bool isTrackAction (Action a) noexcept
     return a == Action::trackMute || a == Action::trackSolo || a == Action::trackVolume || a == Action::trackPan;
 }
 
+bool isSectionAction (Action a) noexcept { return a == Action::launchSection; }
+
 std::string_view toString (Action a) noexcept { return nameOf (actionNames, a); }
 
 std::optional<Action> actionFromString (std::string_view s) noexcept { return valueOf (actionNames, s); }
@@ -293,6 +307,8 @@ std::string mappingToJson (const Mapping& m)
         o["action"] = toString (b.action);
         if (isTrackAction (b.action))
             o["track"] = b.track;
+        if (isSectionAction (b.action))
+            o["section"] = b.track;
         if (isKnob (b.action))
             o["knob"] = nameOf (knobNames, b.knob);
         if (b.doubleTap)

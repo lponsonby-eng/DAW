@@ -37,15 +37,15 @@ std::string withTrack (const std::string& track)
 }
 }
 
-TEST_CASE ("the example song round-trips byte for byte", "[songfile]")
+TEST_CASE ("the one-loop song (saved before sections) round-trips byte for byte", "[songfile]")
 {
-    const fs::path example = fs::path (LIVEDAW_SONGS_DIR) / "example.json";
+    const fs::path example = fs::path (LIVEDAW_SONGS_DIR) / "one-loop.json";
     const auto text = readText (example);
     REQUIRE_FALSE (text.empty());
     const auto loaded = songFromJson (text);
     INFO (loaded.error);
     REQUIRE (loaded.song.has_value());
-    CHECK (loaded.song->title == "Example: four on the floor");
+    CHECK (loaded.song->title == "One loop: four on the floor");
     CHECK (loaded.song->bpm == 124);
     REQUIRE (loaded.song->tracks.size() == 6);
     CHECK (loaded.song->tracks[0].volume == 0.9f);
@@ -58,6 +58,23 @@ TEST_CASE ("the example song round-trips byte for byte", "[songfile]")
     REQUIRE (synth.parts[0].notes.size() == 12);
     CHECK (synth.parts[0].notes[0] == Note { 0, 45, 2, 110 });  // A2 on step 1
     CHECK (songToJson (*loaded.song) == text);
+}
+
+TEST_CASE ("the example song has an intro, verse and chorus, and round-trips byte for byte", "[songfile][sections]")
+{
+    const auto text = readText (fs::path (LIVEDAW_SONGS_DIR) / "example.json");
+    const auto loaded = songFromJson (text);
+    INFO (loaded.error);
+    REQUIRE (loaded.song.has_value());
+    const auto& song = *loaded.song;
+    REQUIRE (song.sections.size() == 3);
+    CHECK (song.sections[0].name == "Intro");
+    CHECK (song.sections[1].bars == 8);
+    CHECK (song.order == std::vector<std::string> { "intro", "verse", "chorus", "verse", "chorus" });
+    CHECK (song.tracks[1].parts[2].bars == 2);         // the chorus snare has a fill in its second bar
+    CHECK (song.tracks[4].parts[0].clips.empty());     // no bass in the intro
+    CHECK (song.tracks[5].parts[0].notes.size() == 12);  // the synth riff plays in the intro
+    CHECK (songToJson (song) == text);
 }
 
 TEST_CASE ("any song survives save and load unchanged", "[songfile]")

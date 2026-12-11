@@ -124,3 +124,23 @@ TEST_CASE ("buttons: mute and solo toggle, the rest pass through", "[actions]")
     const auto panic = actions.apply (press (Action::panic), song);
     CHECK ((panic.kind == Kind::none && panic.note == "PANIC"));  // done already, on the MIDI thread
 }
+
+TEST_CASE ("section buttons launch a section by number, or the next one", "[actions][sections]")
+{
+    Song song = defaultSong();
+    song = commands::apply (song, AddSection { { "chorus", "Chorus", 4 }, {} });
+    ControlActions actions;
+
+    auto r = actions.apply (press (Action::launchSection, 2), song);
+    CHECK (r.kind == Kind::launchSection);
+    CHECK (r.section == 1);
+    CHECK_THAT (r.note, ContainsSubstring ("Chorus"));
+
+    r = actions.apply (press (Action::launchSection, 3), song);  // no third section
+    CHECK (r.kind == Kind::none);
+    CHECK_THAT (r.note, ContainsSubstring ("no section 3"));
+
+    r = actions.apply (press (Action::nextSection), song);
+    CHECK (r.kind == Kind::launchSection);
+    CHECK (r.section == -1);
+}

@@ -36,6 +36,23 @@
     { "note": 48, "channel": 10, "action": "track-solo", "track": 5 },
     { "note": 49, "channel": 10, "action": "track-solo", "track": 6 },
     { "note": 50, "channel": 10, "action": "track-solo", "track": 7 },
-    { "note": 51, "channel": 10, "action": "track-solo", "track": 8 }
+    { "note": 51, "channel": 10, "action": "track-solo", "track": 8 },
+    { "mmc": "forward", "action": "next-section" },
+    { "program": 0, "action": "launch-section", "section": 1 },
+    { "program": 1, "action": "launch-section", "section": 2 },
+    { "program": 2, "action": "launch-section", "section": 3 },
+    { "program": 3, "action": "launch-section", "section": 4 },
+    { "program": 4, "action": "launch-section", "section": 5 },
+    { "program": 5, "action": "launch-section", "section": 6 },
+    { "program": 6, "action": "launch-section", "section": 7 },
+    { "program": 7, "action": "launch-section", "section": 8 },
+    { "program": 8, "action": "launch-section", "section": 9 },
+    { "program": 9, "action": "launch-section", "section": 10 },
+    { "program": 10, "action": "launch-section", "section": 11 },
+    { "program": 11, "action": "launch-section", "section": 12 },
+    { "program": 12, "action": "launch-section", "section": 13 },
+    { "program": 13, "action": "launch-section", "section": 14 },
+    { "program": 14, "action": "launch-section", "section": 15 },
+    { "program": 15, "action": "launch-section", "section": 16 }
   ]
 }

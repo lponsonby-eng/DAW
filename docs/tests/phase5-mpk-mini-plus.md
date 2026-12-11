@@ -2,7 +2,7 @@
 
 Checks the MPK mini Plus mapping (`controllers/akai-mpk-mini-plus.json`) on the real device, PANIC from the controller (including with the UI frozen), and that the keys still play the plugin. Design: `docs/phase5-controllers.md`.
 
-**Needs:** a build from `docs/tests/phase0-skeleton.md` steps 1–3, the ASIO interface at 128 samples, the MPK mini Plus on USB, and `songs/example.json`.
+**Needs:** a build from `docs/tests/phase0-skeleton.md` steps 1–3, the ASIO interface at 128 samples, the MPK mini Plus on USB, and `songs/one-loop.json`.
 
 ## Part 1: what the device sends (fills in the mapping)
 

@@ -178,6 +178,8 @@ void conform (Song& song)
         song.sections[i].bars = std::clamp (std::max (song.sections[i].bars, need), 1, maxSectionBars);
     }
     std::erase_if (song.order, [&song] (const std::string& id) { return song.sectionIndex (id) < 0; });
+    if (song.order.size() > static_cast<std::size_t> (maxOrderLength))
+        song.order.resize (static_cast<std::size_t> (maxOrderLength));
 }
 
 int legacySectionBars (const Song& song)

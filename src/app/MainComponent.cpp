@@ -216,6 +216,26 @@ MainComponent::MainComponent()
     switchAtBox.setTooltip ("When a launched section starts: when the playing one reaches its end (so phrases aren't cut), or at the next bar line");
     switchAtBox.onChange = [this] { settings->setValue ("switchAtNextBar", switchAtBox.getSelectedId() == 2); };
     switchAtBox.setWantsKeyboardFocus (false);
+    addAndMakeVisible (followToggle);
+    followToggle.setToggleState (settings->getBoolValue ("followOrder", false), juce::dontSendNotification);
+    engine.setFollowOrder (followToggle.getToggleState());
+    followToggle.setTooltip ("Play the sections in the song order (Order...) instead of looping the one playing");
+    followToggle.setWantsKeyboardFocus (false);
+    followToggle.onClick = [this] {
+        engine.setFollowOrder (followToggle.getToggleState());
+        settings->setValue ("followOrder", followToggle.getToggleState());
+    };
+    addAndMakeVisible (orderButton);
+    orderButton.setTooltip ("Edit the song order: the sections the song plays through with \"Follow song order\" ticked");
+    orderButton.setWantsKeyboardFocus (false);
+    orderButton.onClick = [this] {
+        if (orderWindow == nullptr)
+            orderWindow = std::make_unique<SongOrderWindow> (
+                [this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) { edit (c, label, key); });
+        orderWindow->editor().show (store.projected(), engine.isPlaying() && followToggle.getToggleState() ? engine.orderPosition() : -1);
+        orderWindow->setVisible (true);
+        orderWindow->toFront (true);
+    };
     addAndMakeVisible (barViewLabel);
     barViewLabel.setText ("Bar", juce::dontSendNotification);
     barViewLabel.setColour (juce::Label::textColourId, juce::Colours::white);
@@ -397,10 +417,21 @@ void MainComponent::showLearnMenu()
     item ("Cancel queued", Action::cancelQueued);
     item ("Metronome", Action::metronome);
     item ("Record", Action::record);
+    item ("Next section", Action::nextSection);
     item ("Tempo (knob)", Action::tempo);
     item ("Master volume (knob)", Action::masterVolume);
     menu.addSeparator();
     const auto song = store.projected();
+    {
+        juce::PopupMenu sections;
+        for (std::size_t i = 0; i < song.sections.size() && i < static_cast<std::size_t> (controllers::maxSectionNumber); ++i)
+        {
+            const int number = static_cast<int> (i) + 1;
+            const auto text = "Launch section " + juce::String (number) + " (" + juce::String (song.sections[i].name) + ")";
+            sections.addItem (text, [this, number, text] { startLearning (Action::launchSection, number, text.toLowerCase()); });
+        }
+        menu.addSubMenu ("Sections", sections);
+    }
     for (std::size_t i = 0; i < song.tracks.size() && i < static_cast<std::size_t> (controllers::maxTrackNumber); ++i)
     {
         juce::PopupMenu sub;
@@ -455,6 +486,15 @@ void MainComponent::handleControl (const ControllerHub::Event& ev)
             case controllers::ActionResult::Kind::redo:         redo(); break;
             case controllers::ActionResult::Kind::cancelQueued: store.cancelLastPending(); syncSong(); break;
             case controllers::ActionResult::Kind::record:       toggleRecord(); break;
+            case controllers::ActionResult::Kind::launchSection:
+                if (r.section < 0)
+                    launchNextSection();
+                else
+                {
+                    launchSection (r.section);
+                    showSection (r.section);
+                }
+                break;
             case controllers::ActionResult::Kind::none:         break;
         }
         line << juce::String (r.note);
@@ -1271,6 +1311,18 @@ void MainComponent::launchSection (int index)
     monitorLines.add ("Launch " + juce::String (sec.name) + (engine.isPlaying() ? (nextBar ? " at the next bar" : " at the section end") : " (Play starts there)"));
 }
 
+void MainComponent::launchNextSection()
+{
+    // The section after the one launched (if one is waiting) or playing, wrapping.
+    const auto song = store.projected();
+    int from = findSection (song, engine.launchedSectionKey());
+    if (from < 0)
+        from = playingIndex (song);
+    const int next = (std::max (from, -1) + 1) % static_cast<int> (song.sections.size());
+    launchSection (next);
+    showSection (next);
+}
+
 void MainComponent::showSection (int index)
 {
     const auto song = store.projected();
@@ -1291,6 +1343,8 @@ void MainComponent::refreshSectionStrip()
     s.isPlaying = engine.isPlaying();
     s.bar = engine.sectionBar();
     sectionStrip.show (s);
+    if (orderWindow != nullptr && orderWindow->isVisible())
+        orderWindow->editor().show (song, s.isPlaying && followToggle.getToggleState() ? engine.orderPosition() : -1);
 }
 
 void MainComponent::setViewBar (int bar)
@@ -1687,7 +1741,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 11: gig safety",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 12: song sections",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     g.setColour (panel);
@@ -1800,11 +1854,14 @@ void MainComponent::resized()
     area.removeFromBottom (52);
     {
         auto sectionsRow = area.removeFromTop (40);
-        auto rightSide = sectionsRow.removeFromRight (190 + 4 * 30 + 40);
-        switchAtBox.setBounds (rightSide.removeFromLeft (190).reduced (4, 6));
-        barViewLabel.setBounds (rightSide.removeFromLeft (36));
-        for (auto& b : barViewButtons)
-            b.setBounds (rightSide.removeFromLeft (30).reduced (1, 7));
+        auto controls = area.removeFromTop (30);
+        switchAtBox.setBounds (controls.removeFromLeft (190).reduced (0, 3));
+        controls.removeFromLeft (8);
+        followToggle.setBounds (controls.removeFromLeft (150).reduced (0, 3));
+        orderButton.setBounds (controls.removeFromLeft (80).reduced (0, 3));
+        for (auto it = barViewButtons.rbegin(); it != barViewButtons.rend(); ++it)
+            it->setBounds (controls.removeFromRight (30).reduced (1, 3));
+        barViewLabel.setBounds (controls.removeFromRight (40));
         sectionStrip.setBounds (sectionsRow.reduced (0, 2));
         area.removeFromTop (6);
     }

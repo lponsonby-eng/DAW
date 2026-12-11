@@ -22,13 +22,15 @@ enum class Action
 {
     panic, play, stop, playStop, undo, redo, cancelQueued, metronome, record,  // buttons
     trackMute, trackSolo,                                               // buttons on a track
-    trackVolume, trackPan, masterVolume, tempo                          // knobs
+    trackVolume, trackPan, masterVolume, tempo,                         // knobs
+    launchSection, nextSection                                          // buttons: song sections (phase 12)
 };
 
 /** How a knob's CC value is read. */
 enum class KnobMode { absolute, relative, relativeOffset };
 
 inline constexpr int maxTrackNumber = 64;
+inline constexpr int maxSectionNumber = 16;
 
 struct Binding
 {
@@ -36,7 +38,7 @@ struct Binding
     int number = 0;   // note, CC or program number 0-127; for mmc and realtime, the enum value
     int channel = 0;  // 1-16, or 0 for any channel
     Action action = Action::panic;
-    int track = 0;    // 1-based position in the song, for track actions; 0 otherwise
+    int track = 0;    // 1-based position in the song, for track actions; the section number for launch-section; 0 otherwise
     KnobMode knob = KnobMode::absolute;    // knob actions only
     std::optional<Action> doubleTap;       // button actions only: a second press within 400 ms
 
@@ -57,6 +59,8 @@ bool isKnob (Action) noexcept;
     controller on stage must have one (CLAUDE.md). */
 bool hasPanic (const Mapping&) noexcept;
 bool isTrackAction (Action) noexcept;
+/** launch-section: needs a section number (1 is the leftmost section). */
+bool isSectionAction (Action) noexcept;
 std::string_view toString (Action) noexcept;
 std::optional<Action> actionFromString (std::string_view) noexcept;
 

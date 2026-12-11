@@ -7,6 +7,7 @@
 #include "common/DeviceWatch.h"
 #include "app/KeepAwake.h"
 #include "app/SectionStrip.h"
+#include "app/SongOrder.h"
 #include "commands/Autosave.h"
 #include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
@@ -180,6 +181,10 @@ private:
     // Sections (phase 12).
     SectionStrip sectionStrip;
     juce::ComboBox switchAtBox;
+    juce::ToggleButton followToggle { "Follow song order" };
+    juce::TextButton orderButton { "Order..." };
+    std::unique_ptr<SongOrderWindow> orderWindow;
+    void launchNextSection();
     juce::Label barViewLabel;
     std::array<juce::TextButton, commands::maxPatternBars> barViewButtons;
     int viewBar = 0;  // which bar of the drum patterns the grid shows

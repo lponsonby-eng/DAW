@@ -1,7 +1,7 @@
 # Manual test: phase 9, synth tracks
 
 Checks synth tracks (`docs/phase9-synth-tracks.md`) on the real machine with Surge XT:
-- the example song's riff playing Surge in time with the drums;
+- the one-loop song's riff playing Surge in time with the drums;
 - the note editor and next-bar edits;
 - the synth track's mixer controls on Surge's sound;
 - PANIC from the MPK mini Plus mid-pattern;
@@ -38,7 +38,7 @@ Expect **All tests passed**.
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
 | 1 | Start `Live DAW.exe`. | The version line says "phase 9: synth tracks". Surge XT is running in the plugin box. | |
-| 2 | **Open...** → `songs/example.json`. | A sixth row, **Synth riff**, shows small orange notes across 2 bars. **Add synth track** is greyed out (a song has at most one). | |
+| 2 | **Open...** → `songs/one-loop.json`. | A sixth row, **Synth riff**, shows small orange notes across 2 bars. **Add synth track** is greyed out (a song has at most one). | |
 | 3 | **Play**. | Surge plays the riff (Init Saw unless a preset is chosen) **in time with the kick**: the first note of each 2-bar pass lands on the kick, not after it. A faint white band moves across the riff's row. | |
 | 4 | Mute the **Bass loop** row so the riff is clear. Listen for a minute. | Steady timing; no notes hang between passes; no clicks. | |
 | 5 | Move the **Synth riff** volume slider down and up, then pan it left and right. Click **M**, then **M** again. Then **S** on the Kick. | Surge's sound follows the slider and pan. Muted: silent, and **the MPK keys are silent too** (the keys play through the synth track). Kick solo: only the kick. Unsolo. | |

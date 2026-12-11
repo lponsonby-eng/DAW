@@ -128,7 +128,7 @@ const std::vector<ToolDefinition>& toolDefinitions()
           { { "section", Type::string, true, 1, 64, {}, "Section id" } } },
         { "set_song_order",
           "Set the song order: the sections to play in turn when the musician follows it (they can still launch sections by hand). Ids may repeat. An empty list clears it.",
-          { { "sections", Type::stringList, true, 0, 64, {}, "Section ids in playing order" },
+          { { "sections", Type::stringList, true, 0, maxOrderLength, {}, "Section ids in playing order" },
             { "loop", Type::boolean, false, 0, 0, {}, "At the end, go back to the start (true) or stop (false, the default)" } } },
         { "remove_track", "Delete a track. Only do this when the musician clearly asks for it.",
           { { "track_id", Type::string, true, 1, 64, {}, "" } } },

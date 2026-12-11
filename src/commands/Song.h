@@ -28,6 +28,7 @@ using Pattern = std::array<bool, stepsPerBar * maxPatternBars>;
 inline constexpr int maxSectionBars = 16;
 inline constexpr int maxSections = 16;
 inline constexpr std::size_t maxSectionNameLength = 40;
+inline constexpr int maxOrderLength = 64;  // entries in the song order
 
 inline constexpr int maxBar = 9999;
 inline constexpr int maxLoopBars = 64;

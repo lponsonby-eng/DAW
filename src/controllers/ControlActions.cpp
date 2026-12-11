@@ -53,6 +53,17 @@ ActionResult ControlActions::apply (const ControlEvent& e, const commands::Song&
         case Action::redo:         r.kind = ActionResult::Kind::redo; r.note = "redo"; return r;
         case Action::cancelQueued: r.kind = ActionResult::Kind::cancelQueued; r.note = "cancel queued edits"; return r;
         case Action::record:       r.kind = ActionResult::Kind::record; r.note = "record"; return r;
+        case Action::nextSection:  r.kind = ActionResult::Kind::launchSection; r.note = "next section"; return r;
+        case Action::launchSection:
+            if (e.track < 1 || e.track > static_cast<int> (song.sections.size()))
+            {
+                r.note = "no section " + std::to_string (e.track) + " in this song";
+                return r;
+            }
+            r.kind = ActionResult::Kind::launchSection;
+            r.section = e.track - 1;
+            r.note = "launch " + song.sections[static_cast<std::size_t> (r.section)].name;
+            return r;
         case Action::metronome:
             r.kind = ActionResult::Kind::edit;
             r.command = commands::SetMetronome { ! song.metronome };

@@ -4,7 +4,7 @@ Checks the Claude panel (`docs/phase6-claude-panel.md`): a change asked for duri
 
 **Part 1 makes no API calls**: it uses scripted replies. **Part 2 calls the real Claude API** and costs a few cents (each message is roughly 3–5k input tokens, mostly cached after the first, at `claude-opus-5-5` with effort `low`). The panel shows the tokens used.
 
-**Needs:** a build from `docs/tests/phase0-skeleton.md` steps 1–3, the ASIO interface at 128 samples, `songs/example.json`, and Python 3.11 with the sidecar's requirements:
+**Needs:** a build from `docs/tests/phase0-skeleton.md` steps 1–3, the ASIO interface at 128 samples, `songs/one-loop.json`, and Python 3.11 with the sidecar's requirements:
 
 ```bash
 python -m pip install -r sidecar/requirements.txt
@@ -24,7 +24,7 @@ The scripted replies come in order, whatever you type, so do the steps in order.
 
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
-| 1 | Start the app and open `songs/example.json`. | The Claude panel on the right says "Type a request and press Enter." The version line says "phase 6: Claude panel". | |
+| 1 | Start the app and open `songs/one-loop.json`. | The Claude panel on the right says "Type a request and press Enter." The version line says "phase 6: Claude panel". | |
 | 2 | Tick **Edits wait for the next bar**. Press **Play**. Click in the Claude box, type `drop the hats and bring the snare down`, press **Enter**. | "Starting the Claude sidecar...", then the reply streams in. Two changes are listed: a line for the 16th hats and one for the snare (track "clap"), each "Queued for the next bar." "Waiting for the next bar" lists both. | |
 | 3 | Listen to the next bar line. | The 16th hats stop and the snare drops **exactly on the downbeat**, together. No glitch. The tokens line appears in the panel's status. | |
 | 4 | Click outside the text box, then press **Undo** once (or Ctrl+Z). | Hats and snare are back as they were, together. Redo brings the change back; Undo again. | |
@@ -43,7 +43,7 @@ Sign in first, in the terminal you'll start the app from: `ant auth login` (or s
 
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
-| 11 | Open `songs/example.json`, tick **Edits wait for the next bar**, press **Play**. Ask: `put the kick on every beat and take the hats out`. | Claude replies in a sentence or two. The changes are listed as queued, land together on the next downbeat, and you hear them. | |
+| 11 | Open `songs/one-loop.json`, tick **Edits wait for the next bar**, press **Play**. Ask: `put the kick on every beat and take the hats out`. | Claude replies in a sentence or two. The changes are listed as queued, land together on the next downbeat, and you hear them. | |
 | 12 | Press **Undo** once. | Everything from that request goes back at once. | |
 | 13 | Ask: `make it 300 bpm`. | Claude gets an error from the tool (the limit is 240) and says so, or picks 240 and says so. The tempo never goes above 240. | |
 | 14 | Ask: `bring the bass loop in at bar` followed by a bar a few bars ahead of the one shown under **Playing**. | The bass clip appears on that bar of the audio track and starts there. | |
