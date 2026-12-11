@@ -244,6 +244,13 @@ namespace
     }
 }
 
+bool hasPanic (const Mapping& m) noexcept
+{
+    return std::any_of (m.bindings.begin(), m.bindings.end(), [] (const Binding& b) {
+        return b.action == Action::panic || b.doubleTap == Action::panic;
+    });
+}
+
 bool isKnob (Action a) noexcept
 {
     return a == Action::trackVolume || a == Action::trackPan || a == Action::masterVolume || a == Action::tempo;

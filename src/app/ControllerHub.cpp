@@ -43,6 +43,7 @@ struct ControllerHub::Device final : public juce::MidiInputCallback
     Router router;
     SpscQueue<ControlEvent, 256> passedThrough;
     juce::String identifier, name, mappingName;
+    bool hasPanic = false;  // its mapping has a PANIC control
 };
 
 ControllerHub::ControllerHub (juce::AudioDeviceManager& dm, Engine& e) : deviceManager (dm), engine (e) {}
@@ -117,6 +118,7 @@ void ControllerHub::refresh()
             tables.push_back (std::make_unique<RouteTable> (*mapping));
             device->router.setTable (tables.back().get());
             device->mappingName = juce::String (mapping->name);
+            device->hasPanic = controllers::hasPanic (*mapping);
         }
         deviceManager.addMidiInputDeviceCallback (info.identifier, device.get());
         devices.push_back (std::move (device));
@@ -153,6 +155,15 @@ juce::String ControllerHub::learn (const juce::String& device, const ControlEven
     const auto problems = loadMappings (bundled, user);
     return "learned " + juce::String (result.description) + " (saved to " + target.getFullPathName() + ")"
          + (problems.isEmpty() ? juce::String() : "; " + problems.joinIntoString ("; "));
+}
+
+juce::StringArray ControllerHub::devicesWithoutPanic() const
+{
+    juce::StringArray names;
+    for (const auto& d : devices)
+        if (! d->hasPanic)
+            names.add (d->name);
+    return names;
 }
 
 juce::StringArray ControllerHub::describe() const

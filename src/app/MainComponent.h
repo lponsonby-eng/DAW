@@ -5,6 +5,7 @@
 
 #include "app/AudioHost.h"
 #include "common/DeviceWatch.h"
+#include "app/KeepAwake.h"
 #include "commands/Autosave.h"
 #include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
@@ -149,6 +150,7 @@ private:
     juce::TextButton recordButton { "Record  (R)" };
     // The audio interface dropping out (phase 11).
     DeviceWatch deviceWatch;
+    KeepAwake keepAwake;  // no sleep or screen saver while the app runs
     double deviceWatchAt = 0.0;
     DeviceWatch::State deviceStateShown = DeviceWatch::State::idle;
     juce::Component::SafePointer<juce::DialogWindow> audioSettingsWindow;

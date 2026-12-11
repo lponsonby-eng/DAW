@@ -1442,6 +1442,9 @@ void MainComponent::timerCallback()
     monitor << (devices.isEmpty() ? juce::String ("  no MIDI inputs enabled (Audio settings...)") : "  " + devices.joinIntoString ("\n  "));
     for (const auto& p : mappingProblems)
         monitor << "\n  mapping problem: " << p;
+    // CLAUDE.md: PANIC reachable from every controller on stage.
+    for (const auto& name : controllerHub.devicesWithoutPanic())
+        monitor << "\n  WARNING: no PANIC on " << name << " - Learn MIDI... > PANIC";
     monitor << "\n\nMIDI monitor\n";
     if (learning)
         monitor << "  LEARNING " << learning->what << ": move or press a control (15 s)\n";

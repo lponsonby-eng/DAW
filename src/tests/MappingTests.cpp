@@ -101,3 +101,25 @@ TEST_CASE ("bad mappings are refused with the place and the problem", "[mapping]
     CHECK_THAT (mappingFromJson (R"({"format": "livedaw-controller", "version": 1, "name": "X", "match": [], "bindings": []})").error,
                 ContainsSubstring ("match must be a list"));
 }
+
+TEST_CASE ("every bundled mapping has PANIC; one without is spotted", "[mapping][panic]")
+{
+    int checked = 0;
+    for (const auto& entry : fs::directory_iterator (fs::path (LIVEDAW_CONTROLLERS_DIR)))
+    {
+        if (entry.path().extension() != ".json")
+            continue;
+        const auto loaded = loadMappingFile (entry.path());
+        REQUIRE (loaded.mapping.has_value());
+        INFO (entry.path().filename().string());
+        CHECK (hasPanic (*loaded.mapping));
+        ++checked;
+    }
+    CHECK (checked >= 1);
+
+    Mapping m;
+    m.bindings.push_back ({ .kind = ControlKind::cc, .number = 20, .action = Action::play });
+    CHECK_FALSE (hasPanic (m));
+    m.bindings.back().doubleTap = Action::panic;  // PANIC on a double-tap counts
+    CHECK (hasPanic (m));
+}

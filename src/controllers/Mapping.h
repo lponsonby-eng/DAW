@@ -53,6 +53,9 @@ struct Mapping
 };
 
 bool isKnob (Action) noexcept;
+/** Whether some control of the mapping triggers PANIC (directly or on a double-tap). Every
+    controller on stage must have one (CLAUDE.md). */
+bool hasPanic (const Mapping&) noexcept;
 bool isTrackAction (Action) noexcept;
 std::string_view toString (Action) noexcept;
 std::optional<Action> actionFromString (std::string_view) noexcept;

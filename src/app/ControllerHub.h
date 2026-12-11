@@ -48,6 +48,8 @@ public:
 
     /** One line per device: its name and the mapping it uses. */
     juce::StringArray describe() const;
+    /** Connected devices with no PANIC control (no mapping, or a mapping without one). */
+    juce::StringArray devicesWithoutPanic() const;
 
     /** Forgets knob pickup state (new song or mapping). */
     controllers::ControlActions& actions() noexcept { return controlActions; }
