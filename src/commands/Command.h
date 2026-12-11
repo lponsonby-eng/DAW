@@ -31,8 +31,24 @@ struct RemoveTrack { std::string id; };
 struct SetSynthPreset { std::string preset; };  // "" for none
 struct SetNotes { std::string id; int bars = 1; std::vector<Note> notes; std::string section; };  // synth tracks
 
+/* Sections (phase 12). */
+/** Adds a section with empty parts, after the section named (or at the end). A clashing or empty
+    id, or a 17th section, changes nothing. */
+struct AddSection { Section section; std::string after; };
+/** Renames or resizes a section. Made shorter, its longer patterns are cut to fit (to 1 or 2
+    bars), and clips starting past its end are removed. */
+struct UpdateSection { std::string id; std::optional<std::string> name; std::optional<int> bars; };
+/** A copy of a section, with all its parts, placed right after it. */
+struct DuplicateSection { std::string id; std::string newId; std::string name; };
+/** Moves a section to a position (0-based; clamped). */
+struct MoveSection { std::string id; int position = 0; };
+/** Removes a section and its parts, and takes it out of the song order. The last one stays. */
+struct RemoveSection { std::string id; };
+/** The song order: section ids in turn (unknown ids are dropped), and what happens at its end. */
+struct SetOrder { std::vector<std::string> order; bool loops = false; };
+
 using Command = std::variant<SetTempo, SetMetronome, SetMasterVolume, UpdateTrack, ToggleStep, SetSteps, SetClips, AddTrack, RemoveTrack,
-                             SetSynthPreset, SetNotes>;
+                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder>;
 
 /** The song after one command. Pure. Values are clamped to their ranges; tempo is rounded to
     0.01 BPM; clips are tidied (see tidyClips); commands naming a missing track, or adding a

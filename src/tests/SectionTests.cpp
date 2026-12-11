@@ -194,3 +194,155 @@ TEST_CASE ("a drum pattern made longer repeats to fill", "[sections]")
     const auto back = resizeSteps (two, 2, 1);
     CHECK (back == p);
 }
+
+// --- Step 2: section commands, undo and Claude's tools -------------------------------------------
+
+#include "commands/CommandStore.h"
+#include "commands/Tools.h"
+
+using nlohmann::json;
+
+TEST_CASE ("sections can be added, renamed, resized, duplicated, moved and removed", "[sections][commands]")
+{
+    auto s = threeSections();
+
+    const auto added = apply (s, AddSection { { "break", "Break", 2 }, "intro" });
+    REQUIRE (added.sections.size() == 4);
+    CHECK (added.sections[1].id == "break");
+    CHECK (added.tracks[0].parts.size() == 4);
+    CHECK (added.tracks[0].parts[2] == s.tracks[0].parts[1]);  // the verse's part moved along
+    CHECK (apply (s, AddSection { { "verse", "Again", 1 }, "" }) == s);  // id taken
+
+    const auto renamed = apply (s, UpdateSection { "verse", "Verse 1", std::nullopt });
+    CHECK (renamed.sections[1].name == "Verse 1");
+    CHECK (renamed.sections[1].bars == 4);
+
+    // Made 1 bar, the verse's 2-bar kick is cut to its first bar.
+    const auto shorter = apply (s, UpdateSection { "verse", std::nullopt, 1 });
+    CHECK (shorter.sections[1].bars == 1);
+    CHECK (shorter.tracks[0].parts[1].bars == 1);
+    CHECK_FALSE (shorter.tracks[0].parts[1].steps[16]);
+    // Made 3 bars, the chorus' 2-bar synth part stays (it fits).
+    CHECK (apply (s, UpdateSection { "chorus", std::nullopt, 3 }).tracks[1].parts[2] == s.tracks[1].parts[2]);
+
+    const auto copy = apply (s, DuplicateSection { "chorus", "chorus-2", "Chorus 2" });
+    REQUIRE (copy.sections.size() == 4);
+    CHECK (copy.sections[3].id == "chorus-2");
+    CHECK (copy.sections[3].bars == 2);
+    CHECK (copy.tracks[1].parts[3] == copy.tracks[1].parts[2]);
+
+    const auto moved = apply (s, MoveSection { "chorus", 0 });
+    CHECK (moved.sections[0].id == "chorus");
+    CHECK (moved.tracks[1].parts[0] == s.tracks[1].parts[2]);
+    CHECK (moved.order == s.order);  // the order names ids, so it doesn't change
+
+    const auto removed = apply (s, RemoveSection { "verse" });
+    CHECK (removed.sections.size() == 2);
+    CHECK (removed.tracks[0].parts.size() == 2);
+    CHECK (removed.order == std::vector<std::string> { "intro", "chorus" });
+    auto one = s;
+    one = apply (one, RemoveSection { "intro" });
+    one = apply (one, RemoveSection { "verse" });
+    CHECK (apply (one, RemoveSection { "chorus" }) == one);  // the last one stays
+
+    const auto ordered = apply (s, SetOrder { { "chorus", "nope", "intro" }, false });
+    CHECK (ordered.order == std::vector<std::string> { "chorus", "intro" });
+    CHECK_FALSE (ordered.orderLoops);
+}
+
+TEST_CASE ("shortening a section trims its clips", "[sections][commands]")
+{
+    Song s;
+    Track audio;
+    audio.id = "stem";
+    audio.type = TrackType::audio;
+    audio.parts[0].clips = { { "a.wav", 1, 8 }, { "b.wav", 6, 0 } };
+    s.tracks.push_back (audio);
+    conform (s);
+    REQUIRE (s.sections[0].bars == 8);
+    const auto shorter = apply (s, UpdateSection { "a", std::nullopt, 4 });
+    CHECK (shorter.sections[0].bars == 4);
+    CHECK (shorter.tracks[0].parts[0].clips == std::vector<Clip> { { "a.wav", 1, 4 } });
+}
+
+TEST_CASE ("each section edit is one undo step", "[sections][commands]")
+{
+    CommandStore store (threeSections());
+    const auto before = store.present();
+    store.dispatch (DuplicateSection { "verse", "verse-2", "Verse 2" }, "Duplicate");
+    store.dispatch (ToggleStep { "kick", 2, "verse-2" }, "Kick step 3");
+    REQUIRE (store.present().sections.size() == 4);
+    store.undo();
+    store.undo();
+    CHECK (store.present() == before);
+}
+
+TEST_CASE ("Claude's section tools", "[sections][tools]")
+{
+    const auto s = threeSections();
+    const auto run = [&s] (const std::string& tool, const json& input, std::string_view section = {}) {
+        return planToolCall (tool, input, s, section);
+    };
+
+    auto o = run ("add_section", { { "name", "Big Chorus" }, { "bars", 8 }, { "after", "chorus" } });
+    REQUIRE (o.kind == ToolOutcome::Kind::edit);
+    auto after = applyAll (s, o.commands);
+    CHECK (after.sections.back().id == "big-chorus");
+    CHECK (after.sections.back().bars == 8);
+    CHECK (o.label == "Add section Big Chorus (id big-chorus), 8 bars");
+    CHECK_THAT (run ("add_section", { { "name", "X" }, { "after", "outro" } }).message, ContainsSubstring ("No section with id \"outro\""));
+
+    o = run ("duplicate_section", { { "section", "verse" } });
+    REQUIRE (o.kind == ToolOutcome::Kind::edit);
+    after = applyAll (s, o.commands);
+    CHECK (after.sections[2].name == "Verse 2");
+    CHECK (after.tracks[0].parts[2] == s.tracks[0].parts[1]);
+
+    o = run ("update_section", { { "section", "intro" }, { "name", "Opening" }, { "bars", 2 } });
+    REQUIRE (o.kind == ToolOutcome::Kind::edit);
+    CHECK (applyAll (s, o.commands).sections[0].name == "Opening");
+    CHECK (run ("update_section", { { "section", "intro" } }).kind == ToolOutcome::Kind::error);
+
+    o = run ("move_section", { { "section", "chorus" }, { "position", 1 } });
+    CHECK (applyAll (s, o.commands).sections[0].id == "chorus");
+
+    o = run ("set_song_order", { { "sections", { "intro", "chorus", "chorus" } }, { "loop", true } });
+    REQUIRE (o.kind == ToolOutcome::Kind::edit);
+    after = applyAll (s, o.commands);
+    CHECK (after.order == std::vector<std::string> { "intro", "chorus", "chorus" });
+    CHECK (after.orderLoops);
+    CHECK (o.label == "Song order: Intro, Chorus, Chorus, then loop");
+    CHECK_THAT (run ("set_song_order", { { "sections", { "bridge" } } }).message, ContainsSubstring ("No section with id \"bridge\""));
+
+    o = run ("remove_section", { { "section", "verse" } });
+    CHECK (applyAll (s, o.commands).sections.size() == 2);
+}
+
+TEST_CASE ("content tools work on the edited section, or the one named", "[sections][tools]")
+{
+    const auto s = threeSections();
+    // The musician is editing the chorus: Claude's edit goes there.
+    auto o = planToolCall ("set_pattern", { { "track_id", "kick" }, { "steps", { 1, 9 } }, { "mode", "replace" } }, s, "chorus");
+    REQUIRE (o.kind == ToolOutcome::Kind::edit);
+    auto after = applyAll (s, o.commands);
+    CHECK (after.tracks[0].parts[2].steps[0]);
+    CHECK (after.tracks[0].parts[1] == s.tracks[0].parts[1]);
+    CHECK_THAT (o.label, ContainsSubstring ("in Chorus"));
+
+    // Named explicitly, with a longer pattern.
+    o = planToolCall ("set_pattern", { { "track_id", "kick" }, { "steps", { 1, 33 } }, { "mode", "add" }, { "bars", 4 }, { "section", "verse" } }, s, "chorus");
+    REQUIRE (o.kind == ToolOutcome::Kind::edit);
+    after = applyAll (s, o.commands);
+    CHECK (after.tracks[0].parts[1].bars == 4);
+    CHECK (after.tracks[0].parts[1].steps[32]);
+    CHECK (after.tracks[0].parts[1].steps[48]);  // the old 2 bars repeated to fill
+
+    CHECK_THAT (planToolCall ("set_pattern", { { "track_id", "kick" }, { "steps", { 17 } }, { "mode", "replace" }, { "section", "intro" } }, s).message,
+                ContainsSubstring ("past the end of a 1 bar pattern"));
+    CHECK_THAT (planToolCall ("set_notes", { { "track_id", "lead" }, { "notes", json::array() }, { "mode", "replace" }, { "section", "coda" } }, s).message,
+                ContainsSubstring ("No section with id \"coda\". Section ids: intro, verse, chorus."));
+    // An edited section that's gone falls back to the first.
+    o = planToolCall ("set_pattern", { { "track_id", "kick" }, { "steps", { 3 } }, { "mode", "add" } }, s, "gone");
+    REQUIRE (o.kind == ToolOutcome::Kind::edit);
+    CHECK (applyAll (s, o.commands).tracks[0].parts[0].steps[2]);
+}

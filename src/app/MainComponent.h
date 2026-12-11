@@ -102,6 +102,7 @@ private:
     // What the Claude panel's tool loop needs: the same edit path as the UI.
     std::string songState() override;
     commands::Song projectedSong() override { return store.projected(); }
+    std::string editedSection() override { return editSectionId (store.projected()); }
     std::string applyEdit (const std::vector<commands::Command>&, const std::string& label) override;
     std::string undoLatest() override;
     std::vector<std::string> audioFilesInSongFolder() const;

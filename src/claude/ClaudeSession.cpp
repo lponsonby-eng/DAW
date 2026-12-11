@@ -124,7 +124,7 @@ json ClaudeSession::runTool (const json& call)
     const auto name = call.value ("name", std::string());
     const json input = call.contains ("input") ? call["input"] : json::object();
 
-    const auto outcome = commands::planToolCall (name, input, host.projectedSong());
+    const auto outcome = commands::planToolCall (name, input, host.projectedSong(), host.editedSection());
     std::string note;
     std::string label = name;
     bool ok = true;

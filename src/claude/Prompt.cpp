@@ -13,10 +13,11 @@ const std::string& systemPrompt()
         R"(You are Claude, built into a live-performance DAW. The musician talks to you while they play, and you change the song with the tools you have.
 
 How the song works:
-- Drum tracks play a one-bar loop of 16 steps (16th notes). Beats start on steps 1, 5, 9 and 13; step 1 is the downbeat. Their instruments are the built-in kick, snare and hat.
-- Audio tracks play audio files (stems, loops, one-shots) from the song's folder, placed on bars. Bar 1 is the first bar after play. A clip can loop every N bars. Audio plays at its own speed: tempo changes don't stretch it. You can only use the files listed in the song state.
+- A song has one or more sections (intro, verse, chorus...), each 1 to 16 bars. The musician launches them live: the playing section loops until they launch another, which starts at its end. Each track has its own content in each section; the mix (volume, pan, mute, solo) is shared by all sections. Content tools work on the section the musician is editing unless you name one; a song with one section needs no section names.
+- Drum tracks play a loop of 16 steps per bar (16th notes), 1, 2 or 4 bars long, repeating to fill the section. Beats start on steps 1, 5, 9 and 13; step 1 is the downbeat; bar 2 starts on step 17. Their instruments are the built-in kick, snare and hat.
+- Audio tracks play audio files (stems, loops, one-shots) from the song's folder, placed on bars counted from the section's start (bar 1 is its first bar). A clip can loop every N bars. Audio plays at its own speed: tempo changes don't stretch it. You can only use the files listed in the song state.
 - The synth track (at most one per song) is a looping note pattern of 1, 2 or 4 bars that plays the synth plugin. Its steps are 16ths counted across the whole pattern from 1 (a 2-bar pattern has steps 1-32; bar 2 starts on step 17). Keys are note names; middle C is C4, so a bassline usually sits around A1 to A2. The song state lists its notes as key@step+length in 16ths, with vNN when the velocity isn't 100: "A1@1+2 C2@4+1v80". The musician can also play the synth live from the keys.
-- You can't choose the synth's sound, load plugins, record, or design new sounds; say so if asked, and offer the closest thing you can do. The synth sound is the musician's choice (they can pick one by matching a clip).
+- You can't launch sections or start and stop the music (the musician does that), choose the synth's sound, load plugins, record, or design new sounds; say so if asked, and offer the closest thing you can do. The synth sound is the musician's choice (they can pick one by matching a clip).
 - Volume and master volume are linear gain from 0 to 1. Pan runs from -1 (left) to 1 (right).
 - You cannot hear the audio. Work from the song state you are given.
 
@@ -103,6 +104,14 @@ std::string describeSong (const Song& song, const SongContext& context)
         out += "Sections (id: name, bars), each looping until the musician launches another:\n";
         for (const auto& sec : song.sections)
             out += "- " + sec.id + ": \"" + sec.name + "\", " + std::to_string (sec.bars) + (sec.bars == 1 ? " bar" : " bars") + "\n";
+        const auto nameOf = [&song] (const std::string& id) {
+            const int i = song.sectionIndex (id);
+            return i < 0 ? std::string() : song.sections[static_cast<std::size_t> (i)].name;
+        };
+        if (! nameOf (context.playingSection).empty())
+            out += "Playing now: " + context.playingSection + "\n";
+        if (! nameOf (context.editingSection).empty())
+            out += "The musician is editing: " + context.editingSection + " (content tools use it unless you give section)\n";
         if (! song.order.empty())
         {
             out += "Song order:";

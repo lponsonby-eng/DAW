@@ -30,6 +30,8 @@ public:
     virtual std::string songState() = 0;
     /** The song as it will be once queued edits land: tool calls are checked against it. */
     virtual commands::Song projectedSong() = 0;
+    /** The section the musician is editing: content tools work on it unless Claude names another. */
+    virtual std::string editedSection() { return {}; }
     /** Carries out one tool call's commands, now or at the next bar, as the UI would.
         Returns what happened, for Claude: "Queued for the next bar.", "Applied." ... */
     virtual std::string applyEdit (const std::vector<commands::Command>&, const std::string& label) = 0;

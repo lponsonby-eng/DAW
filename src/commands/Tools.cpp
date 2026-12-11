@@ -108,6 +108,28 @@ const std::vector<ToolDefinition>& toolDefinitions()
             { "mode", Type::choice, true, 0, 0, { "replace", "add", "remove" }, "" },
             barsField (false),
             sectionField() } },
+        { "add_section",
+          "Add a song section (intro, verse, chorus, break...). Each section has its own drum steps, synth notes and clips, and loops until the musician launches another. "
+          "A new section starts empty; to make a variation of one, use duplicate_section instead.",
+          { { "name", Type::string, true, 1, static_cast<double> (maxSectionNameLength), {}, "" },
+            { "bars", Type::integer, false, 1, maxSectionBars, {}, "Length in bars, 1-16 (default 4). Shorter patterns repeat to fill it" },
+            { "after", Type::string, false, 1, 64, {}, "Put it after this section id (default: at the end)" } } },
+        { "duplicate_section", "Copy a section with all its parts, placed right after it: the quick way to make a variation.",
+          { { "section", Type::string, true, 1, 64, {}, "Section id to copy" },
+            { "name", Type::string, false, 1, static_cast<double> (maxSectionNameLength), {}, "The copy's name (default: the name plus 2)" } } },
+        { "update_section", "Rename a section or change its length. Made shorter, longer patterns in it are cut to fit and clips past its end are removed.",
+          { { "section", Type::string, true, 1, 64, {}, "Section id" },
+            { "name", Type::string, false, 1, static_cast<double> (maxSectionNameLength), {}, "" },
+            { "bars", Type::integer, false, 1, maxSectionBars, {}, "Length in bars, 1-16" } } },
+        { "move_section", "Move a section to another place in the section list.",
+          { { "section", Type::string, true, 1, 64, {}, "Section id" },
+            { "position", Type::integer, true, 1, maxSections, {}, "1 is first" } } },
+        { "remove_section", "Delete a section and everything in it. Only do this when the musician clearly asks for it. A song keeps at least one section.",
+          { { "section", Type::string, true, 1, 64, {}, "Section id" } } },
+        { "set_song_order",
+          "Set the song order: the sections to play in turn when the musician follows it (they can still launch sections by hand). Ids may repeat. An empty list clears it.",
+          { { "sections", Type::stringList, true, 0, 64, {}, "Section ids in playing order" },
+            { "loop", Type::boolean, false, 0, 0, {}, "At the end, go back to the start (true) or stop (false, the default)" } } },
         { "remove_track", "Delete a track. Only do this when the musician clearly asks for it.",
           { { "track_id", Type::string, true, 1, 64, {}, "" } } },
         { "undo", "Undo the most recent change (yours or the musician's), including one still waiting for the next bar.", {} },
@@ -129,6 +151,9 @@ json inputSchema (const ToolDefinition& tool)
             case Type::boolean: p = { { "type", "boolean" } }; break;
             case Type::string:  p = { { "type", "string" }, { "minLength", static_cast<int> (f.min) }, { "maxLength", static_cast<int> (f.max) } }; break;
             case Type::choice:  p = { { "type", "string" }, { "enum", f.choices } }; break;
+            case Type::stringList:
+                p = { { "type", "array" }, { "maxItems", static_cast<int> (f.max) }, { "items", { { "type", "string" } } } };
+                break;
             case Type::stepList:
                 p = { { "type", "array" },
                       { "items", { { "type", "integer" }, { "minimum", f.min }, { "maximum", f.max } } } };
@@ -240,6 +265,13 @@ namespace
                             options += (options.empty() ? "" : ", ") + c;
                         return f.name + " must be one of: " + options;
                     }
+                    break;
+                case Type::stringList:
+                    if (! v.is_array() || v.size() > static_cast<std::size_t> (f.max))
+                        return f.name + " must be a list of at most " + number (f.max, 0) + " ids";
+                    for (const auto& item : v)
+                        if (! item.is_string())
+                            return f.name + " must be a list of ids (text)";
                     break;
                 case Type::stepList:
                     if (! v.is_array())
@@ -585,6 +617,79 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         return edit (SetNotes { id, bars, notes, secId },
                      track->name + " " + verb + " " + notesText (mode == "replace" ? notes : given)
                          + (bars != part.bars || mode == "replace" ? " (" + barsText (bars) + ")" : "") + inSection);
+    }
+    if (name == "add_section")
+    {
+        Section sec;
+        sec.name = input["name"].get<std::string>();
+        sec.id = uniqueSectionId (song, sec.name);
+        sec.bars = input.contains ("bars") ? input["bars"].get<int>() : 4;
+        std::string after;
+        if (input.contains ("after"))
+        {
+            after = input["after"].get<std::string>();
+            if (song.sectionIndex (after) < 0)
+            {
+                std::string problem;
+                sectionFor (json { { "section", after } }, song, {}, problem);
+                return error (problem);
+            }
+        }
+        if (song.sections.size() >= static_cast<std::size_t> (maxSections))
+            return error ("The song already has " + std::to_string (maxSections) + " sections, the most it can hold.");
+        return edit (AddSection { sec, after }, "Add section " + sec.name + " (id " + sec.id + "), " + barsText (sec.bars));
+    }
+    if (name == "duplicate_section")
+    {
+        if (song.sections.size() >= static_cast<std::size_t> (maxSections))
+            return error ("The song already has " + std::to_string (maxSections) + " sections, the most it can hold.");
+        const auto& from = song.sections[secIndex];
+        const auto copyName = input.contains ("name") ? input["name"].get<std::string>() : from.name + " 2";
+        const auto newId = uniqueSectionId (song, copyName);
+        return edit (DuplicateSection { from.id, newId, copyName }, "Duplicate section " + from.name + " as " + copyName + " (id " + newId + ")");
+    }
+    if (name == "update_section")
+    {
+        const auto& sec = song.sections[secIndex];
+        UpdateSection u { sec.id, std::nullopt, std::nullopt };
+        std::string parts;
+        if (input.contains ("name")) { u.name = input["name"].get<std::string>(); parts += "renamed " + *u.name; }
+        if (input.contains ("bars")) { u.bars = input["bars"].get<int>(); parts += (parts.empty() ? "" : ", ") + barsText (*u.bars); }
+        if (parts.empty())
+            return error ("Nothing to change: give name or bars.");
+        return edit (u, "Section " + sec.name + " " + parts);
+    }
+    if (name == "move_section")
+    {
+        const auto& sec = song.sections[secIndex];
+        const int position = input["position"].get<int>();
+        return edit (MoveSection { sec.id, position - 1 }, "Move section " + sec.name + " to position " + std::to_string (position));
+    }
+    if (name == "remove_section")
+    {
+        if (song.sections.size() <= 1)
+            return error ("A song keeps at least one section; this is the only one.");
+        return edit (RemoveSection { song.sections[secIndex].id }, "Remove section " + song.sections[secIndex].name);
+    }
+    if (name == "set_song_order")
+    {
+        SetOrder o;
+        o.loops = input.contains ("loop") && input["loop"].get<bool>();
+        std::string names;
+        for (const auto& item : input["sections"])
+        {
+            const auto id = item.get<std::string>();
+            if (song.sectionIndex (id) < 0)
+            {
+                std::string problem;
+                sectionFor (json { { "section", id } }, song, {}, problem);
+                return error (problem);
+            }
+            o.order.push_back (id);
+            names += (names.empty() ? "" : ", ") + song.sections[static_cast<std::size_t> (song.sectionIndex (id))].name;
+        }
+        return edit (o, o.order.empty() ? std::string ("Clear the song order")
+                                        : "Song order: " + names + (o.loops ? ", then loop" : ", then stop"));
     }
     if (name == "remove_track")
     {

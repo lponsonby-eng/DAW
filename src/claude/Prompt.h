@@ -16,6 +16,8 @@ struct SongContext
     int bar = 0;                          // the bar playing now, 1-based; 0 when stopped
     bool editsWaitForBar = true;          // the app's "Edits wait for the next bar"
     std::vector<std::string> audioFiles;  // usable files, relative to the song's folder
+    std::string editingSection;           // section ids: the one the musician has open
+    std::string playingSection;           // ...and the one playing ("" when stopped)
 };
 
 /** The song as Claude sees it, sent with every message (inside <song_state>). */

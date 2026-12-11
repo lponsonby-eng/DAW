@@ -1230,7 +1230,9 @@ std::string MainComponent::songState()
     context.bar = engine.currentBar();
     context.editsWaitForBar = waitForBarToggle.getToggleState();
     context.audioFiles = audioFilesInSongFolder();
-    return claude::describeSong (store.projected(), context);
+    const auto projected = store.projected();
+    context.editingSection = editSectionId (projected);
+    return claude::describeSong (projected, context);
 }
 
 std::string MainComponent::applyEdit (const std::vector<commands::Command>& commands, const std::string& label)

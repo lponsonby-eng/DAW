@@ -489,6 +489,84 @@ Song apply (Song song, const Command& command)
                 p.notes = tidyNotes (c.notes, c.bars);
             });
         },
+        [&] (const AddSection& c) {
+            if (c.section.id.empty() || song.sectionIndex (c.section.id) >= 0 || song.sections.size() >= static_cast<std::size_t> (maxSections))
+                return;
+            const int after = c.after.empty() ? -1 : song.sectionIndex (c.after);
+            const auto at = after < 0 ? song.sections.size() : static_cast<std::size_t> (after + 1);
+            song.sections.insert (song.sections.begin() + static_cast<std::ptrdiff_t> (at), c.section);
+            for (auto& t : song.tracks)
+                t.parts.insert (t.parts.begin() + static_cast<std::ptrdiff_t> (std::min (at, t.parts.size())), Part {});
+        },
+        [&] (const UpdateSection& c) {
+            const int i = song.sectionIndex (c.id);
+            if (i < 0)
+                return;
+            auto& sec = song.sections[static_cast<std::size_t> (i)];
+            if (c.name && ! c.name->empty())
+                sec.name = *c.name;
+            if (! c.bars)
+                return;
+            const int bars = std::clamp (*c.bars, 1, maxSectionBars);
+            sec.bars = bars;
+            for (auto& t : song.tracks)
+            {
+                auto& p = t.parts[static_cast<std::size_t> (i)];
+                if (t.type != TrackType::audio && p.bars > bars)
+                {
+                    const int fit = bars >= 2 ? 2 : 1;  // the longest pattern length that fits
+                    if (t.type == TrackType::drum)
+                        p.steps = resizeSteps (p.steps, p.bars, fit);
+                    else
+                        p.notes = resizePattern (p.notes, p.bars, fit);
+                    p.bars = fit;
+                }
+                std::erase_if (p.clips, [bars] (const Clip& clip) { return clip.bar > bars; });
+                for (auto& clip : p.clips)
+                    if (clip.loopBars > 0)
+                        clip.loopBars = std::min (clip.loopBars, bars - clip.bar + 1);
+            }
+        },
+        [&] (const DuplicateSection& c) {
+            const int i = song.sectionIndex (c.id);
+            if (i < 0 || c.newId.empty() || song.sectionIndex (c.newId) >= 0 || song.sections.size() >= static_cast<std::size_t> (maxSections))
+                return;
+            auto copy = song.sections[static_cast<std::size_t> (i)];
+            copy.id = c.newId;
+            if (! c.name.empty())
+                copy.name = c.name;
+            const auto at = static_cast<std::ptrdiff_t> (i + 1);
+            song.sections.insert (song.sections.begin() + at, copy);
+            for (auto& t : song.tracks)
+                t.parts.insert (t.parts.begin() + at, t.parts[static_cast<std::size_t> (i)]);
+        },
+        [&] (const MoveSection& c) {
+            const int i = song.sectionIndex (c.id);
+            if (i < 0)
+                return;
+            const int to = std::clamp (c.position, 0, static_cast<int> (song.sections.size()) - 1);
+            const auto move = [i, to] (auto& v) {
+                auto item = std::move (v[static_cast<std::size_t> (i)]);
+                v.erase (v.begin() + i);
+                v.insert (v.begin() + to, std::move (item));
+            };
+            move (song.sections);
+            for (auto& t : song.tracks)
+                move (t.parts);
+        },
+        [&] (const RemoveSection& c) {
+            const int i = song.sectionIndex (c.id);
+            if (i < 0 || song.sections.size() <= 1)
+                return;
+            song.sections.erase (song.sections.begin() + i);
+            for (auto& t : song.tracks)
+                t.parts.erase (t.parts.begin() + i);
+            std::erase (song.order, c.id);
+        },
+        [&] (const SetOrder& c) {
+            song.order = c.order;  // conform drops unknown ids
+            song.orderLoops = c.loops;
+        },
     }, command);
     conform (song);
     return song;
