@@ -126,7 +126,68 @@ namespace
         return n;
     }
 
-    Track readTrack (const Json& j, const std::string& where)
+    void readSteps (const Json& j, const std::string& where, Part& p)
+    {
+        const int steps = p.bars * stepsPerBar;
+        const auto rule = "must be a list of step numbers from 1 to " + std::to_string (steps);
+        if (const auto* list = field (j, where, "steps", false))
+        {
+            if (! list->is_array())
+                fail (path (where, "steps"), rule);
+            for (const auto& v : *list)
+            {
+                if (! v.is_number_integer() || v.get<int>() < 1 || v.get<int>() > steps)
+                    fail (path (where, "steps"), rule);
+                p.steps[static_cast<std::size_t> (v.get<int>() - 1)] = true;
+            }
+        }
+    }
+
+    int readPatternBars (const Json& j, const std::string& where)
+    {
+        const int bars = readInt (j, where, "bars", 1, maxPatternBars, 1);
+        if (! isPatternBars (bars))
+            fail (path (where, "bars"), "must be 1, 2 or 4");
+        return bars;
+    }
+
+    void readNotes (const Json& j, const std::string& where, Part& p)
+    {
+        if (const auto* notes = field (j, where, "notes", false))
+        {
+            if (! notes->is_array())
+                fail (path (where, "notes"), "must be a list");
+            if (notes->size() > static_cast<std::size_t> (maxSynthNotes))
+                fail (path (where, "notes"), "has " + std::to_string (notes->size()) + " notes; a pattern holds at most "
+                                                 + std::to_string (maxSynthNotes));
+            for (std::size_t i = 0; i < notes->size(); ++i)
+                p.notes.push_back (readNote ((*notes)[i], path (where, "notes") + "[" + std::to_string (i) + "]", p.bars));
+        }
+        p.notes = tidyNotes (std::move (p.notes), p.bars);
+    }
+
+    void readClips (const Json& j, const std::string& where, Part& p)
+    {
+        if (const auto* clips = field (j, where, "clips", false))
+        {
+            if (! clips->is_array())
+                fail (path (where, "clips"), "must be a list");
+            std::set<int> bars;
+            for (std::size_t i = 0; i < clips->size(); ++i)
+            {
+                const auto clipWhere = path (where, "clips") + "[" + std::to_string (i) + "]";
+                auto c = readClip ((*clips)[i], clipWhere);
+                if (! bars.insert (c.bar).second)
+                    fail (clipWhere + ".bar", std::to_string (c.bar) + " is the start of another clip on this track");
+                p.clips.push_back (std::move (c));
+            }
+            p.clips = tidyClips (std::move (p.clips));
+        }
+    }
+
+    /** A track. Before version 3 its content is in the track itself (one part); from version 3 it
+        is in "parts", one per section id. */
+    Track readTrack (const Json& j, const std::string& where, const Song* sectioned)
     {
         if (! j.is_object())
             fail (where, "must be an object");
@@ -135,7 +196,14 @@ namespace
             fail (path (where, "type"), "must be \"drum\", \"audio\" or \"synth\"");
         Track t;
         t.type = type == "drum" ? TrackType::drum : type == "audio" ? TrackType::audio : TrackType::synth;
-        if (t.type == TrackType::drum)
+        if (sectioned != nullptr)
+        {
+            if (t.type == TrackType::drum)
+                onlyKeys (j, where, { "id", "name", "type", "instrument", "volume", "pan", "mute", "solo", "parts" });
+            else
+                onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "parts" });
+        }
+        else if (t.type == TrackType::drum)
             onlyKeys (j, where, { "id", "name", "type", "instrument", "volume", "pan", "mute", "solo", "steps" });
         else if (t.type == TrackType::audio)
             onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "clips" });
@@ -147,65 +215,101 @@ namespace
         t.pan = static_cast<float> (readNumber (j, where, "pan", -1, 1, 0));
         t.mute = readBool (j, where, "mute", false);
         t.solo = readBool (j, where, "solo", false);
-
         if (t.type == TrackType::drum)
         {
             const auto instrument = instrumentFromString (readString (j, where, "instrument", {}, true));
             if (! instrument)
                 fail (path (where, "instrument"), "must be one of: kick, snare, hat");
             t.instrument = *instrument;
-            if (const auto* steps = field (j, where, "steps", false))
+        }
+
+        const auto readPart = [&t] (const Json& pj, const std::string& pwhere, bool partKeys) {
+            Part p;
+            if (t.type == TrackType::drum)
             {
-                if (! steps->is_array())
-                    fail (path (where, "steps"), "must be a list of step numbers from 1 to 16");
-                for (const auto& s : *steps)
+                if (partKeys)
                 {
-                    if (! s.is_number_integer() || s.get<int>() < 1 || s.get<int>() > stepsPerBar)
-                        fail (path (where, "steps"), "must be a list of step numbers from 1 to 16");
-                    t.steps[static_cast<std::size_t> (s.get<int>() - 1)] = true;
+                    onlyKeys (pj, pwhere, { "bars", "steps" });
+                    p.bars = readPatternBars (pj, pwhere);
                 }
+                readSteps (pj, pwhere, p);
             }
-        }
-        else if (t.type == TrackType::synth)
-        {
-            t.bars = readInt (j, where, "bars", 1, 4, 1);
-            if (! isPatternBars (t.bars))
-                fail (path (where, "bars"), "must be 1, 2 or 4");
-            if (const auto* notes = field (j, where, "notes", false))
+            else if (t.type == TrackType::synth)
             {
-                if (! notes->is_array())
-                    fail (path (where, "notes"), "must be a list");
-                if (notes->size() > static_cast<std::size_t> (maxSynthNotes))
-                    fail (path (where, "notes"), "has " + std::to_string (notes->size()) + " notes; a pattern holds at most "
-                                                     + std::to_string (maxSynthNotes));
-                for (std::size_t i = 0; i < notes->size(); ++i)
-                    t.notes.push_back (readNote ((*notes)[i], path (where, "notes") + "[" + std::to_string (i) + "]", t.bars));
+                if (partKeys)
+                    onlyKeys (pj, pwhere, { "bars", "notes" });
+                p.bars = readPatternBars (pj, pwhere);
+                readNotes (pj, pwhere, p);
             }
-            t.notes = tidyNotes (std::move (t.notes), t.bars);
-        }
-        else if (const auto* clips = field (j, where, "clips", false))
-        {
-            if (! clips->is_array())
-                fail (path (where, "clips"), "must be a list");
-            std::set<int> bars;
-            for (std::size_t i = 0; i < clips->size(); ++i)
+            else
             {
-                const auto clipWhere = path (where, "clips") + "[" + std::to_string (i) + "]";
-                auto c = readClip ((*clips)[i], clipWhere);
-                if (! bars.insert (c.bar).second)
-                    fail (clipWhere + ".bar", std::to_string (c.bar) + " is the start of another clip on this track");
-                t.clips.push_back (std::move (c));
+                if (partKeys)
+                    onlyKeys (pj, pwhere, { "clips" });
+                readClips (pj, pwhere, p);
             }
-            t.clips = tidyClips (std::move (t.clips));
+            return p;
+        };
+
+        if (sectioned == nullptr)
+        {
+            t.parts = { readPart (j, where, false) };
+            return t;
+        }
+        t.parts.assign (sectioned->sections.size(), Part {});
+        if (const auto* parts = field (j, where, "parts", false))
+        {
+            if (! parts->is_object())
+                fail (path (where, "parts"), "must be an object with a part for each section id");
+            for (const auto& [sectionId, pj] : parts->items())
+            {
+                const auto pwhere = path (where, "parts") + "." + sectionId;
+                const int s = sectioned->sectionIndex (sectionId);
+                if (s < 0)
+                    fail (pwhere, "is for a section that isn't in the song's sections");
+                if (! pj.is_object())
+                    fail (pwhere, "must be an object");
+                t.parts[static_cast<std::size_t> (s)] = readPart (pj, pwhere, true);
+            }
         }
         return t;
+    }
+
+    std::vector<Section> readSections (const Json& j)
+    {
+        const auto* list = field (j, "", "sections", true);
+        if (! list->is_array() || list->empty() || list->size() > static_cast<std::size_t> (maxSections))
+            fail ("sections", "must be a list of 1 to " + std::to_string (maxSections) + " sections");
+        std::vector<Section> out;
+        std::set<std::string> ids;
+        for (std::size_t i = 0; i < list->size(); ++i)
+        {
+            const auto where = "sections[" + std::to_string (i) + "]";
+            const auto& sj = (*list)[i];
+            if (! sj.is_object())
+                fail (where, "must be an object");
+            onlyKeys (sj, where, { "id", "name", "bars" });
+            Section sec;
+            sec.id = readString (sj, where, "id", {}, true);
+            if (! ids.insert (sec.id).second)
+                fail (path (where, "id"), "\"" + sec.id + "\" is used by another section");
+            sec.name = readString (sj, where, "name", sec.id);
+            if (sec.name.size() > maxSectionNameLength)
+                fail (path (where, "name"), "must be at most " + std::to_string (maxSectionNameLength) + " characters");
+            sec.bars = readInt (sj, where, "bars", 1, maxSectionBars, 1, true);
+            out.push_back (std::move (sec));
+        }
+        return out;
     }
 
     Song readSong (const Json& j)
     {
         if (! j.is_object())
             fail ("the song", "must be a JSON object");
-        onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "tracks" });
+        const bool sectioned = j.contains ("version") && j["version"].is_number_integer() && j["version"].get<int>() >= 3;
+        if (sectioned)
+            onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "sections", "order", "orderLoops", "tracks" });
+        else
+            onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "tracks" });
         if (! j.contains ("format") || ! j["format"].is_string() || j["format"].get<std::string>() != songFormat)
             fail ("format", "must be \"" + std::string (songFormat) + "\": this isn't a Live DAW song");
         if (! j.contains ("version") || ! j["version"].is_number_integer() || j["version"].get<int>() < 1)
@@ -229,34 +333,120 @@ namespace
                 fail ("synth.preset", "must be a preset's path inside Surge's patches folder, like \"Basses/Bass 1.fxp\"");
         }
 
+        if (sectioned)
+        {
+            s.sections = readSections (j);
+            if (const auto* order = field (j, "", "order", false))
+            {
+                if (! order->is_array())
+                    fail ("order", "must be a list of section ids");
+                for (std::size_t i = 0; i < order->size(); ++i)
+                {
+                    const auto& v = (*order)[i];
+                    if (! v.is_string() || s.sectionIndex (v.get<std::string>()) < 0)
+                        fail ("order[" + std::to_string (i) + "]", "must be the id of one of the song's sections");
+                    s.order.push_back (v.get<std::string>());
+                }
+            }
+            s.orderLoops = readBool (j, "", "orderLoops", false);
+        }
+
         const auto* tracks = field (j, "", "tracks", true);
         if (! tracks->is_array())
             fail ("tracks", "must be a list");
         std::set<std::string> ids;
         for (std::size_t i = 0; i < tracks->size(); ++i)
         {
-            auto t = readTrack ((*tracks)[i], "tracks[" + std::to_string (i) + "]");
+            auto t = readTrack ((*tracks)[i], "tracks[" + std::to_string (i) + "]", sectioned ? &s : nullptr);
             if (! ids.insert (t.id).second)
                 fail ("tracks[" + std::to_string (i) + "].id", "\"" + t.id + "\" is used by another track");
             if (t.type == TrackType::synth && s.synthTrack() != nullptr)
                 fail ("tracks[" + std::to_string (i) + "]", "is a second synth track; a song has at most one (it plays the plugin)");
             s.tracks.push_back (std::move (t));
         }
+        if (! sectioned)
+            s.sections = { Section { "a", "A", legacySectionBars (s) } };  // a song made before sections
+        conform (s);
         return s;
     }
 }
 
-std::string songToJson (const Song& song)
+bool fitsLegacyFormat (const Song& song)
 {
+    if (song.sections.size() != 1 || ! song.order.empty() || song.orderLoops)
+        return false;
+    const auto& sec = song.sections.front();
+    if (sec.id != "a" || sec.name != "A" || sec.bars != legacySectionBars (song))
+        return false;
+    return std::all_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) {
+        return t.type != TrackType::drum || t.parts.empty() || t.parts.front().bars == 1;
+    });
+}
+
+namespace
+{
+    Json stepsJson (const Part& p)
+    {
+        auto list = Json::array();
+        for (int i = 0; i < p.bars * stepsPerBar; ++i)
+            if (p.steps[static_cast<std::size_t> (i)])
+                list.push_back (i + 1);
+        return list;
+    }
+
+    Json notesJson (const Part& p)
+    {
+        auto list = Json::array();
+        for (const auto& n : p.notes)
+            list.push_back (Json { { "step", n.step + 1 }, { "key", noteName (n.key) }, { "length", n.length }, { "velocity", n.velocity } });
+        return list;
+    }
+
+    Json clipsJson (const Part& p)
+    {
+        auto list = Json::array();
+        for (const auto& c : p.clips)
+            list.push_back (Json { { "file", c.file }, { "bar", c.bar }, { "loopBars", c.loopBars } });
+        return list;
+    }
+
+    bool isEmpty (const Part& p, TrackType type)
+    {
+        if (type == TrackType::drum)
+            return p.bars == 1 && std::none_of (p.steps.begin(), p.steps.end(), [] (bool b) { return b; });
+        if (type == TrackType::synth)
+            return p.bars == 1 && p.notes.empty();
+        return p.clips.empty();
+    }
+}
+
+std::string songToJson (const Song& unconformed)
+{
+    Song song = unconformed;  // what a command would leave: written the same way, whoever built it
+    conform (song);
+    const bool legacy = fitsLegacyFormat (song);
     Json j;
     j["format"] = songFormat;
-    j["version"] = song.synthTrack() != nullptr ? songFormatVersion : 1;
+    j["version"] = ! legacy ? songFormatVersion : song.synthTrack() != nullptr ? 2 : 1;
     j["title"] = song.title;
     j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
     j["masterVolume"] = json::number (song.masterVolume);
     if (! song.synthPreset.empty())
         j["synth"]["preset"] = song.synthPreset;
+    if (! legacy)
+    {
+        j["sections"] = Json::array();
+        for (const auto& sec : song.sections)
+            j["sections"].push_back (Json { { "id", sec.id }, { "name", sec.name }, { "bars", sec.bars } });
+        if (! song.order.empty())
+        {
+            j["order"] = Json::array();
+            for (const auto& id : song.order)
+                j["order"].push_back (id);
+            j["orderLoops"] = song.orderLoops;
+        }
+    }
     j["tracks"] = Json::array();
     for (const auto& t : song.tracks)
     {
@@ -270,25 +460,45 @@ std::string songToJson (const Song& song)
         track["pan"] = json::number (t.pan);
         track["mute"] = t.mute;
         track["solo"] = t.solo;
-        if (t.type == TrackType::drum)
+        if (legacy)
         {
-            track["steps"] = Json::array();
-            for (int i = 0; i < stepsPerBar; ++i)
-                if (t.steps[static_cast<std::size_t> (i)])
-                    track["steps"].push_back (i + 1);
-        }
-        else if (t.type == TrackType::synth)
-        {
-            track["bars"] = t.bars;
-            track["notes"] = Json::array();
-            for (const auto& n : t.notes)
-                track["notes"].push_back (Json { { "step", n.step + 1 }, { "key", noteName (n.key) }, { "length", n.length }, { "velocity", n.velocity } });
+            const Part empty;
+            const auto& p = t.parts.empty() ? empty : t.parts.front();
+            if (t.type == TrackType::drum)
+                track["steps"] = stepsJson (p);
+            else if (t.type == TrackType::synth)
+            {
+                track["bars"] = p.bars;
+                track["notes"] = notesJson (p);
+            }
+            else
+                track["clips"] = clipsJson (p);
         }
         else
         {
-            track["clips"] = Json::array();
-            for (const auto& c : t.clips)
-                track["clips"].push_back (Json { { "file", c.file }, { "bar", c.bar }, { "loopBars", c.loopBars } });
+            Json parts = Json::object();
+            for (std::size_t s = 0; s < song.sections.size() && s < t.parts.size(); ++s)
+            {
+                const auto& p = t.parts[s];
+                if (isEmpty (p, t.type))
+                    continue;
+                Json pj;
+                if (t.type == TrackType::drum)
+                {
+                    if (p.bars != 1)
+                        pj["bars"] = p.bars;
+                    pj["steps"] = stepsJson (p);
+                }
+                else if (t.type == TrackType::synth)
+                {
+                    pj["bars"] = p.bars;
+                    pj["notes"] = notesJson (p);
+                }
+                else
+                    pj["clips"] = clipsJson (p);
+                parts[song.sections[s].id] = pj;
+            }
+            track["parts"] = parts;
         }
         j["tracks"].push_back (track);
     }

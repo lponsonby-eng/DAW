@@ -17,8 +17,8 @@ Track synthTrack (std::vector<Note> notes = {}, int bars = 1)
     t.id = "bass";
     t.name = "Bass";
     t.type = TrackType::synth;
-    t.bars = bars;
-    t.notes = std::move (notes);
+    t.parts[0].bars = bars;
+    t.parts[0].notes = std::move (notes);
     return t;
 }
 
@@ -85,8 +85,8 @@ TEST_CASE ("synth track commands", "[synth]")
 
     song = apply (song, AddTrack { synthTrack ({ note (0, 33, 2) }, 2) });
     REQUIRE (song.synthTrack() != nullptr);
-    CHECK (song.synthTrack()->bars == 2);
-    CHECK (song.synthTrack()->notes == std::vector<Note> { note (0, 33, 2) });
+    CHECK (song.synthTrack()->parts[0].bars == 2);
+    CHECK (song.synthTrack()->parts[0].notes == std::vector<Note> { note (0, 33, 2) });
 
     // At most one synth track.
     auto second = synthTrack();
@@ -95,8 +95,8 @@ TEST_CASE ("synth track commands", "[synth]")
 
     // Replacing the pattern.
     const auto set = apply (song, SetNotes { "bass", 1, { note (4, 45), note (0, 33, 16) } });
-    CHECK (set.synthTrack()->bars == 1);
-    CHECK (set.synthTrack()->notes == std::vector<Note> { note (0, 33, 16), note (4, 45) });
+    CHECK (set.synthTrack()->parts[0].bars == 1);
+    CHECK (set.synthTrack()->parts[0].notes == std::vector<Note> { note (0, 33, 16), note (4, 45) });
 
     // Bad notes change nothing.
     CHECK (apply (song, SetNotes { "bass", 1, { note (16, 33) } }) == song);
@@ -144,7 +144,7 @@ TEST_CASE ("synth tracks in song files: steps from 1, note names, defaults", "[s
     const auto& t = loaded.song->tracks.at (0);
     CHECK (t.type == TrackType::synth);
     CHECK (t.name == "bass");
-    CHECK (t.notes == std::vector<Note> { note (0, 33), note (31, 46, 1, 64) });  // length cut at the pattern's end
+    CHECK (t.parts[0].notes == std::vector<Note> { note (0, 33), note (31, 46, 1, 64) });  // length cut at the pattern's end
 }
 
 TEST_CASE ("bad synth tracks in song files say where", "[synth][songfile]")
@@ -216,23 +216,23 @@ TEST_CASE ("add_synth_track and set_notes", "[synth][tools]")
     const auto* bass = song.synthTrack();
     REQUIRE (bass != nullptr);
     CHECK (bass->id == "bass");
-    CHECK (bass->bars == 2);
-    CHECK (bass->notes == std::vector<Note> { note (0, 33, 2), note (16, 36) });
+    CHECK (bass->parts[0].bars == 2);
+    CHECK (bass->parts[0].notes == std::vector<Note> { note (0, 33, 2), note (16, 36) });
     CHECK_THAT (planToolCall ("add_synth_track", { { "name", "Bass" } }, defaultSong()).label, ContainsSubstring ("Add synth track Bass (id bass), 1 bar"));
 
     CHECK_THAT (toolError (song, "add_synth_track", { { "name", "Lead" } }), ContainsSubstring ("already has a synth track, \"bass\""));
 
     // replace, add, remove
     auto replaced = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "replace" }, { "bars", 1 }, { "notes", json::array ({ noteJson (5, "E2") }) } });
-    CHECK (replaced.synthTrack()->bars == 1);
-    CHECK (replaced.synthTrack()->notes == std::vector<Note> { note (4, 40) });
+    CHECK (replaced.synthTrack()->parts[0].bars == 1);
+    CHECK (replaced.synthTrack()->parts[0].notes == std::vector<Note> { note (4, 40) });
     auto added = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "add" }, { "notes", json::array ({ noteJson (9, "G1") }) } });
-    CHECK (added.synthTrack()->notes.size() == 3);
+    CHECK (added.synthTrack()->parts[0].notes.size() == 3);
     auto removed = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "remove" }, { "notes", json::array ({ noteJson (1, "A1") }) } });
-    CHECK (removed.synthTrack()->notes == std::vector<Note> { note (16, 36) });
+    CHECK (removed.synthTrack()->parts[0].notes == std::vector<Note> { note (16, 36) });
     // Shortening the pattern while adding drops what no longer fits.
     auto shorter = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "add" }, { "bars", 1 }, { "notes", json::array ({ noteJson (9, "G1") }) } });
-    CHECK (shorter.synthTrack()->notes == std::vector<Note> { note (0, 33, 2), note (8, 31) });
+    CHECK (shorter.synthTrack()->parts[0].notes == std::vector<Note> { note (0, 33, 2), note (8, 31) });
 }
 
 TEST_CASE ("bad note input is rejected with a reason Claude can act on", "[synth][tools]")

@@ -31,8 +31,8 @@ struct Rig : Engine
 {
     Rig() { prepare (rate, 1024); }
 
-    void publishNow (Song s) { songs().publishNow (std::make_shared<const Song> (std::move (s))); }
-    void publishAtBar (Song s) { songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
+    void publishNow (Song s) { conform (s); songs().publishNow (std::make_shared<const Song> (std::move (s))); }
+    void publishAtBar (Song s) { conform (s); songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
 
     Stereo render (int total, int blockSize, const std::function<void (int)>& before = {})
     {
@@ -61,7 +61,7 @@ Track drum (std::string id, Instrument instrument, std::vector<int> steps, float
     t.instrument = instrument;
     t.volume = volume;
     t.pan = pan;
-    t.steps = patternFromSteps (steps);
+    t.parts[0].steps = patternFromSteps (steps);
     return t;
 }
 

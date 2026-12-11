@@ -74,6 +74,135 @@ const Track* Song::synthTrack() const noexcept
     return it == tracks.end() ? nullptr : &*it;
 }
 
+int Song::sectionIndex (std::string_view id) const noexcept
+{
+    for (std::size_t i = 0; i < sections.size(); ++i)
+        if (sections[i].id == id)
+            return static_cast<int> (i);
+    return -1;
+}
+
+namespace
+{
+    std::string slug (std::string_view name, std::string_view fallback, std::size_t maxLength = 0)
+    {
+        std::string base;
+        for (char ch : name)
+        {
+            const auto c = static_cast<unsigned char> (ch);
+            if (std::isalnum (c))
+                base += static_cast<char> (std::tolower (c));
+            else if (! base.empty() && base.back() != '-')
+                base += '-';
+        }
+        while (! base.empty() && base.back() == '-')
+            base.pop_back();
+        if (maxLength > 0 && base.size() > maxLength)
+            base.resize (maxLength);
+        return base.empty() ? std::string (fallback) : base;
+    }
+
+    void tidyPart (Part& p, TrackType type)
+    {
+        if (! isPatternBars (p.bars))
+            p.bars = 1;
+        if (type == TrackType::drum)
+        {
+            for (std::size_t i = static_cast<std::size_t> (p.bars * stepsPerBar); i < p.steps.size(); ++i)
+                p.steps[i] = false;
+            p.notes.clear();
+            p.clips.clear();
+        }
+        else if (type == TrackType::synth)
+        {
+            p.steps = {};
+            p.clips.clear();
+            if (! checkNotes (p.notes, p.bars).empty())
+                p.notes.clear();
+            p.notes = tidyNotes (std::move (p.notes), p.bars);
+        }
+        else
+        {
+            p.bars = 1;
+            p.steps = {};
+            p.notes.clear();
+            p.clips = tidyClips (std::move (p.clips));
+        }
+    }
+}
+
+void conform (Song& song)
+{
+    if (song.sections.empty())
+        song.sections.push_back ({ "a", "A", 1 });
+    if (song.sections.size() > static_cast<std::size_t> (maxSections))
+        song.sections.resize (static_cast<std::size_t> (maxSections));
+    for (std::size_t i = 0; i < song.sections.size(); ++i)
+    {
+        auto& sec = song.sections[i];
+        sec.bars = std::clamp (sec.bars, 1, maxSectionBars);
+        if (sec.name.empty())
+            sec.name = sec.id.empty() ? "Section" : sec.id;
+        if (sec.name.size() > maxSectionNameLength)
+            sec.name.resize (maxSectionNameLength);
+        // Ids must be unique and non-empty: a clash gets a fresh one.
+        bool clash = sec.id.empty();
+        for (std::size_t k = 0; k < i && ! clash; ++k)
+            clash = song.sections[k].id == sec.id;
+        if (clash)
+        {
+            Song before;
+            before.sections.assign (song.sections.begin(), song.sections.begin() + static_cast<std::ptrdiff_t> (i));
+            sec.id = uniqueSectionId (before, sec.name);
+        }
+    }
+    for (auto& t : song.tracks)
+    {
+        t.parts.resize (song.sections.size());
+        for (auto& p : t.parts)
+            tidyPart (p, t.type);
+    }
+    // A section holds its parts: it grows to fit its longest pattern and its clips' starts (and
+    // loops), up to maxSectionBars.
+    for (std::size_t i = 0; i < song.sections.size(); ++i)
+    {
+        int need = 1;
+        for (const auto& t : song.tracks)
+        {
+            const auto& p = t.parts[i];
+            if (t.type != TrackType::audio)
+                need = std::max (need, p.bars);
+            for (const auto& c : p.clips)
+                need = std::max (need, c.bar - 1 + std::max (1, c.loopBars));
+        }
+        song.sections[i].bars = std::clamp (std::max (song.sections[i].bars, need), 1, maxSectionBars);
+    }
+    std::erase_if (song.order, [&song] (const std::string& id) { return song.sectionIndex (id) < 0; });
+}
+
+int legacySectionBars (const Song& song)
+{
+    int bars = 1;
+    for (const auto& t : song.tracks)
+        for (const auto& p : t.parts)
+        {
+            if (t.type != TrackType::audio)
+                bars = std::max (bars, p.bars);
+            for (const auto& c : p.clips)
+                bars = std::max (bars, c.bar - 1 + (c.loopBars > 0 ? c.loopBars : maxSectionBars));
+        }
+    return std::min (bars, maxSectionBars);
+}
+
+std::string uniqueSectionId (const Song& song, std::string_view name)
+{
+    const auto base = slug (name, "section", 32);
+    auto id = base;
+    for (int n = 2; song.sectionIndex (id) >= 0; ++n)
+        id = base + "-" + std::to_string (n);
+    return id;
+}
+
 bool isPatternBars (int bars) noexcept { return bars == 1 || bars == 2 || bars == 4; }
 
 namespace
@@ -222,11 +351,21 @@ std::string presetName (std::string_view id)
     return std::string (id);
 }
 
+Pattern resizeSteps (const Pattern& steps, int fromBars, int toBars)
+{
+    Pattern out {};
+    const int from = std::clamp (fromBars, 1, maxPatternBars) * stepsPerBar;
+    const int to = std::clamp (toBars, 1, maxPatternBars) * stepsPerBar;
+    for (int i = 0; i < to; ++i)
+        out[static_cast<std::size_t> (i)] = steps[static_cast<std::size_t> (i % from)];
+    return out;
+}
+
 Pattern patternFromSteps (const std::vector<int>& steps)
 {
     Pattern p {};
     for (auto s : steps)
-        if (s >= 0 && s < stepsPerBar)
+        if (s >= 0 && s < static_cast<int> (p.size()))
             p[static_cast<std::size_t> (s)] = true;
     return p;
 }
@@ -242,7 +381,7 @@ Song defaultSong()
         t.instrument = instrument;
         t.volume = volume;
         t.pan = pan;
-        t.steps = patternFromSteps (hits);
+        t.parts = { Part { .steps = patternFromSteps (hits) } };
         return t;
     };
     s.tracks.push_back (track ("kick", "Kick", Instrument::kick, 0.9f, 0.0f, { 0, 4, 8, 12 }));
@@ -264,6 +403,19 @@ namespace
         for (auto& t : song.tracks)
             if (t.id == id)
                 fn (t);
+    }
+
+    /** The part of track id in section ("" for the first), if both exist and the track has type. */
+    template <typename Fn>
+    void withPart (Song& song, const std::string& id, const std::string& section, TrackType type, Fn&& fn)
+    {
+        const int s = section.empty() ? 0 : song.sectionIndex (section);
+        if (s < 0)
+            return;
+        withTrack (song, id, [&] (Track& t) {
+            if (t.type == type && static_cast<std::size_t> (s) < t.parts.size())
+                fn (t.parts[static_cast<std::size_t> (s)]);
+        });
     }
 }
 
@@ -289,17 +441,21 @@ Song apply (Song song, const Command& command)
             });
         },
         [&] (const ToggleStep& c) {
-            if (c.step >= 0 && c.step < stepsPerBar)
-                withTrack (song, c.id, [&] (Track& t) {
-                    if (t.type == TrackType::drum)
-                        t.steps[static_cast<std::size_t> (c.step)] = ! t.steps[static_cast<std::size_t> (c.step)];
-                });
+            withPart (song, c.id, c.section, TrackType::drum, [&] (Part& p) {
+                if (c.step >= 0 && c.step < p.bars * stepsPerBar)
+                    p.steps[static_cast<std::size_t> (c.step)] = ! p.steps[static_cast<std::size_t> (c.step)];
+            });
         },
         [&] (const SetSteps& c) {
-            withTrack (song, c.id, [&] (Track& t) { if (t.type == TrackType::drum) t.steps = c.steps; });
+            if (! isPatternBars (c.bars))
+                return;
+            withPart (song, c.id, c.section, TrackType::drum, [&] (Part& p) {
+                p.bars = c.bars;
+                p.steps = c.steps;  // conform clears steps past the bars
+            });
         },
         [&] (const SetClips& c) {
-            withTrack (song, c.id, [&] (Track& t) { if (t.type == TrackType::audio) t.clips = tidyClips (c.clips); });
+            withPart (song, c.id, c.section, TrackType::audio, [&] (Part& p) { p.clips = tidyClips (c.clips); });
         },
         [&] (const AddTrack& c) {
             if (! c.track.id.empty() && song.findTrack (c.track.id) == nullptr)
@@ -309,26 +465,13 @@ Song apply (Song song, const Command& command)
                 t.pan = std::isfinite (t.pan) ? std::clamp (t.pan, -1.0f, 1.0f) : 0.0f;
                 if (t.type == TrackType::synth)
                 {
-                    if (song.synthTrack() != nullptr || ! checkNotes (t.notes, t.bars).empty())
+                    if (song.synthTrack() != nullptr)
                         return;
-                    t.steps = {};
-                    t.clips.clear();
-                    t.notes = tidyNotes (std::move (t.notes), t.bars);
+                    for (const auto& p : t.parts)
+                        if (! checkNotes (p.notes, p.bars).empty())
+                            return;
                 }
-                else if (t.type == TrackType::audio)
-                {
-                    t.steps = {};
-                    t.clips = tidyClips (std::move (t.clips));
-                    t.notes.clear();
-                    t.bars = 1;
-                }
-                else
-                {
-                    t.clips.clear();
-                    t.notes.clear();
-                    t.bars = 1;
-                }
-                song.tracks.push_back (std::move (t));
+                song.tracks.push_back (std::move (t));  // conform fits its parts to the sections
             }
         },
         [&] (const RemoveTrack& c) {
@@ -341,15 +484,13 @@ Song apply (Song song, const Command& command)
         [&] (const SetNotes& c) {
             if (! checkNotes (c.notes, c.bars).empty())
                 return;
-            withTrack (song, c.id, [&] (Track& t) {
-                if (t.type == TrackType::synth)
-                {
-                    t.bars = c.bars;
-                    t.notes = tidyNotes (c.notes, c.bars);
-                }
+            withPart (song, c.id, c.section, TrackType::synth, [&] (Part& p) {
+                p.bars = c.bars;
+                p.notes = tidyNotes (c.notes, c.bars);
             });
         },
     }, command);
+    conform (song);
     return song;
 }
 
@@ -362,20 +503,7 @@ Song applyAll (Song song, const std::vector<Command>& commands)
 
 std::string uniqueTrackId (const Song& song, std::string_view name)
 {
-    std::string base;
-    for (char ch : name)
-    {
-        const auto c = static_cast<unsigned char> (ch);
-        if (std::isalnum (c))
-            base += static_cast<char> (std::tolower (c));
-        else if (! base.empty() && base.back() != '-')
-            base += '-';
-    }
-    while (! base.empty() && base.back() == '-')
-        base.pop_back();
-    if (base.empty())
-        base = "track";
-
+    const auto base = slug (name, "track");
     auto id = base;
     for (int n = 2; song.findTrack (id) != nullptr; ++n)
         id = base + "-" + std::to_string (n);

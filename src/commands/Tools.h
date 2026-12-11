@@ -49,6 +49,7 @@ struct ToolOutcome
 };
 
 /** Validates one tool call and turns it into commands, checked against the song as it will be
-    once queued edits land. Pure: changes nothing. */
-ToolOutcome planToolCall (std::string_view name, const nlohmann::json& input, const Song& song);
+    once queued edits land. Pure: changes nothing. Content tools work on the section their input
+    names, or else on defaultSection (the one the musician is editing; "" for the first). */
+ToolOutcome planToolCall (std::string_view name, const nlohmann::json& input, const Song& song, std::string_view defaultSection = {});
 }

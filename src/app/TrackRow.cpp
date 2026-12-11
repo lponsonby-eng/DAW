@@ -7,12 +7,12 @@ namespace
     const juce::Colour stepOn (0xffe8a33d), stepOff (0xff2a2e38), stepOffBeat (0xff353a46), playheadColour (0xff6f7bd6);
 }
 
-void NoteStrip::show (const commands::Track& track)
+void NoteStrip::show (const commands::Part& part)
 {
-    if (track.notes != notes || track.bars != bars)
+    if (part.notes != notes || part.bars != bars)
     {
-        notes = track.notes;
-        bars = std::max (1, track.bars);
+        notes = part.notes;
+        bars = std::max (1, part.bars);
         repaint();
     }
 }
@@ -95,7 +95,8 @@ TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, Match
         b.setColour (juce::TextButton::buttonOnColourId, stepOn);
         b.setTooltip ("Step " + juce::String (i + 1));
         b.onClick = [this, i] {
-            edit (commands::ToggleStep { id, i }, name + " step " + juce::String (i + 1), std::nullopt);
+            const int step = viewBar * commands::stepsPerBar + i;
+            edit (commands::ToggleStep { id, step, sectionId }, name + " step " + juce::String (step + 1), std::nullopt);
         };
     }
 
@@ -147,30 +148,33 @@ TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, Match
     pan.setWantsKeyboardFocus (false);
 }
 
-void TrackRow::show (const commands::Track& track)
+void TrackRow::show (const commands::Track& track, const std::string& section, int sectionIndex)
 {
+    const auto& part = track.parts[static_cast<std::size_t> (std::clamp (sectionIndex, 0, static_cast<int> (track.parts.size()) - 1))];
+    sectionId = section;
     id = track.id;
     name = juce::String (track.name);
     nameLabel.setText (name, juce::dontSendNotification);
     audio = track.type == commands::TrackType::audio;
     synth = track.type == commands::TrackType::synth;
-    patternBars = std::max (1, track.bars);
+    patternBars = std::max (1, part.bars);
+    viewBar = std::min (viewBar, patternBars - 1);
     nameLabel.setTooltip ("id: " + juce::String (track.id) + ", "
                           + (audio ? juce::String ("audio")
                              : synth ? juce::String ("synth, ") + juce::String (patternBars) + (patternBars == 1 ? " bar" : " bars")
                                      : juce::String (std::string (commands::toString (track.instrument)))));
     noteStrip.setVisible (synth);
     if (synth)
-        noteStrip.show (track);
+        noteStrip.show (part);
     for (std::size_t i = 0; i < steps.size(); ++i)
     {
         steps[i].setVisible (! audio && ! synth);
-        steps[i].setToggleState (track.steps[i], juce::dontSendNotification);
+        steps[i].setToggleState (part.steps[static_cast<std::size_t> (viewBar * commands::stepsPerBar) + i], juce::dontSendNotification);
     }
     addClipButton.setVisible (audio);
-    if (audio && (track.clips != clips || clipButtons.size() != track.clips.size()))
+    if (audio && (part.clips != clips || clipButtons.size() != part.clips.size()))
     {
-        clips = track.clips;
+        clips = part.clips;
         clipButtons.clear();
         for (std::size_t i = 0; i < clips.size(); ++i)
         {
@@ -235,7 +239,7 @@ void TrackRow::showClipMenu (std::size_t index)
         loop.addItem (n == 0 ? "Play once" : "Every " + juce::String (n) + (n == 1 ? " bar" : " bars"), true, clip.loopBars == n, [this, index, n, label] {
             auto changed = clips;
             changed[index].loopBars = n;
-            edit (commands::SetClips { id, changed }, label + (n == 0 ? " play once" : " loop " + juce::String (n)), std::nullopt);
+            edit (commands::SetClips { id, changed, sectionId }, label + (n == 0 ? " play once" : " loop " + juce::String (n)), std::nullopt);
         });
     juce::PopupMenu start;
     for (int bar = 1; bar <= 32; ++bar)
@@ -244,7 +248,7 @@ void TrackRow::showClipMenu (std::size_t index)
         start.addItem ("Bar " + juce::String (bar), ! taken, clip.bar == bar, [this, index, bar, label] {
             auto changed = clips;
             changed[index].bar = bar;
-            edit (commands::SetClips { id, changed }, label + " to bar " + juce::String (bar), std::nullopt);
+            edit (commands::SetClips { id, changed, sectionId }, label + " to bar " + juce::String (bar), std::nullopt);
         });
     }
     juce::PopupMenu menu;
@@ -255,7 +259,7 @@ void TrackRow::showClipMenu (std::size_t index)
     menu.addItem ("Remove clip", [this, index, label] {
         auto changed = clips;
         changed.erase (changed.begin() + static_cast<std::ptrdiff_t> (index));
-        edit (commands::SetClips { id, changed }, label + " removed", std::nullopt);
+        edit (commands::SetClips { id, changed, sectionId }, label + " removed", std::nullopt);
     });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (clipButtons[index].get()));
 }
@@ -278,6 +282,8 @@ void TrackRow::setPlayhead (int step, int bar)
 {
     if (synth)
         noteStrip.setPlayhead (step < 0 || bar < 1 ? -1 : ((bar - 1) % patternBars) * commands::stepsPerBar + step);
+    if (step >= 0 && bar >= 1 && (bar - 1) % patternBars != viewBar)
+        step = -1;  // the playing bar of the pattern isn't the one shown
     if (step != playhead)
     {
         playhead = step;

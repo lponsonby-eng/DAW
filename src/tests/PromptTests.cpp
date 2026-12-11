@@ -27,12 +27,12 @@ TEST_CASE ("playing, with an audio track, flags and files", "[prompt]")
     song.metronome = true;
     song.tracks[1].mute = true;
     song.tracks[1].solo = true;
-    song.tracks[2].steps = {};
+    song.tracks[2].parts[0].steps = {};
     commands::Track bass;
     bass.id = "bass";
     bass.name = "Bass loop";
     bass.type = commands::TrackType::audio;
-    bass.clips = { { "audio/bass-loop.wav", 1, 4 }, { "audio/fill.wav", 9, 1 }, { "audio/hit.wav", 17, 0 } };
+    bass.parts[0].clips = { { "audio/bass-loop.wav", 1, 4 }, { "audio/fill.wav", 9, 1 }, { "audio/hit.wav", 17, 0 } };
     song.tracks.push_back (bass);
 
     SongContext context;

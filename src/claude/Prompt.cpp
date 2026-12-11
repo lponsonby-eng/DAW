@@ -44,22 +44,23 @@ namespace
         return std::abs (bpm - std::round (bpm)) < 0.005 ? fixed (bpm, 0) : fixed (bpm, 2);
     }
 
-    std::string pattern (const Pattern& steps)
+    std::string pattern (const Part& p)
     {
         std::string out;
-        for (std::size_t i = 0; i < steps.size(); ++i)
-            if (steps[i])
+        for (int i = 0; i < p.bars * stepsPerBar; ++i)
+            if (p.steps[static_cast<std::size_t> (i)])
                 out += (out.empty() ? "" : " ") + std::to_string (i + 1);
-        return out.empty() ? "empty" : out;
+        const auto bars = p.bars == 1 ? std::string() : std::to_string (p.bars) + " bars, ";
+        return "steps " + bars + (out.empty() ? "empty" : out);
     }
 
-    std::string notes (const Track& t)
+    std::string notes (const Part& p)
     {
-        std::string out = std::to_string (t.bars) + (t.bars == 1 ? " bar" : " bars") + ", notes ";
-        if (t.notes.empty())
+        std::string out = std::to_string (p.bars) + (p.bars == 1 ? " bar" : " bars") + ", notes ";
+        if (p.notes.empty())
             return out + "none";
         bool first = true;
-        for (const auto& n : t.notes)
+        for (const auto& n : p.notes)
         {
             out += (first ? "" : " ") + noteName (n.key) + "@" + std::to_string (n.step + 1) + "+" + std::to_string (n.length);
             if (n.velocity != 100)
@@ -97,6 +98,19 @@ std::string describeSong (const Song& song, const SongContext& context)
          + ", master volume " + fixed (song.masterVolume, 2) + "\n";
     if (! song.synthPreset.empty())
         out += "Synth sound: " + presetName (song.synthPreset) + " (" + song.synthPreset + "), chosen by the musician\n";
+    if (song.sections.size() > 1)
+    {
+        out += "Sections (id: name, bars), each looping until the musician launches another:\n";
+        for (const auto& sec : song.sections)
+            out += "- " + sec.id + ": \"" + sec.name + "\", " + std::to_string (sec.bars) + (sec.bars == 1 ? " bar" : " bars") + "\n";
+        if (! song.order.empty())
+        {
+            out += "Song order:";
+            for (const auto& id : song.order)
+                out += " " + id;
+            out += song.orderLoops ? " (then loops)\n" : " (then stops)\n";
+        }
+    }
     out += "Tracks (id: name, type, volume, pan, flags, what plays):\n";
     for (const auto& t : song.tracks)
     {
@@ -108,8 +122,17 @@ std::string describeSong (const Song& song, const SongContext& context)
         out += t.type == TrackType::drum ? "drum " + std::string (toString (t.instrument))
              : t.type == TrackType::audio ? std::string ("audio") : std::string ("synth (plays the synth plugin)");
         out += ", vol " + fixed (t.volume, 2) + ", pan " + fixed (t.pan, 2) + ", " + flags + ", ";
-        out += t.type == TrackType::drum ? "steps " + pattern (t.steps) : t.type == TrackType::audio ? clips (t.clips) : notes (t);
-        out += "\n";
+        const auto content = [&t] (const Part& p) {
+            return t.type == TrackType::drum ? pattern (p) : t.type == TrackType::audio ? clips (p.clips) : notes (p);
+        };
+        if (song.sections.size() == 1)
+            out += content (t.parts.front()) + "\n";
+        else
+        {
+            out += "in each section:\n";
+            for (std::size_t i = 0; i < song.sections.size(); ++i)
+                out += "    " + song.sections[i].id + ": " + content (t.parts[i]) + "\n";
+        }
     }
     if (song.tracks.empty())
         out += "- (no tracks)\n";

@@ -29,7 +29,7 @@ struct Rig : Engine
 
     explicit Rig (int bs = 100) : blockSize (bs) { prepare (rate, bs); }
 
-    void publish (Song s) { songs().publishNow (std::make_shared<const Song> (std::move (s))); }
+    void publish (Song s) { conform (s); songs().publishNow (std::make_shared<const Song> (std::move (s))); }
     void block()
     {
         std::vector<float> l (static_cast<std::size_t> (blockSize)), r (l);
@@ -76,7 +76,7 @@ Track kick()
     t.name = "Kick";
     t.instrument = Instrument::kick;
     t.volume = 1.0f;
-    t.steps = patternFromSteps ({ 1 });
+    t.parts[0].steps = patternFromSteps ({ 1 });
     return t;
 }
 

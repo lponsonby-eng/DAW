@@ -12,11 +12,22 @@ using Type = Field::Type;
 
 namespace
 {
-    const char* stepsDescription = "Step numbers 1-16 (16th notes; beats start on steps 1, 5, 9, 13)";
+    const char* stepsDescription = "Step numbers, 16 per bar (16th notes; beats start on steps 1, 5, 9, 13; bar 2 is steps 17-32)";
 
     Field stepsField (bool required)
     {
-        return { "steps", Type::stepList, required, 1, stepsPerBar, {}, stepsDescription };
+        return { "steps", Type::stepList, required, 1, stepsPerBar * maxPatternBars, {}, stepsDescription };
+    }
+
+    Field sectionField()
+    {
+        return { "section", Type::string, false, 1, 64, {}, "Section id (default: the section the musician is editing)" };
+    }
+
+    Field drumBarsField()
+    {
+        return { "bars", Type::integer, false, 1, maxPatternBars, {},
+                 "Pattern length in bars: 1, 2 or 4 (default: unchanged, or 1 for a new track). A longer pattern repeats the old one to fill" };
     }
 
     Field fileField()
@@ -27,7 +38,7 @@ namespace
 
     Field barField (bool required)
     {
-        return { "bar", Type::integer, required, 1, maxBar, {}, "Bar the clip starts on; 1 is the first bar after play" + std::string (required ? "" : " (default 1)") };
+        return { "bar", Type::integer, required, 1, maxSectionBars, {}, "Bar the clip starts on, counted from its section's start (1 is the first bar)" + std::string (required ? "" : " (default 1)") };
     }
 
     constexpr int maxPatternSteps = 4 * stepsPerBar;
@@ -60,38 +71,43 @@ const std::vector<ToolDefinition>& toolDefinitions()
         { "set_master_volume", "Set the master output volume.",
           { { "volume", Type::number, true, 0, 1, {}, "Linear gain 0-1" } } },
         { "set_pattern",
-          "Edit a drum track's one-bar, 16-step pattern. Use mode 'replace' to write a whole new pattern, or 'add'/'remove' to change only some steps.",
+          "Edit a drum track's step pattern in one section (1, 2 or 4 bars of 16 steps; it repeats to fill the section). Use mode 'replace' to write a whole new pattern, or 'add'/'remove' to change only some steps.",
           { { "track_id", Type::string, true, 1, 64, {}, "" },
             stepsField (true),
             { "mode", Type::choice, true, 0, 0, { "replace", "add", "remove" },
-              "replace: exactly these steps sound; add: also turn these on; remove: turn these off" } } },
+              "replace: exactly these steps sound; add: also turn these on; remove: turn these off" },
+            drumBarsField(),
+            sectionField() } },
         { "set_track_mix", "Change a track's volume, pan, mute or solo. Leave out what should stay the same.",
           { { "track_id", Type::string, true, 1, 64, {}, "" },
             { "volume", Type::number, false, 0, 1, {}, "Linear gain 0-1" },
             { "pan", Type::number, false, -1, 1, {}, "-1 hard left, 0 centre, 1 hard right" },
             { "mute", Type::boolean, false, 0, 0, {}, "" },
             { "solo", Type::boolean, false, 0, 0, {}, "" } } },
-        { "add_track", "Add a new drum track using one of the built-in instruments, optionally with a pattern.",
+        { "add_track", "Add a new drum track using one of the built-in instruments, optionally with a pattern in one section.",
           { { "name", Type::string, true, 1, 40, {}, "" },
             { "instrument", Type::choice, true, 0, 0, { "kick", "snare", "hat" }, "" },
-            stepsField (false) } },
+            stepsField (false),
+            drumBarsField(),
+            sectionField() } },
         { "add_audio_track",
           "Add an audio track that plays a file (a stem, loop or one-shot) in time with the bars. Audio plays at its own speed: tempo changes don't stretch it.",
-          { { "name", Type::string, true, 1, 40, {}, "" }, fileField(), barField (false), loopField() } },
+          { { "name", Type::string, true, 1, 40, {}, "" }, fileField(), barField (false), loopField(), sectionField() } },
         { "add_clip",
           "Place an audio file on an audio track. A track plays one clip at a time: a clip starting cuts off the one before. A clip already starting on that bar is replaced.",
-          { { "track_id", Type::string, true, 1, 64, {}, "" }, fileField(), barField (true), loopField() } },
+          { { "track_id", Type::string, true, 1, 64, {}, "" }, fileField(), barField (true), loopField(), sectionField() } },
         { "remove_clip", "Remove the clip that starts on a given bar of an audio track.",
-          { { "track_id", Type::string, true, 1, 64, {}, "" }, barField (true) } },
+          { { "track_id", Type::string, true, 1, 64, {}, "" }, barField (true), sectionField() } },
         { "add_synth_track",
           "Add the synth track: a looping note pattern that plays the synth plugin (the musician picks its sound). A song has at most one synth track.",
-          { { "name", Type::string, true, 1, 40, {}, "" }, barsField (false), notesField (false) } },
+          { { "name", Type::string, true, 1, 40, {}, "" }, barsField (false), notesField (false), sectionField() } },
         { "set_notes",
           "Edit the synth track's note pattern. Use mode 'replace' to write a whole new part, 'add' to add notes, or 'remove' to take out notes (matched by step and key).",
           { { "track_id", Type::string, true, 1, 64, {}, "" },
             notesField (true),
             { "mode", Type::choice, true, 0, 0, { "replace", "add", "remove" }, "" },
-            barsField (false) } },
+            barsField (false),
+            sectionField() } },
         { "remove_track", "Delete a track. Only do this when the musician clearly asks for it.",
           { { "track_id", Type::string, true, 1, 64, {}, "" } } },
         { "undo", "Undo the most recent change (yours or the musician's), including one still waiting for the next bar.", {} },
@@ -337,6 +353,21 @@ namespace
 
     std::string barsText (int bars) { return std::to_string (bars) + (bars == 1 ? " bar" : " bars"); }
 
+    /** Which section a content tool works on, or -1 with problem set. */
+    int sectionFor (const json& input, const Song& song, std::string_view fallback, std::string& problem)
+    {
+        if (! input.contains ("section"))
+            return std::max (0, song.sectionIndex (fallback));  // the edited section, or the first
+        const auto id = input["section"].get<std::string>();
+        if (const int s = song.sectionIndex (id); s >= 0)
+            return s;
+        std::string ids;
+        for (const auto& sec : song.sections)
+            ids += (ids.empty() ? "" : ", ") + sec.id;
+        problem = "No section with id \"" + id + "\". Section ids: " + ids + ".";
+        return -1;
+    }
+
     ToolOutcome unknownTrack (const Song& song, const std::string& id)
     {
         std::string ids;
@@ -346,7 +377,7 @@ namespace
     }
 }
 
-ToolOutcome planToolCall (std::string_view name, const json& input, const Song& song)
+ToolOutcome planToolCall (std::string_view name, const json& input, const Song& song, std::string_view defaultSection)
 {
     const auto& tools = toolDefinitions();
     const auto tool = std::find_if (tools.begin(), tools.end(), [name] (const ToolDefinition& t) { return t.name == name; });
@@ -354,6 +385,15 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         return error ("Unknown tool \"" + std::string (name) + "\".");
     if (const auto problem = validate (*tool, input); ! problem.empty())
         return error ("Invalid input for " + tool->name + ": " + problem + ".");
+
+    // Content tools work on one section.
+    std::string sectionProblem;
+    const int sec = sectionFor (input, song, defaultSection, sectionProblem);
+    if (sec < 0)
+        return error (sectionProblem);
+    const auto secIndex = static_cast<std::size_t> (sec);
+    const std::string secId = song.sections[secIndex].id;
+    const std::string inSection = song.sections.size() > 1 ? " in " + song.sections[secIndex].name : "";
 
     if (name == "set_tempo")
     {
@@ -380,15 +420,26 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
             return error ("\"" + id + "\" is an audio track: it has clips, not steps. Use add_clip or remove_clip.");
         if (track->type == TrackType::synth)
             return error ("\"" + id + "\" is the synth track: it has notes, not drum steps. Use set_notes.");
+        const auto& part = track->parts[secIndex];
+        const int bars = input.contains ("bars") ? input["bars"].get<int>() : part.bars;
+        if (! isPatternBars (bars))
+            return error ("Invalid input for set_pattern: bars must be 1, 2 or 4.");
         const auto steps = stepNumbers (input["steps"]);
+        if (! steps.empty() && steps.back() >= bars * stepsPerBar)
+            return error ("Step " + std::to_string (steps.back() + 1) + " is past the end of a " + barsText (bars) + " pattern (steps 1 to "
+                          + std::to_string (bars * stepsPerBar) + "). Give bars to make it longer.");
         const auto wanted = patternFromSteps (steps);
         const auto mode = input["mode"].get<std::string>();
         Pattern pattern = wanted;
         if (mode != "replace")
+        {
+            const auto current = resizeSteps (part.steps, part.bars, bars);
             for (std::size_t i = 0; i < pattern.size(); ++i)
-                pattern[i] = mode == "add" ? (track->steps[i] || wanted[i]) : (track->steps[i] && ! wanted[i]);
+                pattern[i] = mode == "add" ? (current[i] || wanted[i]) : (current[i] && ! wanted[i]);
+        }
         const std::string verb = mode == "replace" ? "pattern" : mode == "add" ? "add steps" : "remove steps";
-        return edit (SetSteps { id, pattern }, track->name + " " + verb + " " + stepsText (steps));
+        return edit (SetSteps { id, pattern, bars, secId },
+                     track->name + " " + verb + " " + stepsText (steps) + (bars != part.bars ? " (" + barsText (bars) + ")" : "") + inSection);
     }
     if (name == "set_track_mix")
     {
@@ -413,8 +464,18 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         t.name = input["name"].get<std::string>();
         t.id = uniqueTrackId (song, t.name);
         t.instrument = instrumentFromString (input["instrument"].get<std::string>()).value_or (Instrument::kick);
+        t.parts.assign (song.sections.size(), Part {});
+        auto& part = t.parts[secIndex];
+        part.bars = input.contains ("bars") ? input["bars"].get<int>() : 1;
+        if (! isPatternBars (part.bars))
+            return error ("Invalid input for add_track: bars must be 1, 2 or 4.");
         if (input.contains ("steps"))
-            t.steps = patternFromSteps (stepNumbers (input["steps"]));
+        {
+            const auto steps = stepNumbers (input["steps"]);
+            if (! steps.empty() && steps.back() >= part.bars * stepsPerBar)
+                return error ("Step " + std::to_string (steps.back() + 1) + " is past the end of a " + barsText (part.bars) + " pattern. Give bars to make it longer.");
+            part.steps = patternFromSteps (steps);
+        }
         const auto label = "Add track " + t.name + " (id " + t.id + ")";
         return edit (AddTrack { t }, label);
     }
@@ -429,8 +490,9 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         t.name = input["name"].get<std::string>();
         t.id = uniqueTrackId (song, t.name);
         t.volume = 0.8f;
-        t.clips = { *clip };
-        return edit (AddTrack { t }, "Add audio track " + t.name + " (id " + t.id + "): " + clipText (*clip));
+        t.parts.assign (song.sections.size(), Part {});
+        t.parts[secIndex].clips = { *clip };
+        return edit (AddTrack { t }, "Add audio track " + t.name + " (id " + t.id + "): " + clipText (*clip) + inSection);
     }
     if (name == "add_clip" || name == "remove_clip")
     {
@@ -442,7 +504,7 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
             return error ("\"" + id + "\" is a drum track: it has steps, not clips. Use add_audio_track for audio.");
         if (track->type == TrackType::synth)
             return error ("\"" + id + "\" is the synth track: it has notes, not clips. Use add_audio_track for audio.");
-        auto clips = track->clips;
+        auto clips = track->parts[secIndex].clips;
         if (name == "add_clip")
         {
             std::string problem;
@@ -450,18 +512,18 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
             if (! clip)
                 return error ("Invalid input for add_clip: " + problem + ".");
             clips.push_back (*clip);
-            return edit (SetClips { id, clips }, track->name + " clip " + clipText (*clip));
+            return edit (SetClips { id, clips, secId }, track->name + " clip " + clipText (*clip) + inSection);
         }
         const auto bar = input["bar"].get<int>();
         if (std::erase_if (clips, [bar] (const Clip& c) { return c.bar == bar; }) == 0)
         {
             std::string bars;
-            for (const auto& c : track->clips)
+            for (const auto& c : track->parts[secIndex].clips)
                 bars += (bars.empty() ? "" : ", ") + std::to_string (c.bar);
             return error ("No clip on " + track->name + " starts at bar " + std::to_string (bar) + ". Clips start at bars: "
                           + (bars.empty() ? "none" : bars) + ".");
         }
-        return edit (SetClips { id, clips }, track->name + " remove clip at bar " + std::to_string (bar));
+        return edit (SetClips { id, clips, secId }, track->name + " remove clip at bar " + std::to_string (bar) + inSection);
     }
     if (name == "add_synth_track")
     {
@@ -471,13 +533,15 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         t.type = TrackType::synth;
         t.name = input["name"].get<std::string>();
         t.id = uniqueTrackId (song, t.name);
-        t.bars = input.contains ("bars") ? input["bars"].get<int>() : 1;
+        t.parts.assign (song.sections.size(), Part {});
+        auto& part = t.parts[secIndex];
+        part.bars = input.contains ("bars") ? input["bars"].get<int>() : 1;
         if (input.contains ("notes"))
-            t.notes = notesFromInput (input["notes"]);
-        if (const auto problem = checkNotes (t.notes, t.bars); ! problem.empty())
+            part.notes = notesFromInput (input["notes"]);
+        if (const auto problem = checkNotes (part.notes, part.bars); ! problem.empty())
             return error ("Invalid input for add_synth_track: " + problem + ".");
-        t.notes = tidyNotes (std::move (t.notes), t.bars);
-        return edit (AddTrack { t }, "Add synth track " + t.name + " (id " + t.id + "), " + barsText (t.bars) + ": " + notesText (t.notes));
+        part.notes = tidyNotes (std::move (part.notes), part.bars);
+        return edit (AddTrack { t }, "Add synth track " + t.name + " (id " + t.id + "), " + barsText (part.bars) + ": " + notesText (part.notes) + inSection);
     }
     if (name == "set_notes")
     {
@@ -488,7 +552,8 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         if (track->type != TrackType::synth)
             return error ("\"" + id + "\" isn't the synth track; only the synth track has notes."
                           + (song.synthTrack() != nullptr ? " The synth track is \"" + song.synthTrack()->id + "\"." : " Add one with add_synth_track."));
-        const int bars = input.contains ("bars") ? input["bars"].get<int>() : track->bars;
+        const auto& part = track->parts[secIndex];
+        const int bars = input.contains ("bars") ? input["bars"].get<int>() : part.bars;
         const auto given = notesFromInput (input["notes"]);
         if (const auto problem = checkNotes (given, bars); ! problem.empty())
             return error ("Invalid input for set_notes: " + problem + ".");
@@ -498,7 +563,7 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
             notes = given;
         else
         {
-            for (const auto& n : track->notes)  // a shorter pattern drops what no longer fits
+            for (const auto& n : part.notes)  // a shorter pattern drops what no longer fits
                 if (n.step < bars * stepsPerBar)
                     notes.push_back ({ n.step, n.key, std::min (n.length, bars * stepsPerBar - n.step), n.velocity });
             if (mode == "add")
@@ -510,16 +575,16 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
                     return std::any_of (given.begin(), given.end(), [&n] (const Note& g) { return g.step == n.step && g.key == n.key; });
                 });
                 if (notes.size() == before)
-                    return error ("None of those notes are in " + track->name + ". Its notes: " + notesText (track->notes) + ".");
+                    return error ("None of those notes are in " + track->name + inSection + ". Its notes: " + notesText (part.notes) + ".");
             }
             if (const auto problem = checkNotes (notes, bars); ! problem.empty())
                 return error ("Invalid input for set_notes: " + problem + ".");
         }
         notes = tidyNotes (std::move (notes), bars);
         const std::string verb = mode == "replace" ? "notes" : mode == "add" ? "add" : "remove";
-        return edit (SetNotes { id, bars, notes },
+        return edit (SetNotes { id, bars, notes, secId },
                      track->name + " " + verb + " " + notesText (mode == "replace" ? notes : given)
-                         + (bars != track->bars || mode == "replace" ? " (" + barsText (bars) + ")" : ""));
+                         + (bars != part.bars || mode == "replace" ? " (" + barsText (bars) + ")" : "") + inSection);
     }
     if (name == "remove_track")
     {

@@ -347,8 +347,9 @@ void Engine::mapTracks (const commands::Song* song) noexcept
             t.targetR = g * std::min (1.0f, 1.0f + track.pan);
 
             // A clip that was edited away (removed, or its file changed) fades out.
-            const auto stillThere = [&track] (const ClipVoice& v) {
-                return std::any_of (track.clips.begin(), track.clips.end(), [&v] (const commands::Clip& c) {
+            const auto& clips = playingPart (track).clips;
+            const auto stillThere = [&clips] (const ClipVoice& v) {
+                return std::any_of (clips.begin(), clips.end(), [&v] (const commands::Clip& c) {
                     return c.bar == v.clipBar && clipFileHash (c.file) == v.fileHash;
                 });
             };
@@ -444,14 +445,16 @@ void Engine::startClips (const commands::Song& song) noexcept
         if (track.type != commands::TrackType::audio)
             continue;
         // The clip in charge at this bar is the last one starting at or before it (clips are sorted).
+        // Clip bars count from the section's start.
+        const int bar = sectionBar (&song, songBar);
         const commands::Clip* current = nullptr;
-        for (const auto& c : track.clips)
-            if (c.bar <= songBar)
+        for (const auto& c : playingPart (track).clips)
+            if (c.bar <= bar)
                 current = &c;
         if (current == nullptr)
             continue;
-        const bool starts = current->bar == songBar
-                         || (current->loopBars > 0 && (songBar - current->bar) % current->loopBars == 0);
+        const bool starts = current->bar == bar
+                         || (current->loopBars > 0 && (bar - current->bar) % current->loopBars == 0);
         if (! starts)
             continue;
 
@@ -574,7 +577,9 @@ void Engine::transportSample (const commands::Song*& song) noexcept
             for (int i = 0; i < mappedTracks; ++i)
             {
                 const auto& track = song->tracks[static_cast<std::size_t> (i)];
-                if (track.steps[static_cast<std::size_t> (step)])
+                const auto& part = playingPart (track);
+                const auto partStep = ((sectionBar (song, songBar) - 1) % part.bars) * commands::stepsPerBar + step;
+                if (track.type == commands::TrackType::drum && part.steps[static_cast<std::size_t> (partStep)])
                     trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])].voice.trigger (track.instrument);
             }
     }
@@ -631,13 +636,14 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
 void Engine::triggerSynthStep (const commands::Song* song, int bar, std::int64_t stepInBar, int offset, std::int64_t at) noexcept
 {
     const auto* track = song != nullptr ? song->synthTrack() : nullptr;
-    if (track == nullptr || track->mute || track->notes.empty())
+    if (track == nullptr || track->mute || playingPart (*track).notes.empty())
         return;
     if (! track->solo && std::any_of (song->tracks.begin(), song->tracks.end(), [] (const commands::Track& t) { return t.solo; }))
         return;
-    const auto patternStep = static_cast<int> (((bar - 1) % track->bars) * commands::stepsPerBar + stepInBar);
+    const auto& part = playingPart (*track);
+    const auto patternStep = static_cast<int> (((sectionBar (song, bar) - 1) % part.bars) * commands::stepsPerBar + stepInBar);
     const double samplesPerStep = sampleRate * 60.0 / (song->bpm * commands::stepsPerBeat);
-    for (const auto& n : track->notes)
+    for (const auto& n : part.notes)
     {
         if (n.step < patternStep)
             continue;

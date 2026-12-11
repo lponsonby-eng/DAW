@@ -20,8 +20,8 @@ public:
 
     explicit NoteEditor (EditFn onEdit);
 
-    /** Shows this synth track (as it will be once queued edits land). */
-    void show (const commands::Track&);
+    /** Shows this synth track's part in one section (as it will be once queued edits land). */
+    void show (const commands::Track&, const commands::Section&, int sectionIndex);
     /** The playhead as a step within the pattern, or -1. */
     void setPlayhead (int patternStep);
 
@@ -39,6 +39,8 @@ private:
 
     EditFn edit;
     commands::Track track;
+    commands::Part part;      // track's part in the section shown
+    std::string section;      // that section's id
     bool placedOctave = false;
     int lowKey = 36;  // C2
     int playhead = -1;

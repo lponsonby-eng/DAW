@@ -12,9 +12,14 @@ namespace livedaw::commands
 /** Song files: one JSON file per song in /songs. See docs/phase4-sequencer-songs.md for the format.
     Never call these on the audio thread. */
 inline constexpr std::string_view songFormat = "livedaw-song";
-/** Version 2 adds synth tracks (phase 9). Songs without one are still written as version 1, so
-    older builds can open them. */
-inline constexpr int songFormatVersion = 2;
+/** Version 2 adds synth tracks (phase 9); version 3 adds sections (phase 12). A song is written
+    in the oldest version that holds it, so older builds can open it: a song with one plain section
+    is written as version 1 or 2. */
+inline constexpr int songFormatVersion = 3;
+
+/** Whether the song can be written as version 1 or 2: one section, the one a migrated song gets
+    ("a", named "A", legacySectionBars long), no song order, and only 1-bar drum parts. */
+bool fitsLegacyFormat (const Song&);
 
 struct SongLoad
 {

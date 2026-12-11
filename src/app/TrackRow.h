@@ -16,7 +16,7 @@ class NoteStrip final : public juce::Component, public juce::SettableTooltipClie
 {
 public:
     std::function<void()> onClick;
-    void show (const commands::Track&);
+    void show (const commands::Part&);
     void setPlayhead (int patternStep);  // -1 for none
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override
@@ -53,8 +53,10 @@ public:
 
     TrackRow (EditFn onEdit, ClipStateFn clipState, AddClipFn onAddClip, MatchClipFn onMatchClip, OpenNotesFn onOpenNotes);
 
-    void show (const commands::Track&);
-    /** The step in the bar (-1 for none) and the song's bar, counted from 1. */
+    /** Shows the track's part in one section (sectionIndex into the song's sections). */
+    void show (const commands::Track&, const std::string& sectionId, int sectionIndex);
+    /** The step in the bar (-1 for none) and the bar within the playing section, counted from 1;
+        pass -1 for the step when the section shown isn't playing. */
     void setPlayhead (int step, int bar);
     /** Updates the clips' loading status (cheap; call from a timer). */
     void refreshClipStates();
@@ -74,6 +76,8 @@ private:
     MatchClipFn matchClip;
     OpenNotesFn openNotes;
     std::string id;
+    std::string sectionId;  // the section shown and edited
+    int viewBar = 0;        // drum tracks: which bar of the pattern the step buttons show, from 0
     juce::String name;
     bool audio = false, synth = false;
     int patternBars = 1;

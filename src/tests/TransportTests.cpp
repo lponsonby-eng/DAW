@@ -24,8 +24,8 @@ struct Rig : Engine
 {
     Rig() { prepare (rate, 1024); }
 
-    void publishNow (Song s) { songs().publishNow (std::make_shared<const Song> (std::move (s))); }
-    void publishAtBar (Song s) { songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
+    void publishNow (Song s) { conform (s); songs().publishNow (std::make_shared<const Song> (std::move (s))); }
+    void publishAtBar (Song s) { conform (s); songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
 
     /** Renders `total` samples in blocks of `blockSize`; `before` runs ahead of each block with the
         index of the block's first sample, like the message thread doing things between callbacks. */

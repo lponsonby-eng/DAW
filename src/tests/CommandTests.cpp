@@ -20,10 +20,10 @@ TEST_CASE ("toggling a step changes one step on one track only", "[commands]")
 {
     const auto song = defaultSong();
     const auto next = apply (song, ToggleStep { "kick", 1 });
-    CHECK (next.tracks[0].steps[1] == ! song.tracks[0].steps[1]);
+    CHECK (next.tracks[0].parts[0].steps[1] == ! song.tracks[0].parts[0].steps[1]);
     int changed = 0;
     for (int i = 0; i < stepsPerBar; ++i)
-        changed += next.tracks[0].steps[static_cast<std::size_t> (i)] != song.tracks[0].steps[static_cast<std::size_t> (i)];
+        changed += next.tracks[0].parts[0].steps[static_cast<std::size_t> (i)] != song.tracks[0].parts[0].steps[static_cast<std::size_t> (i)];
     CHECK (changed == 1);
     CHECK (next.tracks[1] == song.tracks[1]);
     CHECK (apply (song, ToggleStep { "kick", 16 }) == song);
@@ -94,21 +94,21 @@ TEST_CASE ("step edits apply to drum tracks, clip edits to audio tracks", "[comm
     Track audio;
     audio.id = "bass";
     audio.type = TrackType::audio;
-    audio.steps[0] = true;                      // ignored: audio tracks have no steps
-    audio.clips = { { "bass.wav", 1, 0 } };
+    audio.parts[0].steps[0] = true;                      // ignored: audio tracks have no steps
+    audio.parts[0].clips = { { "bass.wav", 1, 0 } };
     song = apply (song, AddTrack { audio });
     const auto* t = song.findTrack ("bass");
     REQUIRE (t != nullptr);
-    CHECK (t->steps == Pattern {});
-    CHECK (t->clips.size() == 1);
+    CHECK (t->parts[0].steps == Pattern {});
+    CHECK (t->parts[0].clips.size() == 1);
 
     CHECK (apply (song, ToggleStep { "bass", 3 }) == song);
     CHECK (apply (song, SetSteps { "bass", patternFromSteps ({ 1 }) }) == song);
     CHECK (apply (song, SetClips { "kick", { { "x.wav", 1, 0 } } }) == song);
 
     const auto changed = apply (song, SetClips { "bass", { { "fill.wav", 5, 0 }, { "loop.wav", 1, 4 } } });
-    REQUIRE (changed.findTrack ("bass")->clips.size() == 2);
-    CHECK (changed.findTrack ("bass")->clips[0].file == "loop.wav");
+    REQUIRE (changed.findTrack ("bass")->parts[0].clips.size() == 2);
+    CHECK (changed.findTrack ("bass")->parts[0].clips[0].file == "loop.wav");
 }
 
 TEST_CASE ("the synth preset is a library id, or none", "[commands]")

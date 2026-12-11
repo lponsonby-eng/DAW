@@ -30,8 +30,8 @@ struct Rig : Engine
 {
     Rig() { prepare (rate, 1024); }
 
-    void publish (Song s) { songs().publishNow (std::make_shared<const Song> (std::move (s))); }
-    void publishAtBar (Song s) { songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
+    void publish (Song s) { conform (s); songs().publishNow (std::make_shared<const Song> (std::move (s))); }
+    void publishAtBar (Song s) { conform (s); songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
     void publish (ClipBank b) { clipBanks().publishNow (std::make_shared<const ClipBank> (std::move (b))); }
 
     Stereo render (int total, int blockSize = 128, const std::function<void (int)>& before = {})
@@ -86,7 +86,7 @@ Song audioSong (std::vector<Clip> clips, float pan = 0.0f)
     t.type = TrackType::audio;
     t.volume = 1.0f;
     t.pan = pan;
-    t.clips = tidyClips (std::move (clips));
+    t.parts[0].clips = tidyClips (std::move (clips));
     s.tracks.push_back (t);
     return s;
 }

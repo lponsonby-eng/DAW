@@ -158,6 +158,20 @@ private:
     void stopClips (bool fade) noexcept;
     void scheduleSynth (const commands::Song* song, int numSamples) noexcept;
     void triggerSynthStep (const commands::Song* song, int bar, std::int64_t stepInBar, int offset, std::int64_t at) noexcept;
+    /** The section playing now, and a song bar's place in it (1-based). */
+    int playingSection = 0;
+    const commands::Part& playingPart (const commands::Track& t) const noexcept
+    {
+        return t.parts[static_cast<std::size_t> (std::min<int> (playingSection, static_cast<int> (t.parts.size()) - 1))];
+    }
+    int sectionBar (const commands::Song* song, int bar) const noexcept
+    {
+        if (song == nullptr || bar < 1)
+            return bar;
+        const auto& sections = song->sections;
+        const int bars = sections[static_cast<std::size_t> (std::min<int> (playingSection, static_cast<int> (sections.size()) - 1))].bars;
+        return (bar - 1) % bars + 1;
+    }
     void releaseSynthNotesDue (std::int64_t at, int offset) noexcept;
     void releaseSynthNotes() noexcept;
 

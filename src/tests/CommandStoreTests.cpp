@@ -191,7 +191,7 @@ Track synthTrackFor (const std::vector<Note>& notes = {})
     t.id = "synth";
     t.name = "Synth";
     t.type = TrackType::synth;
-    t.notes = notes;
+    t.parts[0].notes = notes;
     return t;
 }
 }
@@ -216,7 +216,7 @@ TEST_CASE ("a take of many edits, minutes apart, is one undo and one redo", "[st
     CHECK (store.present() == before);
     CHECK_FALSE (store.undoLabel().has_value());
     CHECK (store.redo() == "Record take (5 notes)");
-    CHECK (store.present().synthTrack()->notes.size() == 5);
+    CHECK (store.present().synthTrack()->parts[0].notes.size() == 5);
 }
 
 TEST_CASE ("a take that changes nothing leaves no undo step", "[store][take]")
@@ -253,7 +253,7 @@ TEST_CASE ("undo during a take: later notes start a new step", "[store][take]")
     CHECK (store.undo() == "Take (1 note)");
     store.dispatchInTake (SetNotes { "synth", 1, { { 8, 50, 1, 100 } } }, "Take (1 note)");
     CHECK (store.undo() == "Take (1 note)");
-    CHECK (store.present().synthTrack()->notes.empty());
+    CHECK (store.present().synthTrack()->parts[0].notes.empty());
     CHECK (store.undo() == "Add synth");
 }
 

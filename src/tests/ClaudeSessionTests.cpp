@@ -175,7 +175,7 @@ TEST_CASE ("tool calls run, their results go back, and Claude's reply ends the t
 
     CHECK_FALSE (rig.session.busy());
     CHECK (rig.host.store.present().bpm == 124.0);
-    CHECK (hits (rig.host.store.present().findTrack ("kick")->steps) == std::vector<int> { 13 });
+    CHECK (hits (rig.host.store.present().findTrack ("kick")->parts[0].steps) == std::vector<int> { 13 });
 
     REQUIRE (rig.claude.seen.size() == 2);
     const auto& first = rig.claude.seen[0];
@@ -216,7 +216,7 @@ TEST_CASE ("during playback a change lands on the next bar, and one undo reverts
     CHECK_THAT (rig.session.transcript()[1].note, ContainsSubstring ("next bar"));
 
     REQUIRE (rig.host.store.flushPending());  // the bar line
-    CHECK (hits (rig.host.store.present().findTrack ("hat")->steps).empty());
+    CHECK (hits (rig.host.store.present().findTrack ("hat")->parts[0].steps).empty());
     CHECK (rig.host.store.present().findTrack ("snare")->volume == 0.3f);
 
     REQUIRE (rig.host.store.undo());  // one press
@@ -436,8 +436,8 @@ TEST_CASE ("Claude writes a bassline on a new synth track, and one undo takes it
 
     const auto* bass = rig.host.store.present().synthTrack();
     REQUIRE (bass != nullptr);
-    CHECK (bass->bars == 2);
-    CHECK (bass->notes.size() == 4);
+    CHECK (bass->parts[0].bars == 2);
+    CHECK (bass->parts[0].notes.size() == 4);
     CHECK (rig.claude.seen[1].back()["content"][0]["content"] == "Applied.");
 
     // The next request shows Claude its own notes.

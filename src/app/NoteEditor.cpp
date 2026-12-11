@@ -21,8 +21,8 @@ NoteEditor::NoteEditor (EditFn onEdit) : edit (std::move (onEdit))
 {
     clearButton.setTooltip ("Remove every note (one Undo brings them back)");
     clearButton.onClick = [this] {
-        if (! track.notes.empty())
-            edit (commands::SetNotes { track.id, track.bars, {} }, juce::String (track.name) + " notes cleared", std::nullopt);
+        if (! part.notes.empty())
+            edit (commands::SetNotes { track.id, part.bars, {}, section }, juce::String (track.name) + " notes cleared", std::nullopt);
     };
     for (auto* b : { &octaveDown, &octaveUp, &clearButton })
     {
@@ -50,9 +50,9 @@ NoteEditor::NoteEditor (EditFn onEdit) : edit (std::move (onEdit))
     barsBox.setTooltip ("The pattern's length; made longer, it repeats to fill");
     barsBox.onChange = [this] {
         const int bars = patternBars[std::clamp (barsBox.getSelectedId() - 1, 0, 2)];
-        if (bars == track.bars)
+        if (bars == part.bars)
             return;
-        edit (commands::SetNotes { track.id, bars, commands::resizePattern (track.notes, track.bars, bars) },
+        edit (commands::SetNotes { track.id, bars, commands::resizePattern (part.notes, part.bars, bars), section },
               juce::String (track.name) + " pattern " + juce::String (bars) + (bars == 1 ? " bar" : " bars"), std::nullopt);
     };
     for (auto* c : { &lengthBox, &barsBox })
@@ -60,20 +60,22 @@ NoteEditor::NoteEditor (EditFn onEdit) : edit (std::move (onEdit))
     setLowKey (lowKey);
 }
 
-void NoteEditor::show (const commands::Track& t)
+void NoteEditor::show (const commands::Track& t, const commands::Section& sec, int sectionIndex)
 {
     const bool firstShow = track.id != t.id;
     track = t;
-    barsBox.setSelectedId (t.bars == 4 ? 3 : t.bars == 2 ? 2 : 1, juce::dontSendNotification);
-    clearButton.setEnabled (! t.notes.empty());
+    part = t.parts[static_cast<std::size_t> (std::clamp (sectionIndex, 0, static_cast<int> (t.parts.size()) - 1))];
+    section = sec.id;
+    barsBox.setSelectedId (part.bars == 4 ? 3 : part.bars == 2 ? 2 : 1, juce::dontSendNotification);
+    clearButton.setEnabled (! part.notes.empty());
     if (firstShow || ! placedOctave)
     {
         // Start on the octave of the lowest note, so the part is in view.
-        placedOctave = ! t.notes.empty();
+        placedOctave = ! part.notes.empty();
         int lowest = 127;
-        for (const auto& n : t.notes)
+        for (const auto& n : part.notes)
             lowest = std::min (lowest, n.key);
-        setLowKey (t.notes.empty() ? 36 : lowest - lowest % 12);
+        setLowKey (part.notes.empty() ? 36 : lowest - lowest % 12);
     }
     else
         setLowKey (lowKey);  // the counts of notes out of view may have changed
@@ -94,7 +96,7 @@ void NoteEditor::setLowKey (int key)
     octaveDown.setEnabled (lowKey > 0);
     octaveUp.setEnabled (lowKey < 108);
     int below = 0, above = 0;
-    for (const auto& n : track.notes)
+    for (const auto& n : part.notes)
     {
         if (n.key < lowKey)
             ++below;
@@ -124,7 +126,7 @@ void NoteEditor::paint (juce::Graphics& g)
 {
     g.fillAll (background);
     const auto grid = gridArea();
-    const int steps = std::max (1, track.bars) * commands::stepsPerBar;
+    const int steps = std::max (1, part.bars) * commands::stepsPerBar;
     const float cellW = static_cast<float> (grid.getWidth()) / static_cast<float> (steps);
     const float cellH = static_cast<float> (grid.getHeight()) / static_cast<float> (visibleKeys);
     const auto rowY = [&] (int key) { return static_cast<float> (grid.getBottom()) - static_cast<float> (key - lowKey + 1) * cellH; };
@@ -153,7 +155,7 @@ void NoteEditor::paint (juce::Graphics& g)
         g.fillRect (juce::Rectangle<float> (static_cast<float> (grid.getX()) + static_cast<float> (playhead) * cellW, static_cast<float> (grid.getY()),
                                             cellW, static_cast<float> (grid.getHeight())));
     }
-    for (const auto& n : track.notes)
+    for (const auto& n : part.notes)
     {
         if (n.key < lowKey || n.key >= lowKey + visibleKeys)
             continue;
@@ -169,16 +171,16 @@ void NoteEditor::mouseDown (const juce::MouseEvent& e)
     const auto grid = gridArea();
     if (track.id.empty() || ! grid.contains (e.getPosition()))
         return;
-    const int steps = track.bars * commands::stepsPerBar;
+    const int steps = part.bars * commands::stepsPerBar;
     const int step = std::clamp ((e.x - grid.getX()) * steps / std::max (1, grid.getWidth()), 0, steps - 1);
     const int key = lowKey + std::clamp ((grid.getBottom() - 1 - e.y) * visibleKeys / std::max (1, grid.getHeight()), 0, visibleKeys - 1);
     if (key > 127)
         return;
-    const auto notes = commands::clickNote (track.notes, track.bars, step, key, noteLength());
-    if (notes == track.notes)
+    const auto notes = commands::clickNote (part.notes, part.bars, step, key, noteLength());
+    if (notes == part.notes)
         return;
-    const bool added = notes.size() > track.notes.size();
-    edit (commands::SetNotes { track.id, track.bars, notes },
+    const bool added = notes.size() > part.notes.size();
+    edit (commands::SetNotes { track.id, part.bars, notes, section },
           juce::String (track.name) + " " + commands::noteName (key) + " at step " + juce::String (step + 1) + (added ? " added" : " removed"), std::nullopt);
 }
 

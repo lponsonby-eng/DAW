@@ -661,8 +661,9 @@ void MainComponent::refreshSongControls()
     // The grid shows the song as it will be once queued edits land.
     const auto projected = store.projected();
     rebuildTrackRows (projected);
+    const int shown = editIndex (projected);
     for (std::size_t i = 0; i < trackRows.size(); ++i)
-        trackRows[i]->show (projected.tracks[i]);
+        trackRows[i]->show (projected.tracks[i], projected.sections[static_cast<std::size_t> (shown)].id, shown);
     addSynthButton.setEnabled (projected.synthTrack() == nullptr);
     refreshNoteEditor (projected);
 
@@ -831,9 +832,10 @@ void MainComponent::updateWantedClips()
     const auto projected = store.projected();
     for (const auto* song : { &store.present(), &projected })
         for (const auto& t : song->tracks)
-            for (const auto& c : t.clips)
-                if (std::find (files.begin(), files.end(), c.file) == files.end())
-                    files.push_back (c.file);
+            for (const auto& p : t.parts)  // every section's, so launching one needs no loading
+                for (const auto& c : p.clips)
+                    if (std::find (files.begin(), files.end(), c.file) == files.end())
+                        files.push_back (c.file);
     const auto folder = songFile == juce::File() ? std::filesystem::path()
                                                  : std::filesystem::path (songFile.getParentDirectory().getFullPathName().toStdString());
     clipLoader.want (folder, files);
@@ -923,9 +925,11 @@ void MainComponent::addAudioTrack()
         commands::Track t;
         t.type = commands::TrackType::audio;
         t.name = juce::File::createFileWithoutCheckingPath (relative).getFileNameWithoutExtension().toStdString();
-        t.id = commands::uniqueTrackId (store.projected(), t.name);
+        const auto projected = store.projected();
+        t.id = commands::uniqueTrackId (projected, t.name);
         t.volume = 0.8f;
-        t.clips = { { relative, 1, 0 } };
+        t.parts.assign (projected.sections.size(), commands::Part {});
+        t.parts[static_cast<std::size_t> (editIndex (projected))].clips = { { relative, 1, 0 } };
         edit (commands::AddTrack { t }, "Add audio track " + juce::String (t.name));
     });
 }
@@ -940,7 +944,6 @@ void MainComponent::addSynthTrack()
     t.name = "Synth";
     t.id = commands::uniqueTrackId (projected, "synth");
     t.volume = 0.8f;
-    t.bars = 1;
     edit (commands::AddTrack { t }, "Add synth track", std::nullopt);
     openNotes (t.id);
 }
@@ -966,20 +969,25 @@ void MainComponent::refreshNoteEditor (const commands::Song& projected)
         noteWindow->setVisible (false);  // the track was removed (or undone away)
         return;
     }
-    noteTrackBars = std::max (1, track->bars);
-    noteWindow->setName (juce::String (track->name) + " notes");
-    noteWindow->editor().show (*track);
+    const int shown = editIndex (projected);
+    const auto& section = projected.sections[static_cast<std::size_t> (shown)];
+    noteTrackBars = std::max (1, track->parts[static_cast<std::size_t> (shown)].bars);
+    noteWindow->setName (juce::String (track->name) + " notes" + (projected.sections.size() > 1 ? " - " + juce::String (section.name) : juce::String()));
+    noteWindow->editor().show (*track, section, shown);
 }
 
 void MainComponent::addClip (const std::string& trackId, int bar)
 {
     chooseAudio ([this, trackId, bar] (const std::string& relative) {
-        const auto* track = store.projected().findTrack (trackId);
+        const auto projected = store.projected();
+        const auto* track = projected.findTrack (trackId);
         if (track == nullptr)
             return;
-        auto clips = track->clips;
+        const int shown = editIndex (projected);
+        auto clips = track->parts[static_cast<std::size_t> (shown)].clips;
         clips.push_back ({ relative, bar, 0 });
-        edit (commands::SetClips { trackId, clips }, juce::String (track->name) + " clip " + juce::String (relative) + " at bar " + juce::String (bar));
+        edit (commands::SetClips { trackId, clips, projected.sections[static_cast<std::size_t> (shown)].id },
+              juce::String (track->name) + " clip " + juce::String (relative) + " at bar " + juce::String (bar));
     });
 }
 
@@ -988,7 +996,7 @@ void MainComponent::copyClipsTo (const juce::File& newFolder)
     // Save As to another folder: take the song's audio along, so it still plays from there.
     const auto oldFolder = songFile.getParentDirectory();
     for (const auto& t : store.present().tracks)
-        for (const auto& c : t.clips)
+        for (const auto& c : [&t] { std::vector<commands::Clip> all; for (const auto& p : t.parts) all.insert (all.end(), p.clips.begin(), p.clips.end()); return all; }())
         {
             const auto from = oldFolder.getChildFile (juce::String (c.file));
             const auto to = newFolder.getChildFile (juce::String (c.file));
@@ -1091,7 +1099,6 @@ void MainComponent::startTake()
         t.name = "Synth";
         t.id = commands::uniqueTrackId (projected, "synth");
         t.volume = 0.8f;
-        t.bars = 1;
         store.dispatchInTake (commands::AddTrack { t }, "Record take (0 notes)");
         syncSong();
         projected = store.projected();
@@ -1103,7 +1110,9 @@ void MainComponent::startTake()
         }
     }
     takeTrackId = track->id;
-    take = std::make_unique<commands::NoteRecorder> (track->notes, track->bars);
+    takeSection = editSectionId (projected);
+    const auto& takePart = track->parts[static_cast<std::size_t> (std::max (0, projected.sectionIndex (takeSection)))];
+    take = std::make_unique<commands::NoteRecorder> (takePart.notes, takePart.bars);
     takeVersion = store.version();
     takeSawPlaying = false;
     takeLastPosition = 0.0;
@@ -1140,7 +1149,7 @@ void MainComponent::endTake (bool dropHeld)
 void MainComponent::applyTake()
 {
     const int n = take->recorded();
-    store.dispatchInTake (commands::SetNotes { takeTrackId, take->bars(), take->notes() },
+    store.dispatchInTake (commands::SetNotes { takeTrackId, take->bars(), take->notes(), takeSection },
                           "Record take (" + std::to_string (n) + (n == 1 ? " note)" : " notes)"));
     takeVersion = store.version();
     syncSong();
@@ -1154,16 +1163,19 @@ void MainComponent::pollTake()
     if (store.version() != takeVersion)
     {
         takeVersion = store.version();
-        const auto* track = store.present().findTrack (takeTrackId);
-        if (track == nullptr || track->type != commands::TrackType::synth)
+        const auto& present = store.present();
+        const auto* track = present.findTrack (takeTrackId);
+        const int takeIndex = present.sectionIndex (takeSection);
+        if (track == nullptr || track->type != commands::TrackType::synth || takeIndex < 0)
         {
             engine.setRecording (false);  // the track went: the take ends, keeping what it recorded
             store.endTake();
             take.reset();
             return;
         }
-        if (track->notes != take->notes() || track->bars != take->bars())
-            take->setPattern (track->notes, track->bars);
+        const auto& part = track->parts[static_cast<std::size_t> (takeIndex)];
+        if (part.notes != take->notes() || part.bars != take->bars())
+            take->setPattern (part.notes, part.bars);
     }
     commands::KeyStamp k;
     bool changed = false;
@@ -1410,7 +1422,9 @@ void MainComponent::timerCallback()
     songLabel.setText (song, juce::dontSendNotification);
     playButton.setButtonText (engine.isPlaying() ? "Stop  (Space)" : "Play  (Space)");
     const int playhead = engine.isPlaying() && ! engine.isCountingIn() ? static_cast<int> (engine.beatInBar() * commands::stepsPerBeat) : -1;
-    const int bar = engine.currentBar();
+    int bar = engine.currentBar();
+    if (const int sectionBars = store.present().sections.front().bars; bar >= 1)
+        bar = (bar - 1) % sectionBars + 1;  // the bar within the section
     for (auto& row : trackRows)
         row->setPlayhead (playhead, bar);
     if (noteWindow != nullptr && noteWindow->isVisible())

@@ -42,18 +42,18 @@ TEST_CASE ("tool schemas are JSON Schema objects with descriptions", "[tools]")
     }
     const auto pattern = std::find_if (tools.begin(), tools.end(), [] (const json& t) { return t["name"] == "set_pattern"; });
     REQUIRE (pattern != tools.end());
-    CHECK ((*pattern)["input_schema"]["properties"]["steps"]["items"]["maximum"] == 16);
+    CHECK ((*pattern)["input_schema"]["properties"]["steps"]["items"]["maximum"] == 64);
     CHECK ((*pattern)["input_schema"]["required"] == json ({ "track_id", "steps", "mode" }));
     CHECK ((*pattern)["input_schema"]["properties"]["mode"]["enum"] == json ({ "replace", "add", "remove" }));
 }
 
 TEST_CASE ("set_pattern replaces, adds and removes steps", "[tools]")
 {
-    CHECK (hits (applyOutcome (planToolCall ("set_pattern", { { "track_id", "kick" }, { "steps", { 13 } }, { "mode", "replace" } }, song)).tracks[0].steps)
+    CHECK (hits (applyOutcome (planToolCall ("set_pattern", { { "track_id", "kick" }, { "steps", { 13 } }, { "mode", "replace" } }, song)).tracks[0].parts[0].steps)
            == std::vector<int> { 13 });
-    CHECK (hits (applyOutcome (planToolCall ("set_pattern", { { "track_id", "snare" }, { "steps", { 16 } }, { "mode", "add" } }, song)).tracks[1].steps)
+    CHECK (hits (applyOutcome (planToolCall ("set_pattern", { { "track_id", "snare" }, { "steps", { 16 } }, { "mode", "add" } }, song)).tracks[1].parts[0].steps)
            == std::vector<int> { 5, 13, 16 });
-    CHECK (hits (applyOutcome (planToolCall ("set_pattern", { { "track_id", "hat" }, { "steps", { 1, 9 } }, { "mode", "remove" } }, song)).tracks[2].steps)
+    CHECK (hits (applyOutcome (planToolCall ("set_pattern", { { "track_id", "hat" }, { "steps", { 1, 9 } }, { "mode", "remove" } }, song)).tracks[2].parts[0].steps)
            == std::vector<int> { 3, 5, 7, 11, 13, 15 });
     CHECK (planToolCall ("set_pattern", { { "track_id", "kick" }, { "steps", { 9, 1, 1 } }, { "mode", "replace" } }, song).label == "Kick pattern 1 9");
 }
@@ -73,7 +73,7 @@ TEST_CASE ("add_track picks a fresh id", "[tools]")
     const auto next = applyOutcome (outcome);
     CHECK (next.tracks.back().id == "kick-2");
     CHECK (next.tracks.back().name == "Kick");
-    CHECK (hits (next.tracks.back().steps) == std::vector<int> { 1, 9 });
+    CHECK (hits (next.tracks.back().parts[0].steps) == std::vector<int> { 1, 9 });
     CHECK (outcome.label == "Add track Kick (id kick-2)");
 }
 
@@ -91,7 +91,7 @@ TEST_CASE ("invalid input is rejected, never guessed at", "[tools]")
         CHECK (o.kind == Kind::error);
         return o.message;
     };
-    CHECK_THAT (message ("set_pattern", { { "track_id", "kick" }, { "steps", { 0, 17 } }, { "mode", "replace" } }), ContainsSubstring ("1 to 16"));
+    CHECK_THAT (message ("set_pattern", { { "track_id", "kick" }, { "steps", { 0, 17 } }, { "mode", "replace" } }), ContainsSubstring ("1 to 64"));
     CHECK_THAT (message ("set_tempo", { { "bpm", "120" } }), ContainsSubstring ("bpm must be a number from 40 to 240"));
     CHECK_THAT (message ("set_tempo", { { "bpm", 300 } }), ContainsSubstring ("40 to 240"));
     CHECK_THAT (message ("set_tempo", json::object()), ContainsSubstring ("bpm is required"));
@@ -125,17 +125,17 @@ TEST_CASE ("audio tracks and clips through tools", "[tools]")
     const auto* bass = withBass.findTrack ("bass");
     REQUIRE (bass != nullptr);
     CHECK (bass->type == TrackType::audio);
-    CHECK (bass->clips == std::vector<Clip> { { "audio/bass.wav", 1, 2 } });
+    CHECK (bass->parts[0].clips == std::vector<Clip> { { "audio/bass.wav", 1, 2 } });
 
     const auto clip = planToolCall ("add_clip", json { { "track_id", "bass" }, { "file", "audio/fill.wav" }, { "bar", 8 } }, withBass);
     REQUIRE (clip.kind == Kind::edit);
     CHECK (clip.label == "Bass clip audio/fill.wav at bar 8");
     const auto withFill = applyAll (withBass, clip.commands);
-    CHECK (withFill.findTrack ("bass")->clips.size() == 2);
+    CHECK (withFill.findTrack ("bass")->parts[0].clips.size() == 2);
 
     const auto removed = planToolCall ("remove_clip", json { { "track_id", "bass" }, { "bar", 1 } }, withFill);
     REQUIRE (removed.kind == Kind::edit);
-    CHECK (applyAll (withFill, removed.commands).findTrack ("bass")->clips == std::vector<Clip> { { "audio/fill.wav", 8, 0 } });
+    CHECK (applyAll (withFill, removed.commands).findTrack ("bass")->parts[0].clips == std::vector<Clip> { { "audio/fill.wav", 8, 0 } });
 
     CHECK_THAT (planToolCall ("remove_clip", json { { "track_id", "bass" }, { "bar", 3 } }, withFill).message,
                 ContainsSubstring ("Clips start at bars: 1, 8"));
@@ -146,5 +146,5 @@ TEST_CASE ("audio tracks and clips through tools", "[tools]")
     CHECK_THAT (planToolCall ("add_audio_track", json { { "name", "X" }, { "file", "../../x.wav" } }, song).message,
                 ContainsSubstring ("inside the song's folder"));
     CHECK_THAT (planToolCall ("add_clip", json { { "track_id", "bass" }, { "file", "a.wav" }, { "bar", 0 } }, withFill).message,
-                ContainsSubstring ("bar must be a whole number from 1 to 9999"));
+                ContainsSubstring ("bar must be a whole number from 1 to 16"));
 }

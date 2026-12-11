@@ -159,12 +159,17 @@ private:
     bool reopenAudioDevice();
     std::unique_ptr<commands::NoteRecorder> take;  // while recording
     std::string takeTrackId;
+    std::string takeSection;  // the section a take records into
     bool takeSawPlaying = false;
     double takeLastPosition = 0.0;
     std::uint64_t takeVersion = 0;  // the store's version when the take last looked
     std::unique_ptr<NoteEditorWindow> noteWindow;
     std::string noteTrackId;  // the synth track the note editor shows
     int noteTrackBars = 1;
+    // Sections (phase 12): the one the grid and note editor show and edit ("" until chosen: the first).
+    std::string editSection;
+    int editIndex (const commands::Song& song) const { return std::max (0, song.sectionIndex (editSection)); }
+    const std::string& editSectionId (const commands::Song& song) const { return song.sections[static_cast<std::size_t> (editIndex (song))].id; }
     juce::Component trackList;
     juce::Viewport trackViewport;
     std::vector<std::unique_ptr<TrackRow>> trackRows;

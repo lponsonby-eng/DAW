@@ -19,7 +19,15 @@ enum class Instrument { kick, snare, hat };
 std::string_view toString (Instrument) noexcept;
 std::optional<Instrument> instrumentFromString (std::string_view) noexcept;
 
-using Pattern = std::array<bool, stepsPerBar>;  // one entry per 16th-note step in the bar
+/** Drum and synth parts are 1, 2 or 4 bars long. */
+inline constexpr int maxPatternBars = 4;
+/** One entry per 16th-note step, for up to maxPatternBars bars; a part uses its first bars * 16. */
+using Pattern = std::array<bool, stepsPerBar * maxPatternBars>;
+
+/** Sections (phase 12, docs/phase12-song-sections.md). */
+inline constexpr int maxSectionBars = 16;
+inline constexpr int maxSections = 16;
+inline constexpr std::size_t maxSectionNameLength = 40;
 
 inline constexpr int maxBar = 9999;
 inline constexpr int maxLoopBars = 64;
@@ -55,7 +63,7 @@ struct Note
 };
 
 inline constexpr int maxSynthNotes = 256;
-/** Synth patterns are 1, 2 or 4 bars long. */
+/** Drum and synth patterns are 1, 2 or 4 bars long. */
 bool isPatternBars (int bars) noexcept;
 
 /** "C4" for 60 (middle C), "F#2", "C-1" for 0, "G9" for 127. */
@@ -83,6 +91,27 @@ std::vector<Note> resizePattern (const std::vector<Note>& notes, int fromBars, i
 
 enum class TrackType { drum, audio, synth };
 
+/** One track's content in one section. Which fields count depends on the track's type. */
+struct Part
+{
+    int bars = 1;             // drum and synth: pattern length, 1, 2 or 4; repeats to fill the section
+    Pattern steps {};         // drum: the first bars * 16 steps
+    std::vector<Note> notes;  // synth, as tidyNotes leaves them
+    std::vector<Clip> clips;  // audio, as tidyClips leaves them; bars count from the section's start
+
+    bool operator== (const Part&) const = default;
+};
+
+/** A part of the song that loops until another is launched: intro, verse, chorus... */
+struct Section
+{
+    std::string id;    // unique in the song; parts are filed under it
+    std::string name;  // what the button shows
+    int bars = 1;      // 1 to maxSectionBars
+
+    bool operator== (const Section&) const = default;
+};
+
 struct Track
 {
     std::string id;
@@ -93,10 +122,9 @@ struct Track
     float pan = 0.0f;     // -1 left .. 1 right
     bool mute = false;
     bool solo = false;
-    Pattern steps {};         // drum tracks
-    std::vector<Clip> clips;  // audio tracks, as tidyClips leaves them
-    int bars = 1;             // synth tracks: pattern length, 1, 2 or 4
-    std::vector<Note> notes;  // synth tracks, as tidyNotes leaves them
+    /** The track's content in each section: parts[i] is for the song's sections[i]. conform()
+        keeps the two the same length. */
+    std::vector<Part> parts { Part {} };
 
     bool operator== (const Track&) const = default;
 };
@@ -112,12 +140,32 @@ struct Song
     /** The synth's sound: a sound-library id, the preset's path inside Surge XT's factory
         patches ("Basses/Bass 1.fxp"), or "" for whatever the plugin has loaded. */
     std::string synthPreset;
+    /** At least one; the first is where Play starts. */
+    std::vector<Section> sections { Section { "a", "A", 1 } };
+    /** The song order: section ids to follow in turn, if the performer chooses to. May repeat ids. */
+    std::vector<std::string> order;
+    bool orderLoops = false;  // at the order's end: back to its start (true) or stop
 
     bool operator== (const Song&) const = default;
     const Track* findTrack (std::string_view id) const noexcept;
+    /** The index of a section, or -1. */
+    int sectionIndex (std::string_view id) const noexcept;
     /** The song's synth track (there is at most one: it plays the plugin), or nullptr. */
     const Track* synthTrack() const noexcept;
 };
+
+/** Makes the song's shape consistent: at least one section (with unique, non-empty ids), section
+    bars in range and long enough for the section's parts (its longest pattern, and each clip's
+    start bar plus its loop), every track holding one part per section, part bars valid, and the order
+    naming only existing sections. Every command and every loaded file goes through it. */
+void conform (Song&);
+
+/** The length to give the single section of a song made before sections: enough for its longest
+    pattern and its looping clips (a clip played once counts as 16 bars), at most maxSectionBars. */
+int legacySectionBars (const Song&);
+
+/** A new section id that isn't used yet, derived from a name ("chorus", "chorus-2"). */
+std::string uniqueSectionId (const Song&, std::string_view name);
 
 /** The prototype's starting song: kick, snare and hi-hat at 110 BPM, titled "New song". */
 Song defaultSong();
@@ -129,6 +177,10 @@ bool isPresetId (std::string_view id) noexcept;
 
 /** "Basses/Bass 1.fxp" -> "Bass 1". */
 std::string presetName (std::string_view id);
+
+/** A drum pattern given a new length (1, 2 or 4 bars): made longer, it repeats to fill; made
+    shorter, it keeps its first bars. */
+Pattern resizeSteps (const Pattern& steps, int fromBars, int toBars);
 
 /** Step numbers (0-based) to a pattern. Out-of-range numbers are ignored. */
 Pattern patternFromSteps (const std::vector<int>& steps);

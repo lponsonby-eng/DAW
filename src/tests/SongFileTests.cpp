@@ -50,13 +50,13 @@ TEST_CASE ("the example song round-trips byte for byte", "[songfile]")
     REQUIRE (loaded.song->tracks.size() == 6);
     CHECK (loaded.song->tracks[0].volume == 0.9f);
     CHECK (loaded.song->tracks[4].type == TrackType::audio);
-    CHECK (loaded.song->tracks[4].clips == std::vector<Clip> { { "audio/bass-loop.wav", 1, 1 } });
+    CHECK (loaded.song->tracks[4].parts[0].clips == std::vector<Clip> { { "audio/bass-loop.wav", 1, 1 } });
     // A 2-bar riff for the synth plugin (phase 9), in A minor like the bass loop.
     const auto& synth = loaded.song->tracks[5];
     CHECK (synth.type == TrackType::synth);
-    CHECK (synth.bars == 2);
-    REQUIRE (synth.notes.size() == 12);
-    CHECK (synth.notes[0] == Note { 0, 45, 2, 110 });  // A2 on step 1
+    CHECK (synth.parts[0].bars == 2);
+    REQUIRE (synth.parts[0].notes.size() == 12);
+    CHECK (synth.parts[0].notes[0] == Note { 0, 45, 2, 110 });  // A2 on step 1
     CHECK (songToJson (*loaded.song) == text);
 }
 
@@ -79,9 +79,10 @@ TEST_CASE ("any song survives save and load unchanged", "[songfile]")
     audio.name = "Stem";
     audio.type = TrackType::audio;
     audio.volume = 0.65f;
-    audio.clips = { { "audio/bass loop.wav", 1, 2 }, { "audio/fill.flac", 9, 0 } };
+    audio.parts[0].clips = { { "audio/bass loop.wav", 1, 2 }, { "audio/fill.flac", 9, 0 } };
     song.tracks.push_back (audio);
     song.synthPreset = "Basses/Bass 1.fxp";
+    conform (song);  // as every command leaves a song
 
     const auto text = songToJson (song);
     const auto back = songFromJson (text);
@@ -118,7 +119,7 @@ TEST_CASE ("optional fields take sensible defaults", "[songfile]")
     CHECK (t.volume == 0.7f);
     CHECK (t.pan == 0.0f);
     CHECK_FALSE (t.mute);
-    CHECK (t.steps == Pattern {});
+    CHECK (t.parts[0].steps == Pattern {});
     CHECK (songFromJson (minimal).song.has_value());
 }
 
@@ -126,7 +127,7 @@ TEST_CASE ("bad song files are refused with the place and the problem", "[songfi
 {
     CHECK_THAT (errorFor ("{ not json"), ContainsSubstring ("not valid JSON"));
     CHECK_THAT (errorFor (R"({"format": "something-else", "version": 1, "bpm": 120, "tracks": []})"), ContainsSubstring ("isn't a Live DAW song"));
-    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 3, "bpm": 120, "tracks": []})"), ContainsSubstring ("newer Live DAW"));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 4, "bpm": 120, "tracks": []})"), ContainsSubstring ("newer Live DAW"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "tracks": []})"), ContainsSubstring ("bpm is missing"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 300, "tracks": []})"), ContainsSubstring ("bpm must be a number from 40 to 240"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 120, "tempo": 1, "tracks": []})"), ContainsSubstring ("unknown key \"tempo\""));
@@ -169,7 +170,7 @@ TEST_CASE ("audio tracks are written with one clip per line", "[songfile]")
     t.name = "Bass";
     t.type = TrackType::audio;
     t.volume = 0.8f;
-    t.clips = { { "audio/bass.wav", 1, 2 } };
+    t.parts[0].clips = { { "audio/bass.wav", 1, 2 } };
     song.tracks.push_back (t);
     const auto text = songToJson (song);
     CHECK_THAT (text, ContainsSubstring (R"(      "type": "audio",)"));

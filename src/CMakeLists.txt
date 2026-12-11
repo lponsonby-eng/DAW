@@ -174,6 +174,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SynthEngineTests.cpp
         tests/NoteRecorderTests.cpp
         tests/AutosaveTests.cpp
+        tests/SectionTests.cpp
         tests/RecordingEngineTests.cpp
         tests/LimiterTests.cpp
         tests/DeviceWatchTests.cpp

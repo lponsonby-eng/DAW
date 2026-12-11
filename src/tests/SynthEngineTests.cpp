@@ -87,8 +87,8 @@ struct SynthRig
         slot.setOnline (true);
     }
 
-    void publishNow (Song s) { engine.songs().publishNow (std::make_shared<const Song> (std::move (s))); }
-    void publishAtBar (Song s) { engine.songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
+    void publishNow (Song s) { conform (s); engine.songs().publishNow (std::make_shared<const Song> (std::move (s))); }
+    void publishAtBar (Song s) { conform (s); engine.songs().publishAtBar (std::make_shared<const Song> (std::move (s))); }
 
     /** One block; the host renders this block's request at once, to be heard in the next block. */
     void block()
@@ -114,8 +114,8 @@ Track synth (std::vector<Note> notes, int bars = 1)
     t.name = "Bass";
     t.type = TrackType::synth;
     t.volume = 1.0f;
-    t.bars = bars;
-    t.notes = tidyNotes (std::move (notes), bars);
+    t.parts[0].bars = bars;
+    t.parts[0].notes = tidyNotes (std::move (notes), bars);
     return t;
 }
 
