@@ -201,6 +201,37 @@ MainComponent::MainComponent()
     addAndMakeVisible (songTitleLabel);
     songTitleLabel.setColour (juce::Label::textColourId, juce::Colours::white);
     songTitleLabel.setFont (juce::FontOptions (18.0f, juce::Font::bold));
+    addAndMakeVisible (sectionStrip);
+    sectionStrip.onSelect = [this] (int index, bool launch) {
+        if (launch)
+            launchSection (index);
+        showSection (index);
+    };
+    sectionStrip.onMenu = [this] (int index) { showSectionMenu (index); };
+    sectionStrip.onAdd = [this] { addSection(); };
+    addAndMakeVisible (switchAtBox);
+    switchAtBox.addItem ("Switch at section end", 1);
+    switchAtBox.addItem ("Switch at next bar", 2);
+    switchAtBox.setSelectedId (settings->getBoolValue ("switchAtNextBar", false) ? 2 : 1, juce::dontSendNotification);
+    switchAtBox.setTooltip ("When a launched section starts: when the playing one reaches its end (so phrases aren't cut), or at the next bar line");
+    switchAtBox.onChange = [this] { settings->setValue ("switchAtNextBar", switchAtBox.getSelectedId() == 2); };
+    switchAtBox.setWantsKeyboardFocus (false);
+    addAndMakeVisible (barViewLabel);
+    barViewLabel.setText ("Bar", juce::dontSendNotification);
+    barViewLabel.setColour (juce::Label::textColourId, juce::Colours::white);
+    for (int i = 0; i < commands::maxPatternBars; ++i)
+    {
+        auto& b = barViewButtons[static_cast<std::size_t> (i)];
+        addAndMakeVisible (b);
+        b.setButtonText (juce::String (i + 1));
+        b.setClickingTogglesState (false);
+        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff6f7bd6));
+        b.setTooltip ("Show bar " + juce::String (i + 1) + " of the drum patterns (2- and 4-bar patterns; right-click a track's name to set its length)");
+        b.setWantsKeyboardFocus (false);
+        b.onClick = [this, i] { setViewBar (i); };
+    }
+    setViewBar (0);
+
     addAndMakeVisible (trackViewport);
     trackViewport.setViewedComponent (&trackList, false);
     trackViewport.setScrollBarsShown (true, false);
@@ -662,8 +693,13 @@ void MainComponent::refreshSongControls()
     const auto projected = store.projected();
     rebuildTrackRows (projected);
     const int shown = editIndex (projected);
+    editSection = projected.sections[static_cast<std::size_t> (shown)].id;  // (it may have gone)
     for (std::size_t i = 0; i < trackRows.size(); ++i)
-        trackRows[i]->show (projected.tracks[i], projected.sections[static_cast<std::size_t> (shown)].id, shown);
+    {
+        trackRows[i]->setViewBar (viewBar);
+        trackRows[i]->show (projected.tracks[i], editSection, shown);
+    }
+    refreshSectionStrip();
     addSynthButton.setEnabled (projected.synthTrack() == nullptr);
     refreshNoteEditor (projected);
 
@@ -1222,6 +1258,119 @@ int MainComponent::playingIndex (const commands::Song& song) const
     return findSection (song, engine.playingSectionKey());
 }
 
+// --- Sections (phase 12) ------------------------------------------------------------------------
+
+void MainComponent::launchSection (int index)
+{
+    const auto song = store.projected();
+    if (index < 0 || index >= static_cast<int> (song.sections.size()))
+        return;
+    const auto& sec = song.sections[static_cast<std::size_t> (index)];
+    const bool nextBar = switchAtBox.getSelectedId() == 2;
+    engine.launch (sec.id, nextBar);
+    monitorLines.add ("Launch " + juce::String (sec.name) + (engine.isPlaying() ? (nextBar ? " at the next bar" : " at the section end") : " (Play starts there)"));
+}
+
+void MainComponent::showSection (int index)
+{
+    const auto song = store.projected();
+    if (index < 0 || index >= static_cast<int> (song.sections.size()))
+        return;
+    editSection = song.sections[static_cast<std::size_t> (index)].id;
+    refreshSongControls();
+}
+
+void MainComponent::refreshSectionStrip()
+{
+    const auto song = store.projected();
+    SectionStrip::State s;
+    s.sections = song.sections;
+    s.playing = playingIndex (song);
+    s.launched = findSection (song, engine.launchedSectionKey());
+    s.edited = editIndex (song);
+    s.isPlaying = engine.isPlaying();
+    s.bar = engine.sectionBar();
+    sectionStrip.show (s);
+}
+
+void MainComponent::setViewBar (int bar)
+{
+    viewBar = std::clamp (bar, 0, commands::maxPatternBars - 1);
+    for (int i = 0; i < commands::maxPatternBars; ++i)
+        barViewButtons[static_cast<std::size_t> (i)].setToggleState (i == viewBar, juce::dontSendNotification);
+    refreshSongControls();
+}
+
+void MainComponent::addSection()
+{
+    const auto song = store.projected();
+    commands::Section sec;
+    sec.name = "Section " + std::to_string (song.sections.size() + 1);
+    sec.id = commands::uniqueSectionId (song, sec.name);
+    sec.bars = 4;
+    edit (commands::AddSection { sec, editSectionId (song) }, "Add section " + juce::String (sec.name));
+    editSection = sec.id;
+    refreshSongControls();
+}
+
+void MainComponent::renameSection (const std::string& id)
+{
+    const auto song = store.projected();
+    const int index = song.sectionIndex (id);
+    if (index < 0)
+        return;
+    auto* window = new juce::AlertWindow ("Rename section", "", juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("name", juce::String (song.sections[static_cast<std::size_t> (index)].name));
+    window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([this, id, window] (int result) {
+        const auto name = window->getTextEditorContents ("name").trim().substring (0, static_cast<int> (commands::maxSectionNameLength));
+        if (result == 1 && name.isNotEmpty())
+            edit (commands::UpdateSection { id, name.toStdString(), std::nullopt }, "Rename section to " + name);
+    }), true);
+}
+
+void MainComponent::showSectionMenu (int index)
+{
+    const auto song = store.projected();
+    if (index < 0 || index >= static_cast<int> (song.sections.size()))
+        return;
+    const auto sec = song.sections[static_cast<std::size_t> (index)];
+    const juce::String name (sec.name);
+    juce::PopupMenu menu;
+    menu.addSectionHeader (name);
+    menu.addItem ("Launch", [this, index] { launchSection (index); showSection (index); });
+    menu.addItem ("Edit without launching", [this, index] { showSection (index); });
+    menu.addSeparator();
+    menu.addItem ("Rename...", [this, id = sec.id] { renameSection (id); });
+    juce::PopupMenu length;
+    for (int bars : { 1, 2, 3, 4, 6, 8, 12, 16 })
+        length.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), true, bars == sec.bars, [this, id = sec.id, name, bars] {
+            edit (commands::UpdateSection { id, std::nullopt, bars }, name + " " + juce::String (bars) + (bars == 1 ? " bar" : " bars"));
+        });
+    menu.addSubMenu ("Length", length);
+    const bool full = song.sections.size() >= static_cast<std::size_t> (commands::maxSections);
+    menu.addItem ("Duplicate", ! full, false, [this, sec] {
+        const auto now = store.projected();
+        const auto copyName = sec.name + " 2";
+        const auto newId = commands::uniqueSectionId (now, copyName);
+        edit (commands::DuplicateSection { sec.id, newId, copyName }, "Duplicate section " + juce::String (sec.name));
+        editSection = newId;
+        refreshSongControls();
+    });
+    menu.addItem ("Move left", index > 0, false, [this, id = sec.id, name, index] {
+        edit (commands::MoveSection { id, index - 1 }, "Move section " + name + " left");
+    });
+    menu.addItem ("Move right", index + 1 < static_cast<int> (song.sections.size()), false, [this, id = sec.id, name, index] {
+        edit (commands::MoveSection { id, index + 1 }, "Move section " + name + " right");
+    });
+    menu.addSeparator();
+    menu.addItem ("Delete", song.sections.size() > 1, false, [this, id = sec.id, name] {
+        edit (commands::RemoveSection { id }, "Remove section " + name);
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&sectionStrip).withMousePosition());
+}
+
 void MainComponent::undo()
 {
     store.undo();
@@ -1318,6 +1467,17 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         togglePlay();
         return true;
     }
+    // 1-9 launch sections.
+    if (const auto c = key.getKeyCode(); c >= '1' && c <= '9' && ! key.getModifiers().isAnyModifierKeyDown())
+    {
+        const int index = c - '1';
+        if (index < static_cast<int> (store.projected().sections.size()))
+        {
+            launchSection (index);
+            showSection (index);
+        }
+        return true;
+    }
     if (key == juce::KeyPress ('r') || key == juce::KeyPress ('R'))
     {
         toggleRecord();
@@ -1396,6 +1556,8 @@ void MainComponent::timerCallback()
             pollTake();
     }
     watchAudioDevice();
+    refreshSectionStrip();
+    sectionStrip.tick();
     if (! recoveryQuestionOpen)
         autosave->tick (juce::Time::getMillisecondCounterHiRes(), store.version(), store.version() != savedVersion,
                         store.present(), songFile.getFullPathName().toStdString());
@@ -1636,6 +1798,16 @@ void MainComponent::resized()
     songTitleLabel.setBounds (fileRow);
 
     area.removeFromBottom (52);
+    {
+        auto sectionsRow = area.removeFromTop (40);
+        auto rightSide = sectionsRow.removeFromRight (190 + 4 * 30 + 40);
+        switchAtBox.setBounds (rightSide.removeFromLeft (190).reduced (4, 6));
+        barViewLabel.setBounds (rightSide.removeFromLeft (36));
+        for (auto& b : barViewButtons)
+            b.setBounds (rightSide.removeFromLeft (30).reduced (1, 7));
+        sectionStrip.setBounds (sectionsRow.reduced (0, 2));
+        area.removeFromTop (6);
+    }
     trackViewport.setBounds (area.removeFromTop (std::min (area.getHeight() - 48, 8 * TrackRow::height + 4)));
     area.removeFromTop (8);
     auto bottomRow = area.removeFromTop (40);

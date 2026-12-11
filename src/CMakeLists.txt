@@ -91,6 +91,7 @@ if(LIVEDAW_BUILD_APP)
         app/ClaudePanel.cpp
         app/ControllerHub.cpp
         app/KeepAwake.cpp
+        app/SectionStrip.cpp
         app/MainComponent.cpp
         app/NoteEditor.cpp
         app/SoundMatcher.cpp

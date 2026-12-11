@@ -58,11 +58,14 @@ public:
     /** The step in the bar (-1 for none) and the bar within the playing section, counted from 1;
         pass -1 for the step when the section shown isn't playing. */
     void setPlayhead (int step, int bar);
+    /** Which bar of the drum patterns to show, from 0; a shorter pattern shows it modulo its length. */
+    void setViewBar (int bar) { wantedBar = bar; }
     /** Updates the clips' loading status (cheap; call from a timer). */
     void refreshClipStates();
 
     void resized() override;
     void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;  // right-click on the name: pattern length
 
     static constexpr int height = 34;
 
@@ -77,6 +80,9 @@ private:
     OpenNotesFn openNotes;
     std::string id;
     std::string sectionId;  // the section shown and edited
+    int wantedBar = 0;      // the bar the window asks for
+    commands::Pattern partSteps {};
+    void showLengthMenu();
     int viewBar = 0;        // drum tracks: which bar of the pattern the step buttons show, from 0
     juce::String name;
     bool audio = false, synth = false;

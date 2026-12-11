@@ -86,6 +86,7 @@ TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, Match
 
     addAndMakeVisible (nameLabel);
     nameLabel.setColour (juce::Label::textColourId, juce::Colours::white);
+    nameLabel.addMouseListener (this, false);
 
     for (int i = 0; i < commands::stepsPerBar; ++i)
     {
@@ -158,11 +159,13 @@ void TrackRow::show (const commands::Track& track, const std::string& section, i
     audio = track.type == commands::TrackType::audio;
     synth = track.type == commands::TrackType::synth;
     patternBars = std::max (1, part.bars);
-    viewBar = std::min (viewBar, patternBars - 1);
+    viewBar = wantedBar % patternBars;
+    partSteps = part.steps;
     nameLabel.setTooltip ("id: " + juce::String (track.id) + ", "
                           + (audio ? juce::String ("audio")
                              : synth ? juce::String ("synth, ") + juce::String (patternBars) + (patternBars == 1 ? " bar" : " bars")
-                                     : juce::String (std::string (commands::toString (track.instrument)))));
+                                     : juce::String (std::string (commands::toString (track.instrument))) + ", " + juce::String (patternBars)
+                                           + (patternBars == 1 ? " bar" : " bars") + " (right-click to change)"));
     noteStrip.setVisible (synth);
     if (synth)
         noteStrip.show (part);
@@ -321,5 +324,24 @@ void TrackRow::resized()
     r.removeFromLeft (4);
     soloButton.setBounds (r.removeFromLeft (28));
     layoutClips();
+}
+
+void TrackRow::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == &nameLabel && e.mods.isPopupMenu() && ! audio && ! synth)
+        showLengthMenu();
+}
+
+void TrackRow::showLengthMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader (name + " pattern length");
+    for (int bars : { 1, 2, 4 })
+        menu.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), true, bars == patternBars, [this, bars] {
+            // Longer repeats the pattern; shorter keeps the first bars.
+            edit (commands::SetSteps { id, commands::resizeSteps (partSteps, patternBars, bars), bars, sectionId },
+                  name + " " + juce::String (bars) + (bars == 1 ? " bar" : " bars"), std::nullopt);
+        });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameLabel));
 }
 }

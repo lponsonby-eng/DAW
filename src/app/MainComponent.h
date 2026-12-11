@@ -6,6 +6,7 @@
 #include "app/AudioHost.h"
 #include "common/DeviceWatch.h"
 #include "app/KeepAwake.h"
+#include "app/SectionStrip.h"
 #include "commands/Autosave.h"
 #include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
@@ -176,6 +177,19 @@ private:
     const std::string& editSectionId (const commands::Song& song) const { return song.sections[static_cast<std::size_t> (editIndex (song))].id; }
     juce::Component trackList;
     juce::Viewport trackViewport;
+    // Sections (phase 12).
+    SectionStrip sectionStrip;
+    juce::ComboBox switchAtBox;
+    juce::Label barViewLabel;
+    std::array<juce::TextButton, commands::maxPatternBars> barViewButtons;
+    int viewBar = 0;  // which bar of the drum patterns the grid shows
+    void launchSection (int index);
+    void showSection (int index);
+    void showSectionMenu (int index);
+    void addSection();
+    void renameSection (const std::string& id);
+    void refreshSectionStrip();
+    void setViewBar (int bar);
     std::vector<std::unique_ptr<TrackRow>> trackRows;
     std::vector<std::string> shownTrackIds;
     juce::File songFile;
