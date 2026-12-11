@@ -1305,7 +1305,11 @@ void MainComponent::timerCallback()
          << "   peak " << juce::String (100.0 * s.peakLoad, 1) << "%\n"
          << "Device CPU:      " << juce::String (100.0 * deviceManager.getCpuUsage(), 1) << "%\n"
          << "Blocks:          " << juce::String (static_cast<juce::int64> (s.blocks))
-         << "   PANICs " << juce::String (static_cast<juce::int64> (s.panics));
+         << "   PANICs " << juce::String (static_cast<juce::int64> (s.panics)) << "\n"
+         << "Limiter (-1 dBFS): " << (s.limiterGain < 1.0f ? juce::String (juce::Decibels::gainToDecibels (s.limiterGain), 1) + " dB now" : juce::String ("idle"))
+         << "   most " << juce::String (juce::Decibels::gainToDecibels (s.limiterLowestGain), 1) << " dB";
+    if (s.badBlocks > 0)
+        text << "\nBad audio from the plugin, silenced: " << juce::String (static_cast<juce::int64> (s.badBlocks)) << " blocks";
     statsLabel.setText (text, juce::dontSendNotification);
     pluginLabel.setText (pluginStatusText(), juce::dontSendNotification);
 

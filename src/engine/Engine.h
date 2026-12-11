@@ -4,6 +4,7 @@
 #include "commands/Song.h"
 #include "engine/ClipBank.h"
 #include "engine/DrumVoice.h"
+#include "engine/Limiter.h"
 #include "engine/MidiQueue.h"
 #include "engine/SnapshotExchange.h"
 #include "engine/SpscQueue.h"
@@ -11,6 +12,7 @@
 
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 
 namespace livedaw
@@ -25,6 +27,9 @@ struct EngineStats
     std::uint64_t panics = 0;         // PANICs the audio thread has carried out
     double lastLoad = 0.0;            // processing time / block duration, latest block
     double peakLoad = 0.0;            // highest load since the last resetPeak()
+    float limiterGain = 1.0f;         // the master limiter's gain at the end of the latest block (1 = not acting)
+    float limiterLowestGain = 1.0f;   // its lowest gain since the last resetPeak()
+    std::uint64_t badBlocks = 0;      // blocks where a NaN or infinity was replaced by silence
 };
 
 /**
@@ -122,7 +127,11 @@ public:
     bool isToneEnabled() const noexcept { return toneEnabled.load(); }
 
     EngineStats stats() const noexcept;
-    void resetPeak() noexcept { peakLoadBits.store (0); }
+    void resetPeak() noexcept
+    {
+        peakLoadBits.store (0);
+        limiterLowestBits.store (std::bit_cast<std::uint32_t> (1.0f));
+    }
 
 private:
     // Settings written by any thread, read by the audio thread.
@@ -166,6 +175,10 @@ private:
     // Stats written by the audio thread.
     std::atomic<std::uint64_t> blockCount { 0 }, overrunCount { 0 }, panicCount { 0 };
     std::atomic<std::uint64_t> lastLoadBits { 0 }, peakLoadBits { 0 };
+    std::atomic<std::uint32_t> limiterGainBits { std::bit_cast<std::uint32_t> (1.0f) };
+    std::atomic<std::uint32_t> limiterLowestBits { std::bit_cast<std::uint32_t> (1.0f) };
+    std::atomic<std::uint64_t> badBlockCount { 0 };
+    Limiter limiter;
 
     // Audio-thread state (only touched in prepare() and process()).
     double sampleRate = 48000.0;

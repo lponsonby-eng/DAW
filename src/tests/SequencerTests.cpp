@@ -136,11 +136,12 @@ TEST_CASE ("a render is bit-identical at every block size", "[sequencer]")
 
 TEST_CASE ("pan: hard left leaves the right channel exactly silent, centre is equal power", "[mixer]")
 {
-    const auto left = play (songWith ({ drum ("kick", Instrument::kick, { 0 }, 1.0f, -1.0f) }), stepSamples);
-    CHECK (peak (left.left) > 0.5f);
+    // At half volume, so the master limiter (-1 dBFS) stays out of it: this checks the pan law.
+    const auto left = play (songWith ({ drum ("kick", Instrument::kick, { 0 }, 0.5f, -1.0f) }), stepSamples);
+    CHECK (peak (left.left) > 0.25f);
     CHECK (peak (left.right) == 0.0f);
 
-    const auto centre = play (songWith ({ drum ("kick", Instrument::kick, { 0 }, 1.0f, 0.0f) }), stepSamples);
+    const auto centre = play (songWith ({ drum ("kick", Instrument::kick, { 0 }, 0.5f, 0.0f) }), stepSamples);
     CHECK (centre.left == centre.right);
     CHECK (std::abs (peak (centre.left) / peak (left.left) - std::sqrt (0.5f)) < 1e-5f);
 }

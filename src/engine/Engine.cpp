@@ -42,6 +42,7 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     phase = 0.0;
     gain = 0.0f;
     masterGain = muted.load() ? 0.0f : 1.0f;
+    limiter.prepare (sampleRate);
     synthOffAt.fill (-1);
     nextSynthOff = -1;
     lastSynthStep = -1;
@@ -135,6 +136,17 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         float* pluginOut[] = { pluginLeft.data(), pluginRight.data() };
         pluginSlot->pullAudio (pluginOut, 2, pluginSamples);
     }
+    // A buggy plugin can output NaN or infinity: one such sample would poison the mix (and the
+    // limiter). The plugin's whole block becomes silence instead.
+    bool badBlock = false;
+    for (int i = 0; i < pluginSamples && ! badBlock; ++i)
+        badBlock = ! std::isfinite (pluginLeft[static_cast<std::size_t> (i)]) || ! std::isfinite (pluginRight[static_cast<std::size_t> (i)]);
+    if (badBlock)
+    {
+        std::fill (pluginLeft.begin(), pluginLeft.begin() + pluginSamples, 0.0f);
+        std::fill (pluginRight.begin(), pluginRight.begin() + pluginSamples, 0.0f);
+    }
+    float lowestGain = 1.0f;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -175,6 +187,15 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
             right += pluginR;
         }
 
+        // The last stage before the PANIC fade: nothing louder than -1 dBFS, nothing that isn't a number.
+        if (! std::isfinite (left) || ! std::isfinite (right))
+        {
+            left = right = 0.0f;
+            badBlock = true;
+        }
+        limiter.process (left, right);
+        lowestGain = std::min (lowestGain, limiter.currentGain());
+
         if (numChannels == 1)
         {
             if (output[0] != nullptr)
@@ -190,6 +211,12 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
 
     if (gain == 0.0f)
         phase = 0.0;  // reset so the next tone starts cleanly
+
+    limiterGainBits.store (std::bit_cast<std::uint32_t> (limiter.currentGain()), std::memory_order_relaxed);
+    if (lowestGain < std::bit_cast<float> (limiterLowestBits.load (std::memory_order_relaxed)))
+        limiterLowestBits.store (std::bit_cast<std::uint32_t> (lowestGain), std::memory_order_relaxed);
+    if (badBlock)
+        badBlockCount.fetch_add (1, std::memory_order_relaxed);
 
     playingNow.store (playing, std::memory_order_relaxed);
     countingInNow.store (playing && songBar < 1, std::memory_order_relaxed);
@@ -691,6 +718,9 @@ EngineStats Engine::stats() const noexcept
     s.panics = panicCount.load (std::memory_order_relaxed);
     s.lastLoad = fromBits (lastLoadBits.load (std::memory_order_relaxed));
     s.peakLoad = fromBits (peakLoadBits.load (std::memory_order_relaxed));
+    s.limiterGain = std::bit_cast<float> (limiterGainBits.load (std::memory_order_relaxed));
+    s.limiterLowestGain = std::bit_cast<float> (limiterLowestBits.load (std::memory_order_relaxed));
+    s.badBlocks = badBlockCount.load (std::memory_order_relaxed);
     return s;
 }
 }
