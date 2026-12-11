@@ -114,6 +114,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Record (button, R key, MPK Rec) overdubs what you play on the keys into the synth pattern, quantised to 16ths and corrected for output latency; one take is one undo; a one-bar count-in when started from stop.
 - Tests: the pure NoteRecorder, takes in the command store, engine stamps and count-in, the real-time harness, the controller action; manual script with the MPK on Windows.
 
+**Phase 11: gig safety** — designed, waiting for the go-ahead; design `docs/phase11-gig-safety.md`
+- An always-on master limiter (-1 dBFS, no added latency) and a guard against bad numbers from plugins; recovery when the audio interface drops out; autosave and crash recovery; PANIC on the second controller and a warning for any controller without PANIC; Windows kept awake.
+- Tests: limiter and guard (with the real-time harness), the device watch with a fake clock, autosave and recovery, controller checks; manual script on Windows.
+
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.
 
 ## Decisions (agreed 2026-12-07)
