@@ -1,5 +1,7 @@
 #include "app/MainComponent.h"
 
+#include <limits>
+
 #include "plugins/PluginFiles.h"
 #include "plugins/Presets.h"
 #include "soundmatch/SoundMatch.h"
@@ -225,6 +227,12 @@ MainComponent::MainComponent()
     else
         savedVersion = store.version();
 
+    // Unsaved changes from last time (a crash, or quitting without saving)?
+    autosave = std::make_unique<commands::Autosave> (
+        std::filesystem::path (settings->getFile().getParentDirectory().getFullPathName().toStdString()));
+    if (auto recovery = autosave->start())
+        offerRecovery (std::move (*recovery));
+
     syncSong();
     refreshSongControls();
     initialiseAudio();
@@ -235,6 +243,7 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    autosave->quitCleanly();  // unsaved changes stay in the autosave, offered at the next start
     deviceManager.removeChangeListener (this);
     deviceManager.removeAudioCallback (&audioHost);
     if (supervisor != nullptr)
@@ -702,6 +711,44 @@ juce::File MainComponent::songFolder() const
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
 }
 
+void MainComponent::offerRecovery (commands::Autosave::Recovery recovery)
+{
+    const juce::String title (recovery.song.title);
+    const juce::String when = recovery.savedAt.empty() ? juce::String() : " from " + juce::String (recovery.savedAt);
+    const juce::String message = juce::String (recovery.crashed ? "Live DAW didn't close properly. " : "Live DAW was closed without saving. ")
+                                 + "Recover the unsaved changes to \"" + title + "\"" + when + "?";
+    recoveryQuestionOpen = true;
+    auto shared = std::make_shared<commands::Autosave::Recovery> (std::move (recovery));
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::MessageBoxIconType::QuestionIcon)
+            .withTitle ("Recover unsaved changes?")
+            .withMessage (message)
+            .withButton ("Recover", 1)
+            .withButton ("Discard", 0)
+            .withAssociatedComponent (this),
+        [safe = juce::Component::SafePointer<MainComponent> (this), shared] (int result) {
+            if (safe == nullptr)
+                return;
+            auto& self = *safe;
+            self.recoveryQuestionOpen = false;
+            if (result != 1)
+            {
+                self.autosave->discard();
+                return;
+            }
+            // Opened as unsaved: the song file itself is untouched until Save. Clips are found
+            // from the original song's folder.
+            self.store.reset (shared->song);
+            const juce::File source (juce::String (shared->sourceFile));
+            self.songFile = shared->sourceFile.empty() || ! juce::File::isAbsolutePath (juce::String (shared->sourceFile)) ? juce::File() : source;
+            self.savedVersion = std::numeric_limits<std::uint64_t>::max();  // unsaved
+            self.monitorLines.add ("Recovered unsaved changes to \"" + juce::String (shared->song.title) + "\"");
+            self.syncSong();
+            self.refreshSongControls();
+        });
+}
+
 void MainComponent::newSong()
 {
     store.reset (commands::defaultSong());
@@ -991,7 +1038,12 @@ void MainComponent::watchAudioDevice()
         reopenAudioDevice();
 
     const auto state = deviceWatch.state();
-    otherDeviceButton.setVisible (deviceWatch.offerPlanB (now));
+    if (const bool offer = deviceWatch.offerPlanB (now); offer != otherDeviceButton.isVisible())
+    {
+        otherDeviceButton.setVisible (offer);
+        if (offer)
+            otherDeviceButton.toFront (false);  // over the status panels' bottom edge
+    }
     if (state != deviceStateShown || state == DeviceWatch::State::lost)
     {
         if (state == DeviceWatch::State::back && deviceStateShown == DeviceWatch::State::lost)
@@ -1296,6 +1348,9 @@ void MainComponent::timerCallback()
             pollTake();
     }
     watchAudioDevice();
+    if (! recoveryQuestionOpen)
+        autosave->tick (juce::Time::getMillisecondCounterHiRes(), store.version(), store.version() != savedVersion,
+                        store.present(), songFile.getFullPathName().toStdString());
     claudePanel->tick();
 
     if (SoundMatcher::Reply reply; soundMatcher->poll (reply))
@@ -1419,6 +1474,13 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 10: note recording",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
+    g.setColour (panel);
+    g.fillRoundedRectangle (statusLabel.getBounds().getUnion (statsLabel.getBounds()).expanded (8).toFloat(), 8.0f);
+    g.fillRoundedRectangle (pluginLabel.getBounds().expanded (8).toFloat(), 8.0f);
+    g.fillRoundedRectangle (songLabel.getBounds().expanded (8).toFloat(), 8.0f);
+    g.fillRoundedRectangle (monitorLabel.getBounds().expanded (8).toFloat(), 8.0f);
+
+    // Banners last, over the panels' bottom edges.
     if (const auto state = deviceWatch.state(); state == DeviceWatch::State::lost || state == DeviceWatch::State::back)
     {
         const double now = juce::Time::getMillisecondCounterHiRes();
@@ -1428,9 +1490,9 @@ void MainComponent::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white);
         g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
         g.drawText (state == DeviceWatch::State::lost
-                        ? "Audio interface lost: reconnecting...  (" + juce::String (deviceWatch.lostForMs (now) / 1000.0, 0) + " s)"
+                        ? "Audio interface lost: reconnecting...  (" + juce::String (static_cast<int> (deviceWatch.lostForMs (now) / 1000.0)) + " s)"
                         : "Audio back after " + juce::String (deviceWatch.lastOutageMs() / 1000.0, 1) + " s - press Play to go on",
-                    banner.withTrimmedRight (otherDeviceButton.isVisible() ? 220 : 0), juce::Justification::centred);
+                    banner.withTrimmedLeft (otherDeviceButton.isVisible() ? 240 : 0), juce::Justification::centred);
     }
     else if (mutedShown)
     {
@@ -1441,12 +1503,6 @@ void MainComponent::paint (juce::Graphics& g)
         g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
         g.drawText ("MUTED after PANIC - press Unmute to continue", banner, juce::Justification::centred);
     }
-
-    g.setColour (panel);
-    g.fillRoundedRectangle (statusLabel.getBounds().getUnion (statsLabel.getBounds()).expanded (8).toFloat(), 8.0f);
-    g.fillRoundedRectangle (pluginLabel.getBounds().expanded (8).toFloat(), 8.0f);
-    g.fillRoundedRectangle (songLabel.getBounds().expanded (8).toFloat(), 8.0f);
-    g.fillRoundedRectangle (monitorLabel.getBounds().expanded (8).toFloat(), 8.0f);
 }
 
 void MainComponent::resized()
@@ -1532,7 +1588,7 @@ void MainComponent::resized()
     addAudioButton.setBounds (bottomRow.removeFromLeft (180).reduced (0, 4));
     bottomRow.removeFromLeft (8);
     addSynthButton.setBounds (bottomRow.removeFromLeft (140).reduced (0, 4));
-    otherDeviceButton.setBounds (getLocalBounds().removeFromBottom (44).removeFromRight (220).reduced (8, 6));
+    otherDeviceButton.setBounds (getLocalBounds().removeFromBottom (44).removeFromLeft (240).reduced (8, 6));
     bottomRow.removeFromLeft (16);
     learnButton.setBounds (bottomRow.removeFromLeft (160).reduced (0, 4));
     trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);

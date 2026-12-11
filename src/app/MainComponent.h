@@ -5,6 +5,7 @@
 
 #include "app/AudioHost.h"
 #include "common/DeviceWatch.h"
+#include "commands/Autosave.h"
 #include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
 #include "app/NoteEditor.h"
@@ -185,6 +186,10 @@ private:
 
     std::unique_ptr<ClaudePanel> claudePanel;  // after the store and settings it uses
     std::unique_ptr<SoundMatcher> soundMatcher;
+    // Autosave and crash recovery (phase 11). Ticks are held while the recover question is open.
+    std::unique_ptr<commands::Autosave> autosave;
+    bool recoveryQuestionOpen = false;
+    void offerRecovery (commands::Autosave::Recovery);
     std::optional<std::string> presetSent;      // the song's preset the slot was last asked for
     std::uint64_t presetRequest = 0;
     std::uint64_t panicsSeen = 0;
