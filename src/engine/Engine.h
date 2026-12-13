@@ -14,6 +14,7 @@
 #include "engine/SnapshotExchange.h"
 #include "engine/SpscQueue.h"
 #include "plugins/ipc/Protocol.h"
+#include "record/RecordRing.h"
 
 #include <array>
 #include <atomic>
@@ -122,6 +123,24 @@ public:
         than looping or moving on: how a setlist's Next song ends a song (docs/phase17a-setlist.md).
         Any thread; cleared when the transport stops for any reason. */
     void stopAtSectionEnd (bool on) noexcept { stopAtEnd.store (on); }
+
+    /** The cue output for in-ear monitors (docs/phase17b-cue-and-recording.md). firstChannel is the
+        first output of the pair, counting from 0 (2 = outputs 3+4), or -1 for none. With a cue,
+        the metronome and count-in play on the cue only; the cue also carries the song at
+        songLevel (0..1). The click is at clickLevel (0..2, 1 = as on the main outputs). Any thread. */
+    void setCue (int firstChannel, float songLevel, float clickLevel) noexcept
+    {
+        cueSongLevel.store (std::clamp (songLevel, 0.0f, 1.0f));
+        cueClickLevel.store (std::clamp (clickLevel, 0.0f, 2.0f));
+        cueFirst.store (firstChannel >= 2 ? firstChannel : -1);
+    }
+    int cueChannel() const noexcept { return cueFirst.load(); }
+    /** Whether the last block had a cue (the device has the chosen pair). Any thread. */
+    bool cueActive() const noexcept { return cueActiveNow.load (std::memory_order_relaxed); }
+
+    /** Where the main outputs go to be recorded (the show recorder's ring), or null. Set it before
+        audio starts and keep the ring alive while the engine runs. */
+    void setRecordRing (record::RecordRing* ring) noexcept { recordRing.store (ring); }
     bool stoppingAtSectionEnd() const noexcept { return stopAtEnd.load(); }
     /** How many times the transport stopped because of stopAtSectionEnd (to tell such a stop from Stop). */
     std::uint64_t sectionEndStops() const noexcept { return sectionEndStopCount.load(); }
@@ -279,6 +298,11 @@ private:
     std::atomic<std::uint32_t> limiterLowestBits { std::bit_cast<std::uint32_t> (1.0f) };
     std::atomic<std::uint64_t> badBlockCount { 0 };
     Limiter limiter;
+    Limiter cueLimiter;
+    std::atomic<int> cueFirst { -1 };
+    std::atomic<float> cueSongLevel { 0.5f }, cueClickLevel { 1.0f };
+    std::atomic<bool> cueActiveNow { false };
+    std::atomic<record::RecordRing*> recordRing { nullptr };
 
     // Effects (phase 16): the song's reverb and delay, the kick's duck, the master filter.
     Reverb reverb;

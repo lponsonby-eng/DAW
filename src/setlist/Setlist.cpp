@@ -34,7 +34,7 @@ SetlistLoad setlistFromJson (std::string_view text)
     }
     if (! j.is_object())
         return fail ("must be a JSON object");
-    if (! j.contains ("format") || j["format"] != setlistFormat)
+    if (! j.contains ("format") || ! j["format"].is_string() || j["format"].get<std::string>() != setlistFormat)
         return fail ("isn't a Live DAW setlist (\"format\" must be \"livedaw-setlist\")");
     if (! j.contains ("version") || ! j["version"].is_number_integer())
         return fail ("version must be a whole number");

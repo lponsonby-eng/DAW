@@ -189,6 +189,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SynthsEngineTests.cpp
         tests/SetlistTests.cpp
         tests/RecorderTests.cpp
+        tests/CueEngineTests.cpp
         tests/NoteRecorderTests.cpp
         tests/AutosaveTests.cpp
         tests/SectionTests.cpp

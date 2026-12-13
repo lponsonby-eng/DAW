@@ -43,6 +43,7 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     gain = 0.0f;
     masterGain = muted.load() ? 0.0f : 1.0f;
     limiter.prepare (sampleRate);
+    cueLimiter.prepare (sampleRate);
     try
     {
         reverb.prepare (sampleRate);
@@ -74,6 +75,11 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     const auto started = std::chrono::steady_clock::now();
 
     stopAtEndNow = stopAtEnd.load (std::memory_order_relaxed);
+    const int cueAt = cueFirst.load (std::memory_order_relaxed);
+    const bool cueOn = cueAt >= 2 && cueAt + 1 < numChannels;  // the device has the pair
+    const float cueSong = cueSongLevel.load (std::memory_order_relaxed);
+    const float cueClick = cueClickLevel.load (std::memory_order_relaxed);
+    cueActiveNow.store (cueOn, std::memory_order_relaxed);
 
     // PANIC first: it overrides everything else in this block.
     if (panicRequested.exchange (false))
@@ -247,11 +253,15 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         if (effectsOn)
             applyEffects (left, right, sends);
         masterFilter.process (left, right);
+        float click = 0.0f;
         if (clickRemaining > 0)
         {
-            const float click = metronomeLevel * clickAmplitude * static_cast<float> (std::cos (2.0 * std::numbers::pi * clickPhase));
-            left += click;
-            right += click;
+            click = metronomeLevel * clickAmplitude * static_cast<float> (std::cos (2.0 * std::numbers::pi * clickPhase));
+            if (! cueOn)  // with a cue the click goes there, never to the PA
+            {
+                left += click;
+                right += click;
+            }
             clickPhase += clickIncrement;
             clickPhase -= std::floor (clickPhase);
             clickAmplitude *= clickDecay;
@@ -291,6 +301,16 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
             for (int ch = 0; ch < numChannels; ++ch)
                 if (output[ch] != nullptr)  // the driver may pass null for inactive channels
                     output[ch][i] = (ch % 2 == 0) ? left : right;
+            if (cueOn)
+            {
+                float cueLeft = left * cueSong + click * cueClick;
+                float cueRight = right * cueSong + click * cueClick;
+                cueLimiter.process (cueLeft, cueRight);
+                if (output[cueAt] != nullptr)
+                    output[cueAt][i] = cueLeft;
+                if (output[cueAt + 1] != nullptr)
+                    output[cueAt + 1][i] = cueRight;
+            }
         }
     }
 
@@ -347,6 +367,10 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
                     output[ch][i] *= masterGain;
         }
     }
+
+    // The show recording: exactly what the main outputs carry, after the limiter and the fade.
+    if (auto* ring = recordRing.load (std::memory_order_relaxed); ring != nullptr && output[0] != nullptr)
+        ring->push (output[0], numChannels > 1 ? output[1] : nullptr, numSamples);
 
     // Stats.
     const auto elapsed = std::chrono::duration<double> (std::chrono::steady_clock::now() - started).count();
