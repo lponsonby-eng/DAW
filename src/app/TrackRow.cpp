@@ -312,8 +312,27 @@ void TrackRow::setPlayhead (int step, int bar)
     }
 }
 
+void TrackRow::setKeys (bool on)
+{
+    if (on == keys)
+        return;
+    keys = on;
+    resized();
+    repaint();
+}
+
 void TrackRow::paint (juce::Graphics& g)
 {
+    if (synth && keys)
+    {
+        // The KEYS badge, under the track's name: the keys play this track and Record records into it.
+        const juce::Rectangle<float> badge (static_cast<float> (nameLabel.getX() + 5), 19.0f, 34.0f, 11.0f);
+        g.setColour (juce::Colour (0xffe8a33d));
+        g.fillRoundedRectangle (badge, 3.0f);
+        g.setColour (juce::Colours::black);
+        g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+        g.drawText ("KEYS", badge, juce::Justification::centred, false);
+    }
     if (sampleName.isNotEmpty() && ! audio && ! synth)
     {
         // The sample's name, small, under the track's name.
@@ -332,8 +351,8 @@ void TrackRow::resized()
 {
     auto r = getLocalBounds().reduced (0, 3);
     nameLabel.setBounds (r.removeFromLeft (96));
-    if (sampleName.isNotEmpty())
-        nameLabel.setBounds (nameLabel.getBounds().withHeight (17).withY (0));  // the sample's name goes below
+    if ((sampleName.isNotEmpty() && ! synth && ! audio) || (synth && keys))
+        nameLabel.setBounds (nameLabel.getBounds().withHeight (17).withY (0));  // the sample's name or the KEYS badge goes below
     clipArea = r.withWidth (16 * 26 + 3 * 6);
     noteStrip.setBounds (clipArea.withTrimmedRight (2));
     for (int i = 0; i < commands::stepsPerBar; ++i)
@@ -357,6 +376,8 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
 {
     if (e.eventComponent == &nameLabel && e.mods.isPopupMenu())
         showLengthMenu();
+    else if (e.eventComponent == &nameLabel && synth && onSelectSynth)
+        onSelectSynth (id);
 }
 
 void TrackRow::showLengthMenu()

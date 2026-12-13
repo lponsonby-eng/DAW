@@ -62,6 +62,10 @@ public:
     void setViewBar (int bar) { wantedBar = bar; }
     /** Drum tracks' sample menu (phase 13): choose a file, open the browser for this track. */
     std::function<void (const std::string& trackId)> onChooseSample, onBrowseSamples;
+    /** Synth tracks (phase 16b): a click on the name selects the track for the keys. */
+    std::function<void (const std::string& trackId)> onSelectSynth;
+    /** Whether this synth track is the one the keys play: it shows a KEYS badge. */
+    void setKeys (bool);
     /** Updates the clips' loading status (cheap; call from a timer). */
     void refreshClipStates();
 
@@ -91,7 +95,7 @@ private:
     float reverbSend = 0.0f, delaySend = 0.0f, duckAmount = 0.0f;
     int viewBar = 0;        // drum tracks: which bar of the pattern the step buttons show, from 0
     juce::String name;
-    bool audio = false, synth = false;
+    bool audio = false, synth = false, keys = false;
     int patternBars = 1;
     NoteStrip noteStrip;
     std::vector<commands::Clip> clips;

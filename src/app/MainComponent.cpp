@@ -68,8 +68,11 @@ MainComponent::MainComponent()
 {
     try
     {
-        slot = std::make_unique<PluginSlot>();
-        engine.setPluginSlot (slot.get());
+        for (int k = 0; k < commands::maxSynthTracks; ++k)
+        {
+            slots[static_cast<std::size_t> (k)] = std::make_unique<PluginSlot>();
+            engine.setPluginSlot (k, slots[static_cast<std::size_t> (k)].get());
+        }
     }
     catch (const std::exception& e)
     {
@@ -115,9 +118,10 @@ MainComponent::MainComponent()
         }
     };
     addAndMakeVisible (killHostButton);
+    killHostButton.setTooltip ("Test: kill the plugin host of the synth track the keys play, as a crash would");
     killHostButton.onClick = [this] {
-        if (supervisor != nullptr)
-            supervisor->killHost();
+        if (auto& s = supervisors[static_cast<std::size_t> (keysCopy (store.present()))]; s != nullptr)
+            s->killHost();
     };
 
     addAndMakeVisible (matchButton);
@@ -332,8 +336,9 @@ MainComponent::~MainComponent()
     autosave->quitCleanly();  // unsaved changes stay in the autosave, offered at the next start
     deviceManager.removeChangeListener (this);
     deviceManager.removeAudioCallback (&audioHost);
-    if (supervisor != nullptr)
-        supervisor->stop();
+    for (auto& s : supervisors)
+        if (s != nullptr)
+            s->stop();
     saveAudioSettings();
     deviceManager.closeAudioDevice();
 }
@@ -592,13 +597,52 @@ void MainComponent::openAudioSettings()
 
 void MainComponent::startPluginHost()
 {
-    if (slot == nullptr)
-        return;
-    HostSupervisor::Options options;
-    options.hostExecutable = hostExecutable().getFullPathName().toStdString();
-    options.pluginPath = settings->getValue ("pluginPath").toStdString();
-    supervisor = std::make_unique<HostSupervisor> (*slot, options);
-    supervisor->start();
+    syncPluginCopies();
+}
+
+void MainComponent::syncPluginCopies()
+{
+    const int wanted = std::max (1, static_cast<int> (store.present().synthTracks().size()));
+    for (int k = 0; k < commands::maxSynthTracks; ++k)
+    {
+        const auto i = static_cast<std::size_t> (k);
+        if (slots[i] == nullptr)
+            continue;
+        if (k < wanted && supervisors[i] == nullptr)
+        {
+            HostSupervisor::Options options;
+            options.hostExecutable = hostExecutable().getFullPathName().toStdString();
+            options.pluginPath = settings->getValue ("pluginPath").toStdString();
+            supervisors[i] = std::make_unique<HostSupervisor> (*slots[i], options);
+            supervisors[i]->start();
+            presetSent[i].reset();  // a fresh host: send its sound again
+        }
+        else if (k >= wanted && supervisors[i] != nullptr)
+        {
+            supervisors[i]->stop();  // the slot goes offline: silent, its notes dropped
+            supervisors[i].reset();
+            presetSent[i].reset();
+        }
+    }
+}
+
+void MainComponent::selectKeysTrack (const std::string& trackId)
+{
+    keysTrackId = trackId;
+    const auto projected = store.projected();
+    engine.setKeysCopy (keysCopy (projected));
+    for (std::size_t i = 0; i < trackRows.size() && i < projected.tracks.size(); ++i)
+        trackRows[i]->setKeys (projected.tracks[i].id == keysTrackId);
+}
+
+int MainComponent::keysCopy (const commands::Song& song)
+{
+    if (song.synthCopy (keysTrackId) < 0)
+    {
+        const auto* first = song.synthTrack();
+        keysTrackId = first != nullptr ? first->id : std::string();
+    }
+    return std::max (0, song.synthCopy (keysTrackId));
 }
 
 void MainComponent::choosePlugin()
@@ -618,8 +662,9 @@ void MainComponent::usePlugin (const juce::String& path)
 {
     settings->setValue ("pluginPath", path);
     settings->saveIfNeeded();
-    if (supervisor != nullptr)
-        supervisor->setPlugin (path.toStdString());
+    for (auto& s : supervisors)
+        if (s != nullptr)
+            s->setPlugin (path.toStdString());
 }
 
 void MainComponent::matchSound (const juce::File& audio)
@@ -635,17 +680,24 @@ void MainComponent::showMatches (const SoundMatcher::Reply& reply)
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "No match for " + reply.file.getFileName(), reply.error);
         return;
     }
-    const auto current = store.projected().synthPreset;
+    const auto projected = store.projected();
+    const int copy = keysCopy (projected);
+    const auto current = projected.presetOfCopy (copy);
+    const auto* target = projected.findTrack (keysTrackId);
+    // The selected synth track gets the sound (the keys' sound with no synth track).
+    const juce::String who = target != nullptr ? juce::String (target->name) : juce::String ("Synth");
     juce::PopupMenu menu;
     menu.addSectionHeader (reply.file.getFileName() + ": " + juce::String::fromUTF8 (soundmatch::describeQuery (*reply.result).c_str()));
+    if (projected.synthTracks().size() > 1)
+        menu.addSectionHeader ("For " + who + " (the synth track the keys play)");
     for (const auto& m : reply.result->matches)
-        menu.addItem (juce::String::fromUTF8 (soundmatch::menuLabel (m).c_str()), true, m.id == current, [this, m] {
-            edit (commands::SetSynthPreset { m.id }, "Synth: " + juce::String::fromUTF8 (m.name.c_str()));
+        menu.addItem (juce::String::fromUTF8 (soundmatch::menuLabel (m).c_str()), true, m.id == current, [this, m, who, id = keysTrackId] {
+            edit (commands::SetSynthPreset { m.id, id }, who + ": " + juce::String::fromUTF8 (m.name.c_str()));
         });
     if (! current.empty())
     {
         menu.addSeparator();
-        menu.addItem ("The plugin's own sound", [this] { edit (commands::SetSynthPreset { "" }, "Synth: the plugin's own sound"); });
+        menu.addItem ("The plugin's own sound", [this, who, id = keysTrackId] { edit (commands::SetSynthPreset { "", id }, who + ": the plugin's own sound"); });
     }
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&matchButton));
 }
@@ -665,29 +717,35 @@ juce::File MainComponent::patchesFolder() const
 
 void MainComponent::syncSynthPreset()
 {
-    if (slot == nullptr)
-        return;
-    const auto& id = store.present().synthPreset;  // the present song: queued changes land at the bar
-    if (presetSent && *presetSent == id)
-        return;
-    presetSent = id;
-    std::string path;
-    if (! id.empty())
+    const auto& present = store.present();  // the present song: queued changes land at the bar
+    for (int k = 0; k < commands::maxSynthTracks; ++k)
     {
-        const auto file = soundmatch::presetFile (presets::pathFromUtf8 (patchesFolder().getFullPathName().toStdString()), id).u8string();
-        path.assign (file.begin(), file.end());
+        const auto i = static_cast<std::size_t> (k);
+        if (slots[i] == nullptr || supervisors[i] == nullptr)
+            continue;
+        const auto id = present.presetOfCopy (k);
+        if (presetSent[i] && *presetSent[i] == id)
+            continue;
+        presetSent[i] = id;
+        std::string path;
+        if (! id.empty())
+        {
+            const auto file = soundmatch::presetFile (presets::pathFromUtf8 (patchesFolder().getFullPathName().toStdString()), id).u8string();
+            path.assign (file.begin(), file.end());
+        }
+        presetRequest[i] = slots[i]->requestPreset (path);
     }
-    presetRequest = slot->requestPreset (path);
 }
 
-juce::String MainComponent::presetStatusText()
+juce::String MainComponent::presetStatusText (int copy)
 {
-    const auto& id = store.present().synthPreset;
+    const auto i = static_cast<std::size_t> (copy);
+    const auto id = store.present().presetOfCopy (copy);
     const juce::String name = id.empty() ? juce::String ("none (the plugin's own sound)") : juce::String::fromUTF8 (commands::presetName (id).c_str());
-    if (slot == nullptr || presetRequest == 0)
+    if (slots[i] == nullptr || presetRequest[i] == 0)
         return name;
-    const auto status = slot->presetStatus();
-    if (status.done < presetRequest)
+    const auto status = slots[i]->presetStatus();
+    if (status.done < presetRequest[i])
         return name + " (loading...)";
     if (! status.error.empty())
         return name + " - couldn't load: " + juce::String::fromUTF8 (status.error.c_str());
@@ -696,12 +754,13 @@ juce::String MainComponent::presetStatusText()
 
 juce::String MainComponent::pluginStatusText()
 {
-    if (slot == nullptr)
+    if (slots[0] == nullptr)
         return "Plugin slot unavailable: " + slotError;
-    if (supervisor == nullptr)
+    if (supervisors[0] == nullptr)
         return "Plugin host not started";
+    const auto& slot = slots[0];
 
-    const auto s = supervisor->status();
+    const auto s = supervisors[0]->status();
     const auto path = settings->getValue ("pluginPath");
     const auto name = juce::String::fromUTF8 (plugins::displayName (path.toStdString()).c_str());
 
@@ -728,11 +787,32 @@ juce::String MainComponent::pluginStatusText()
          << "   peak " << juce::String (static_cast<int> (shm.peakRenderMicros.load())) << " us"
          << "\nHost startup:    " << ms (s.startupMs) << "\n"
          << "Host restarts:   " << juce::String (static_cast<juce::int64> (s.restarts))
-         << "\nSynth preset:    " << presetStatusText()
+         << "\nSynth preset:    " << presetStatusText (0)
          << "\n" << soundMatcher->statusText();
     if (s.restarts > 0)
         text << "\nRecovery:        last " << ms (s.lastRecoveryMs) << "   worst " << ms (s.worstRecoveryMs)
              << "\n                 (" << juce::String (s.lastFailure) << ")";
+    // The other plugin copies (docs/phase16b-synths.md): one line each.
+    const auto synths = store.present().synthTracks();
+    for (int k = 1; k < commands::maxSynthTracks; ++k)
+    {
+        const auto& sup = supervisors[static_cast<std::size_t> (k)];
+        if (sup == nullptr)
+            continue;
+        const auto cs = sup->status();
+        const juce::String who = k < static_cast<int> (synths.size()) ? juce::String (synths[static_cast<std::size_t> (k)]->name) : juce::String ("-");
+        text << "\nCopy " << (k + 1) << " (" << who << "): ";
+        switch (cs.state)
+        {
+            case HostSupervisor::State::stopped:  text << "stopped"; break;
+            case HostSupervisor::State::starting: text << "starting..."; break;
+            case HostSupervisor::State::running:  text << "running"; break;
+            case HostSupervisor::State::failed:   text << "FAILED: " << juce::String (cs.error); break;
+        }
+        if (cs.restarts > 0)
+            text << ", " << juce::String (static_cast<juce::int64> (cs.restarts)) << " restarts";
+        text << ", " << presetStatusText (k);
+    }
     return text;
 }
 
@@ -779,12 +859,15 @@ void MainComponent::refreshSongControls()
         trackRows[i]->setViewBar (viewBar);
         trackRows[i]->show (projected.tracks[i], editSection, shown);
     }
+    engine.setKeysCopy (keysCopy (projected));  // also picks the first synth track if the selection went
+    for (std::size_t i = 0; i < trackRows.size(); ++i)
+        trackRows[i]->setKeys (projected.synthTracks().size() > 0 && projected.tracks[i].id == keysTrackId);
     refreshSectionStrip();
     if (sampleWindow != nullptr && sampleWindow->isVisible())
         refreshSampleBrowser();  // drum tracks added, removed or renamed
     if (recreateWindow != nullptr && recreateWindow->isVisible())
         refreshRecreate();  // the song may have been saved
-    addSynthButton.setEnabled (projected.synthTrack() == nullptr);
+    addSynthButton.setEnabled (static_cast<int> (projected.synthTracks().size()) < commands::maxSynthTracks);
     refreshNoteEditor (projected);
 
     updateWantedClips();
@@ -813,6 +896,7 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
             [this] (const std::string& trackId) { openNotes (trackId); });
         row->onChooseSample = [this] (const std::string& trackId) { chooseSampleFile (trackId); };
         row->onBrowseSamples = [this] (const std::string& trackId) { openSampleBrowser (trackId); };
+        row->onSelectSynth = [this] (const std::string& trackId) { selectKeysTrack (trackId); };
         trackList.addAndMakeVisible (*row);
         trackRows.push_back (std::move (row));
     }
@@ -1068,14 +1152,16 @@ void MainComponent::addAudioTrack()
 void MainComponent::addSynthTrack()
 {
     const auto projected = store.projected();
-    if (projected.synthTrack() != nullptr)
+    const auto count = static_cast<int> (projected.synthTracks().size());
+    if (count >= commands::maxSynthTracks)
         return;
     commands::Track t;
     t.type = commands::TrackType::synth;
-    t.name = "Synth";
+    t.name = count == 0 ? "Synth" : "Synth " + std::to_string (count + 1);
     t.id = commands::uniqueTrackId (projected, "synth");
     t.volume = 0.8f;
-    edit (commands::AddTrack { t }, "Add synth track", std::nullopt);
+    edit (commands::AddTrack { t }, "Add synth track " + juce::String (t.name), std::nullopt);
+    selectKeysTrack (t.id);  // the keys play the new track
     openNotes (t.id);
 }
 
@@ -1085,6 +1171,7 @@ void MainComponent::openNotes (const std::string& trackId)
         noteWindow = std::make_unique<NoteEditorWindow> (
             [this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) { edit (c, label, key); });
     noteTrackId = trackId;
+    selectKeysTrack (trackId);  // editing a synth track's notes: the keys play it too
     noteWindow->setVisible (true);
     refreshNoteEditor (store.projected());
     noteWindow->toFront (true);
@@ -1230,7 +1317,8 @@ void MainComponent::startTake()
 {
     store.beginTake();
     auto projected = store.projected();
-    const auto* track = projected.synthTrack();
+    keysCopy (projected);  // a take records into the synth track the keys play
+    const auto* track = projected.findTrack (keysTrackId);
     if (track == nullptr)
     {
         commands::Track t;
@@ -1242,6 +1330,8 @@ void MainComponent::startTake()
         syncSong();
         projected = store.projected();
         track = projected.synthTrack();
+        if (track != nullptr)
+            selectKeysTrack (track->id);
         if (track == nullptr)
         {
             store.endTake();
@@ -2066,6 +2156,7 @@ void MainComponent::timerCallback()
         controllerHub.refresh();
     }
     syncSong();
+    syncPluginCopies();
     syncSynthPreset();
     sendClipBank();
     for (auto& row : trackRows)

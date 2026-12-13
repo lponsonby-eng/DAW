@@ -72,7 +72,7 @@ private:
     void showMatches (const SoundMatcher::Reply&);
     juce::File patchesFolder() const;
     void syncSynthPreset();
-    juce::String presetStatusText();
+    juce::String presetStatusText (int copy);
 
     /** Sends a song edit through the command store: now, or queued for the next bar. */
     void edit (const commands::Command&, const juce::String& label, const std::optional<std::string>& coalesceKey = {});
@@ -117,14 +117,24 @@ private:
     std::vector<std::string> audioFilesInSongFolder() const;
 
     std::unique_ptr<juce::PropertiesFile> settings;
-    std::unique_ptr<PluginSlot> slot;  // null if shared memory couldn't be set up
+    // One slot and watchdog per plugin copy (docs/phase16b-synths.md): copy n plays the n-th synth
+    // track. Slots are made up front (null if shared memory couldn't be set up); copies after the
+    // first get a running host only while the song has that many synth tracks.
+    std::array<std::unique_ptr<PluginSlot>, commands::maxSynthTracks> slots;
     Engine engine;
     commands::CommandStore store { commands::defaultSong() };
     commands::SongSync songSync { store, engine.songs() };
     ClipLoader clipLoader { decodeAudioFile };
     bool bankUnsent = false;
     AudioHost audioHost { engine };
-    std::unique_ptr<HostSupervisor> supervisor;
+    std::array<std::unique_ptr<HostSupervisor>, commands::maxSynthTracks> supervisors;
+    /** Starts the hosts of copies the song needs and stops the others. */
+    void syncPluginCopies();
+    /** The synth track the keys play and Record records into ("" for none): its copy goes to the engine. */
+    std::string keysTrackId;
+    void selectKeysTrack (const std::string& trackId);
+    /** The selected synth track's copy, after making sure the selection names a synth track. */
+    int keysCopy (const commands::Song&);
     juce::AudioDeviceManager deviceManager;
     ControllerHub controllerHub { deviceManager, engine };
     juce::StringArray monitorLines;
@@ -277,8 +287,8 @@ private:
     std::unique_ptr<commands::Autosave> autosave;
     bool recoveryQuestionOpen = false;
     void offerRecovery (commands::Autosave::Recovery);
-    std::optional<std::string> presetSent;      // the song's preset the slot was last asked for
-    std::uint64_t presetRequest = 0;
+    std::array<std::optional<std::string>, commands::maxSynthTracks> presetSent;  // each copy's preset it was last asked for
+    std::array<std::uint64_t, commands::maxSynthTracks> presetRequest {};
     std::uint64_t panicsSeen = 0;
 
     bool mutedShown = false;
