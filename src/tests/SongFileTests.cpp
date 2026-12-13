@@ -76,6 +76,9 @@ TEST_CASE ("the example song has an intro, verse and chorus, and round-trips byt
     CHECK (song.tracks[5].parts[0].notes.size() == 12);  // the synth riff plays in the intro
     CHECK (song.tracks[5].delay == 0.3f);              // effects (phase 16): delay on the riff,
     CHECK (song.tracks[4].duck == 0.6f);               // the bass pumping on the kick
+    REQUIRE (song.synthTracks().size() == 2);          // a second synth (phase 16b): chords in the chorus
+    CHECK (song.tracks[6].parts[2].notes.size() == 12);
+    CHECK (song.tracks[6].parts[0].notes.empty());
     CHECK (songToJson (song) == text);
 }
 

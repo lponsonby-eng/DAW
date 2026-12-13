@@ -24,8 +24,8 @@ Expect **All tests passed**.
 
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
-| 1 | Start `Live DAW.exe`. | The version line says "phase 16: effects". | |
-| 2 | **Open...** → `songs/example.json`. Launch **Chorus** and press **Play**. | The Snare, Bass loop and Synth riff names are blue: they use effects. You hear a short room on the snare, echoes on the synth riff, and the bass dipping on every kick and swelling back. | |
+| 1 | Start `Live DAW.exe`. | The version line says "phase 16: effects" (or a later phase). | |
+| 2 | **Open...** → `songs/example.json`. Launch **Chorus** and press **Play**. | The Snare, Bass loop, Synth riff (and, in later builds, Chords) names are blue: they use effects. You hear a short room on the snare, echoes on the synth riff, and the bass dipping on every kick and swelling back. | |
 | 3 | Hover over **Synth riff**'s name. | The tooltip ends "effects: reverb delay". | |
 | 4 | Right-click **Synth riff**'s name → **Delay send** → **Off**. | The echoes stop; the riff is dry apart from a little reverb. The last echoes die away naturally rather than cutting off. **Undo** shows "Undo: Synth riff delay off". | |
 | 5 | Press **Undo**. | The echoes come back. | |

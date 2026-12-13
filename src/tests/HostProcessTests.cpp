@@ -151,6 +151,38 @@ TEST_CASE ("a killed host is restarted in under 2 s and plays again", "[host]")
     CHECK (waitFor ([&] { return audio.lastPeak() > 0.1f; }, 2s));
 }
 
+TEST_CASE ("two hosts play at once, and killing one leaves the other playing", "[host][synths]")
+{
+    // One plugin copy per synth track (docs/phase16b-synths.md): each in its own process.
+    PluginSlot slotA, slotB;
+    slotA.prepare (rate, blockSize);
+    slotB.prepare (rate, blockSize);
+    HostSupervisor a (slotA, hostOptions()), b (slotB, hostOptions());
+    a.start();
+    b.start();
+    REQUIRE (waitFor ([&] { return running (a) && running (b); }, 10s));
+    CHECK (a.status().processId != b.status().processId);
+
+    FakeAudioThread audioA (slotA), audioB (slotB);
+    audioA.noteOn();
+    audioB.noteOn();
+    REQUIRE (waitFor ([&] { return audioA.lastPeak() > 0.1f && audioB.lastPeak() > 0.1f; }, 2s));
+
+    a.killHost();
+    // While A is down and restarting, B never stops.
+    bool bSilent = false;
+    const bool restarted = waitFor ([&] {
+        bSilent = bSilent || audioB.lastPeak() < 0.1f;
+        return a.status().restarts == 1 && running (a);
+    }, 5s);
+    REQUIRE (restarted);
+    CHECK_FALSE (bSilent);
+    CHECK (b.status().restarts == 0);
+
+    audioA.noteOn();
+    CHECK (waitFor ([&] { return audioA.lastPeak() > 0.1f; }, 2s));
+}
+
 TEST_CASE ("presets load over shared memory, and a restarted host keeps the sound", "[host]")
 {
     const auto dir = std::filesystem::temp_directory_path() / "livedaw-host-preset-tests";

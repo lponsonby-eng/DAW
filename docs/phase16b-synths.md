@@ -49,3 +49,16 @@ Until now a song had at most one synth track, playing the one plugin. A cover us
 2. The engine: 4 slots, notes and audio per synth track, the keys to the selected one.
 3. The app: a host per copy, started as needed, selecting a synth track, presets per track.
 4. The manual script, an example song with two synths, docs and version line.
+
+## As built
+
+All four steps, as designed, with these details:
+
+- **Selecting a synth track:** a click on its name, opening its note editor, or adding it. With no selection (say the selected track was removed), the first synth track is selected. **Kill host (test)** kills the selected track's host.
+- **Recording** records into the selected synth track; with no synth track, Record adds one as before and selects it.
+- **New synth tracks** are named "Synth", "Synth 2", and so on.
+- **The status panel** keeps the full detail for the first copy and adds one line per other running copy: its track, its state, restarts and preset.
+- **The example song** has a second synth track, **Chords**: held A minor, F, C and G chords in the chorus only, with some reverb and a duck on the kick. Opening it starts a second host.
+- **Not built:** a different plugin per synth track (all copies play the plugin chosen with Load plugin...).
+- Checked in the app in a virtual display with the built-in test synth: adding a synth track starts its host and moves the KEYS badge, a click moves it back, and undo stops the extra host. Not heard (no audio device here); the manual script covers it with Surge.
+

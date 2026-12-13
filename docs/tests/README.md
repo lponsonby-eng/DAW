@@ -20,5 +20,6 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase13-samples.md](phase13-samples.md) | Samples: indexing your sample folders, search and preview, samples on drum tracks in time, Claude finding and using samples |
 | [phase14-recreate.md](phase14-recreate.md) | Recreate: taking real songs apart, judging the drums and bass by ear, building a song with and without the original as audio, Claude building from the analysis |
 | [phase16-effects.md](phase16-effects.md) | Effects: reverb and delay sends, the duck, the master Filter knob on screen and on a controller, PANIC stopping tails |
+| [phase16b-synths.md](phase16b-synths.md) | Several synth tracks: each with its own Surge copy and sound, the keys and Record following the KEYS track, one copy crashing while the rest play |
 
 Scripts for phases 4–11 use `songs/one-loop.json`, the single-loop example from before sections; `songs/example.json` now has an intro, verse and chorus.
