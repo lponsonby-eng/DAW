@@ -184,13 +184,21 @@ TEST_CASE ("the first request starts the sidecar, configures it, and streams the
     CHECK (rig.client.state() == SidecarState::stopped);
     const json messages = json::array ({ { { "role", "user" }, { "content", "kick on every beat" } } });
     const int id = rig.client.request (messages);  // returns at once
-    CHECK (rig.client.state() == SidecarState::starting);
+    // Starting is passed through, but the fake sidecar can connect and say hello before this
+    // thread runs again, so the state may already be ready here: check the order of the state
+    // events below rather than the state at this instant.
+    CHECK (rig.client.state() != SidecarState::stopped);
 
     const auto* end = rig.waitForEnd (id);
     REQUIRE (end != nullptr);
     REQUIRE (end->kind == Kind::message);
     CHECK (end->message["stop_reason"] == "end_turn");
     CHECK (rig.client.state() == SidecarState::ready);
+    std::vector<SidecarState> states;
+    for (const auto& e : rig.events)
+        if (e.kind == Kind::state)
+            states.push_back (e.state);
+    CHECK (states == std::vector<SidecarState> { SidecarState::starting, SidecarState::ready });
 
     std::string text;
     for (const auto& e : rig.events)
