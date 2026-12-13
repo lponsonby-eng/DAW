@@ -8,7 +8,8 @@ the token, then answer requests one at a time, as newline-delimited JSON.
     us → app   {"type":"message","id":3,"message":{"query":{…},"matches":[…]}}
     us → app   {"type":"error","id":3,"kind":"bad-audio","message":"…","retryable":false}
 
-Ops: "match" (a clip against the sound library) and "scan" (index sample folders).
+Ops: "match" (a clip against the sound library), "scan" (index sample folders) and "recreate"
+(take a song apart).
 
 Error kinds: bad-audio (the clip can't be read or has no clear note), bad-request, library (the
 library couldn't be loaded), cancelled, internal. When the app closes the connection, we exit.
@@ -216,6 +217,25 @@ def scan_samples(request: dict[str, Any]) -> dict[str, Any]:
         raise RequestError(INTERNAL, f"couldn't write the sample index: {err}") from err
 
 
+def recreate_song(request: dict[str, Any]) -> dict[str, Any]:
+    """Op "recreate" (docs/phase14-recreate.md): {"file": song, "out": folder, "stems": bool} ->
+    the analysis (also written to out/analysis.json, with the slices beside it)."""
+    from recreate import analyse
+
+    song = request.get("file")
+    out = request.get("out")
+    if not isinstance(song, str) or not song:
+        raise RequestError(BAD_REQUEST, "file must be the song's path")
+    if not isinstance(out, str) or not out:
+        raise RequestError(BAD_REQUEST, "out must be a folder path")
+    try:
+        return analyse.analyse(Path(song), Path(out), bool(request.get("stems", False)))
+    except analyse.AnalysisError as err:
+        raise RequestError(BAD_AUDIO, str(err)) from err
+    except OSError as err:
+        raise RequestError(INTERNAL, f"couldn't write the analysis: {err}") from err
+
+
 def read_token(path: Path) -> str:
     """The app writes the token to a private temporary file; we read it once and delete it."""
     token = path.read_text(encoding="utf-8").strip()
@@ -256,7 +276,7 @@ def main(argv: list[str]) -> int:
     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     with sock, sock.makefile("rb") as reader, sock.makefile("wb") as writer:
         try:
-            Server(reader, writer, {"match": matching, "scan": scan_samples}, matching.warm_up).serve(token)
+            Server(reader, writer, {"match": matching, "scan": scan_samples, "recreate": recreate_song}, matching.warm_up).serve(token)
         except OSError:
             pass  # connection dropped: the app is gone
     return 0

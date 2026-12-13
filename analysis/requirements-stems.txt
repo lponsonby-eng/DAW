@@ -1,0 +1,3 @@
+# Optional: splitting songs into stems for Recreate (docs/phase14-recreate.md). Large: PyTorch is
+# about 2 GB. Install into the analysis Python with:  pip install -r requirements-stems.txt
+demucs>=4.0

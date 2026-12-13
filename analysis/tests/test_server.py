@@ -179,6 +179,26 @@ def test_a_scan(connect, tmp_path):
     assert reply["type"] == "error" and reply["kind"] == "bad-request"
 
 
+def test_a_recreate(connect, tmp_path):
+    import test_recreate
+    from sound_match.server import recreate_song
+
+    peer = connect({"recreate": recreate_song})
+    song = test_recreate.render(tmp_path / "song.wav", form=[("A", 4), ("B", 4)])
+    peer.send({"type": "request", "id": 7, "op": "recreate", "file": str(song), "out": str(tmp_path / "out")})
+    reply = peer.read(timeout=120)
+    assert reply["type"] == "message" and reply["id"] == 7
+    assert reply["message"]["format"] == "livedaw-song-analysis"
+    assert (tmp_path / "out" / "analysis.json").is_file()
+    (tmp_path / "bad.wav").write_bytes(b"nope")
+    peer.send({"type": "request", "id": 8, "op": "recreate", "file": str(tmp_path / "bad.wav"), "out": str(tmp_path / "o2")})
+    reply = peer.read(timeout=60)
+    assert reply["type"] == "error" and reply["kind"] == "bad-audio"
+    peer.send({"type": "request", "id": 9, "op": "recreate", "file": str(song)})
+    reply = peer.read()
+    assert reply["type"] == "error" and reply["kind"] == "bad-request"
+
+
 def test_read_token_deletes_the_file(tmp_path):
     f = tmp_path / "token"
     f.write_text("abc\n")

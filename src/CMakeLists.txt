@@ -137,6 +137,7 @@ if(LIVEDAW_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_SOURCE_DIR}/sidecar/run.py ${PROJECT_SOURCE_DIR}/sidecar/requirements.txt $<TARGET_FILE_DIR:LiveDAW>/sidecar
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/analysis/sound_match $<TARGET_FILE_DIR:LiveDAW>/analysis/sound_match
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/analysis/sample_index $<TARGET_FILE_DIR:LiveDAW>/analysis/sample_index
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/analysis/recreate $<TARGET_FILE_DIR:LiveDAW>/analysis/recreate
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_SOURCE_DIR}/analysis/run.py ${PROJECT_SOURCE_DIR}/analysis/requirements.txt $<TARGET_FILE_DIR:LiveDAW>/analysis
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/library $<TARGET_FILE_DIR:LiveDAW>/library
         COMMENT "Copying the plugin host, example songs, controller mappings, the sidecars and the sound library next to the app")
