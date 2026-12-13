@@ -52,6 +52,8 @@ def test_names_give_role_kind_tempo_and_key():
     assert names.role_from_name("Loops/Bass Loop 124 Am.wav") == "bass"
     assert names.role_from_name("misc/take 7.wav") is None
     assert names.role_from_name("SnareRoll.wav") == "snare"
+    assert names.role_from_name("Loops/Drum Loop 124.wav") == "drums"
+    assert names.role_from_name("Kick Drum 3.wav") == "kick"
     assert names.kind_from_name("Loops/Bass Loop 124 Am.wav") == "loop"
     assert names.kind_from_name("One Shots/Kick 1.wav") == "one-shot"
     assert names.kind_from_name("Kick 1.wav") is None
@@ -109,6 +111,12 @@ def test_scan_indexes_and_reuses_unchanged_files(tmp_path: Path):
     again = json.loads(json.dumps(scan.scan([str(root)], scan.load(index_path))))
     assert len(again["samples"]) == 4
     assert sum(1 for e in again["samples"] if e.get("marker")) == 3
+
+    # An index from an older indexer is analysed again.
+    old = scan.load(index_path)
+    old["indexer"] = scan.INDEXER - 1
+    redone = scan.scan([str(root)], old)
+    assert not any(e.get("marker") for e in redone["samples"])
 
 
 def test_a_cancelled_scan_stops(tmp_path: Path):

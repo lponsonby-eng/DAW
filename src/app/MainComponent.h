@@ -8,6 +8,8 @@
 #include "app/KeepAwake.h"
 #include "app/SectionStrip.h"
 #include "app/SongOrder.h"
+#include "app/SampleBrowser.h"
+#include "samples/SampleIndex.h"
 #include "commands/Autosave.h"
 #include "app/ClaudePanel.h"
 #include "app/ControllerHub.h"
@@ -216,6 +218,31 @@ private:
 
     std::unique_ptr<ClaudePanel> claudePanel;  // after the store and settings it uses
     std::unique_ptr<SoundMatcher> soundMatcher;
+
+    // Samples (phase 13).
+    juce::TextButton samplesButton { "Samples..." };
+    std::unique_ptr<SampleBrowserWindow> sampleWindow;
+    std::optional<samples::Index> sampleIndex;
+    int sampleIndexGeneration = 0;
+    juce::String sampleStatus;
+    bool scanningSamples = false;
+    std::string browseForTrack;          // the drum track the browser was opened for
+    ClipLoader previewLoader { decodeAudioFile };
+    std::string previewName;             // the file being decoded for an audition, "" if none
+    juce::File sampleIndexFile() const;
+    juce::StringArray sampleFolders() const;
+    void setSampleFolders (const juce::StringArray&);
+    void loadSampleIndex();
+    void openSampleBrowser (const std::string& trackId);
+    void refreshSampleBrowser();
+    void scanSamples();
+    void previewSample (const juce::File&);
+    void pollPreview();
+    void useSample (const juce::File& file, const std::string& trackId);
+    void chooseSampleFile (const std::string& trackId);
+    /** Copies a file into the song's folder (subfolder audio/ or samples/) unless it's already in
+        it; returns its path relative to the song, or "" with error set. */
+    std::string importInto (const juce::File& file, const juce::String& subfolder, juce::String& error);
     // Autosave and crash recovery (phase 11). Ticks are held while the recover question is open.
     std::unique_ptr<commands::Autosave> autosave;
     bool recoveryQuestionOpen = false;

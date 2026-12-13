@@ -86,6 +86,11 @@ public:
     SnapshotExchange<commands::Song>& songs() noexcept { return songExchange; }
     /** Decoded audio for clips. A bank at another sample rate than the engine's is ignored. */
     SnapshotExchange<ClipBank>& clipBanks() noexcept { return bankExchange; }
+    /** Auditioning a sample in the browser (phase 13): each publication plays from its start, at
+        previewLevel, outside the song's mixer (but before the limiter and PANIC). An empty
+        DecodedAudio stops it. */
+    SnapshotExchange<DecodedAudio>& previews() noexcept { return previewExchange; }
+    static constexpr float previewLevel = 0.5f;
     /** Starts from the top of a bar. Play and stop are not song edits, so they aren't undoable. */
     void play() noexcept { transportRequest.store (requestPlay); }
     /** Like play(), after one bar of metronome clicks and nothing else (bar 0); then bar 1 as play() starts it. */
@@ -206,6 +211,9 @@ private:
     MidiQueue midiIn;
     SnapshotExchange<commands::Song> songExchange;
     SnapshotExchange<ClipBank> bankExchange;
+    SnapshotExchange<DecodedAudio> previewExchange;
+    const DecodedAudio* previewAudio = nullptr;
+    std::int64_t previewPos = 0;
     std::atomic<int> transportRequest { requestNone };
     std::atomic<std::uint64_t> launchKey { 0 }, launchSeq { 0 };
     std::atomic<bool> launchNextBar { false }, followOrder { false };

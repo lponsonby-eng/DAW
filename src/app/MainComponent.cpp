@@ -134,6 +134,10 @@ MainComponent::MainComponent()
     freezeButton.setTooltip ("Blocks the UI for 5 seconds, to check that PANIC and transport on the controller still work");
     freezeButton.onClick = [] { juce::Thread::sleep (5000); };
 
+    addAndMakeVisible (samplesButton);
+    samplesButton.setTooltip ("Index your sample folders, search them, hear a sample and put it on a drum track");
+    samplesButton.onClick = [this] { openSampleBrowser ({}); };
+    loadSampleIndex();
     addAndMakeVisible (learnButton);
     learnButton.setTooltip ("Bind a knob, pad or button on your controller: choose what it should do, then move or press it");
     learnButton.onClick = [this] { showLearnMenu(); };
@@ -740,6 +744,8 @@ void MainComponent::refreshSongControls()
         trackRows[i]->show (projected.tracks[i], editSection, shown);
     }
     refreshSectionStrip();
+    if (sampleWindow != nullptr && sampleWindow->isVisible())
+        refreshSampleBrowser();  // drum tracks added, removed or renamed
     addSynthButton.setEnabled (projected.synthTrack() == nullptr);
     refreshNoteEditor (projected);
 
@@ -767,6 +773,8 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
             [this] (const std::string& trackId, int bar) { addClip (trackId, bar); },
             [this] (const std::string& file) { matchSound (songFolder().getChildFile (juce::String::fromUTF8 (file.c_str()))); },
             [this] (const std::string& trackId) { openNotes (trackId); });
+        row->onChooseSample = [this] (const std::string& trackId) { chooseSampleFile (trackId); };
+        row->onBrowseSamples = [this] (const std::string& trackId) { openSampleBrowser (trackId); };
         trackList.addAndMakeVisible (*row);
         trackRows.push_back (std::move (row));
     }
@@ -949,12 +957,17 @@ TrackRow::ClipState MainComponent::clipStateFor (const std::string& file) const
 
 std::string MainComponent::importAudio (const juce::File& file, juce::String& error)
 {
-    // Clip files live in the song's folder; files from elsewhere are copied into its audio/ folder.
+    return importInto (file, "audio", error);
+}
+
+std::string MainComponent::importInto (const juce::File& file, const juce::String& subfolder, juce::String& error)
+{
+    // Clip and sample files live in the song's folder; files from elsewhere are copied in.
     const auto folder = songFile.getParentDirectory();
     auto target = file;
     if (! file.isAChildOf (folder))
     {
-        target = folder.getChildFile ("audio").getChildFile (file.getFileName());
+        target = folder.getChildFile (subfolder).getChildFile (file.getFileName());
         if (target.existsAsFile() && target.getSize() != file.getSize())
             target = target.getNonexistentSibling();
         if (! target.existsAsFile())
@@ -1437,6 +1450,166 @@ void MainComponent::showSectionMenu (int index)
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&sectionStrip).withMousePosition());
 }
 
+// --- Samples (phase 13) -------------------------------------------------------------------------
+
+juce::File MainComponent::sampleIndexFile() const
+{
+    return settings->getFile().getParentDirectory().getChildFile ("sample-index.json");
+}
+
+juce::StringArray MainComponent::sampleFolders() const
+{
+    juce::StringArray folders;
+    folders.addLines (settings->getValue ("sampleFolders"));
+    folders.removeEmptyStrings();
+    return folders;
+}
+
+void MainComponent::setSampleFolders (const juce::StringArray& folders)
+{
+    settings->setValue ("sampleFolders", folders.joinIntoString ("\n"));
+    refreshSampleBrowser();
+}
+
+void MainComponent::loadSampleIndex()
+{
+    const auto file = sampleIndexFile();
+    if (! file.existsAsFile())
+        return;
+    std::string error;
+    auto index = samples::parseIndex (file.loadFileAsString().toStdString(), error);
+    if (! index)
+    {
+        sampleStatus = "The sample index can't be read (" + juce::String (error) + "): scan again";
+        return;
+    }
+    sampleIndex = std::move (index);
+    ++sampleIndexGeneration;
+    if (sampleStatus.isEmpty())
+        sampleStatus = juce::String (static_cast<int> (sampleIndex->samples.size())) + " samples, scanned " + juce::String (sampleIndex->scanned).replaceCharacter ('T', ' ');
+}
+
+void MainComponent::openSampleBrowser (const std::string& trackId)
+{
+    browseForTrack = trackId;
+    if (sampleWindow == nullptr)
+    {
+        sampleWindow = std::make_unique<SampleBrowserWindow>();
+        auto& b = sampleWindow->browser();
+        b.onAddFolder = [this] {
+            chooser = std::make_unique<juce::FileChooser> ("Choose a sample folder", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc) {
+                const auto dir = fc.getResult();
+                if (dir == juce::File())
+                    return;
+                auto folders = sampleFolders();
+                folders.addIfNotAlreadyThere (dir.getFullPathName().replaceCharacter ('\\', '/'));
+                setSampleFolders (folders);
+            });
+        };
+        b.onRemoveFolder = [this] (int i) {
+            auto folders = sampleFolders();
+            folders.remove (i);
+            setSampleFolders (folders);
+        };
+        b.onScan = [this] { scanSamples(); };
+        b.onPreview = [this] (const samples::Sample& s) { previewSample (juce::File (juce::String::fromUTF8 (s.path.c_str()))); };
+        b.onUse = [this] (const samples::Sample& s, const std::string& track) { useSample (juce::File (juce::String::fromUTF8 (s.path.c_str())), track); };
+    }
+    refreshSampleBrowser();
+    sampleWindow->setVisible (true);
+    sampleWindow->toFront (true);
+}
+
+void MainComponent::refreshSampleBrowser()
+{
+    if (sampleWindow == nullptr)
+        return;
+    SampleBrowser::State s;
+    s.index = sampleIndex ? &*sampleIndex : nullptr;
+    s.indexGeneration = sampleIndexGeneration;
+    s.folders = sampleFolders();
+    s.scanning = scanningSamples;
+    s.status = scanningSamples ? juce::String ("Scanning: the first scan of a big folder can take a few minutes...")
+             : soundMatcher->problem().isNotEmpty() ? "Can't scan: " + soundMatcher->problem() : sampleStatus;
+    for (const auto& t : store.projected().tracks)
+        if (t.type == commands::TrackType::drum)
+            s.drumTracks.emplace_back (t.id, t.name);
+    s.selectedTrack = browseForTrack;
+    sampleWindow->browser().show (s);
+}
+
+void MainComponent::scanSamples()
+{
+    const auto folders = sampleFolders();
+    if (folders.isEmpty() || scanningSamples)
+        return;
+    scanningSamples = soundMatcher->scan (folders, sampleIndexFile());
+    refreshSampleBrowser();
+}
+
+void MainComponent::previewSample (const juce::File& file)
+{
+    // Decoded on the preview loader's thread at the device rate, then handed to the engine.
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        previewLoader.setSampleRate (device->getCurrentSampleRate());
+    previewName = file.getFileName().toStdString();
+    previewLoader.want (std::filesystem::path (file.getParentDirectory().getFullPathName().toStdString()), { previewName });
+}
+
+void MainComponent::pollPreview()
+{
+    engine.previews().collect();
+    if (! previewLoader.poll() || previewName.empty())
+        return;
+    const auto bank = previewLoader.bank();
+    for (const auto& [hash, audio] : bank->entries)
+        if (hash == clipFileHash (previewName) && audio != nullptr)
+        {
+            engine.previews().publishNow (audio);
+            previewName.clear();
+            return;
+        }
+}
+
+void MainComponent::useSample (const juce::File& file, const std::string& trackId)
+{
+    if (songFile == juce::File())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Save the song first",
+                                                "Samples are copied next to the song file, so the song needs a folder. Save it, then choose a sample.");
+        return;
+    }
+    const auto song = store.projected();
+    const auto* track = song.findTrack (trackId);
+    if (track == nullptr || track->type != commands::TrackType::drum)
+        return;
+    juce::String error;
+    const auto relative = importInto (file, "samples", error);
+    if (relative.empty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't use the sample", error);
+        return;
+    }
+    edit (commands::SetDrumSample { trackId, relative }, juce::String (track->name) + ": sample " + file.getFileName());
+}
+
+void MainComponent::chooseSampleFile (const std::string& trackId)
+{
+    if (songFile == juce::File())
+    {
+        useSample ({}, trackId);  // explains why
+        return;
+    }
+    const auto folders = sampleFolders();
+    const auto start = folders.isEmpty() ? songFile.getParentDirectory() : juce::File (folders[0]);
+    chooser = std::make_unique<juce::FileChooser> ("Choose a sample", start, "*.wav;*.aif;*.aiff;*.flac");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, trackId] (const juce::FileChooser& fc) {
+        if (const auto file = fc.getResult(); file != juce::File())
+            useSample (file, trackId);
+    });
+}
+
 void MainComponent::undo()
 {
     store.undo();
@@ -1630,7 +1803,26 @@ void MainComponent::timerCallback()
     claudePanel->tick();
 
     if (SoundMatcher::Reply reply; soundMatcher->poll (reply))
-        showMatches (reply);
+    {
+        if (reply.scan)
+        {
+            scanningSamples = false;
+            if (reply.error.isNotEmpty())
+                sampleStatus = "Scan failed: " + reply.error;
+            else
+            {
+                const int found = reply.summary.value ("samples", 0), skipped = reply.summary.value ("skipped", 0);
+                sampleStatus = juce::String (found) + " samples indexed" + (skipped > 0 ? ", " + juce::String (skipped) + " files skipped" : juce::String());
+                if (reply.summary.contains ("missingFolders") && ! reply.summary["missingFolders"].empty())
+                    sampleStatus << " (" << static_cast<int> (reply.summary["missingFolders"].size()) << " folder(s) not found)";
+                loadSampleIndex();
+            }
+            refreshSampleBrowser();
+        }
+        else
+            showMatches (reply);
+    }
+    pollPreview();
     if (learning && juce::Time::getMillisecondCounterHiRes() > learning->until)
     {
         monitorLines.add ("Learning " + learning->what + ": timed out");
@@ -1886,6 +2078,8 @@ void MainComponent::resized()
     otherDeviceButton.setBounds (getLocalBounds().removeFromBottom (44).removeFromLeft (240).reduced (8, 6));
     bottomRow.removeFromLeft (16);
     learnButton.setBounds (bottomRow.removeFromLeft (160).reduced (0, 4));
+    bottomRow.removeFromLeft (8);
+    samplesButton.setBounds (bottomRow.removeFromLeft (120).reduced (0, 4));
     trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
     for (std::size_t i = 0; i < trackRows.size(); ++i)
         trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);

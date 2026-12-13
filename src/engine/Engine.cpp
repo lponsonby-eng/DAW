@@ -71,6 +71,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
             t.voice.stop();
             t.samples.stop();
         }
+        if (previewAudio != nullptr)
+            previewPos = previewAudio->length();  // PANIC stops an audition too
         stopClips (false);  // the master fade below silences them within this block
     }
 
@@ -96,6 +98,12 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     // Songs and transport.
     songExchange.receive();
     bankExchange.receive();
+    previewExchange.receive();
+    if (previewExchange.get() != previewAudio)
+    {
+        previewAudio = previewExchange.get();
+        previewPos = 0;
+    }
     const commands::Song* song = songExchange.get();
     if (song != mappedSong)
         mapTracks (song);
@@ -193,6 +201,13 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         }
         left = left * songGain + tone;
         right = right * songGain + tone;
+        if (previewAudio != nullptr && previewPos < previewAudio->length())
+        {
+            const auto k = static_cast<std::size_t> (previewPos++);
+            const float a = previewAudio->left[k] * previewLevel;
+            left += a;
+            right += previewAudio->isStereo() ? previewAudio->right[k] * previewLevel : a;
+        }
         if (! synthMapped)
         {
             left += pluginL;  // no synth track: the plugin plays as it is, outside the song's mixer

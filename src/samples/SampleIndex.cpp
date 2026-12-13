@@ -56,7 +56,7 @@ namespace
             { "hh", "hat" }, { "hats", "hat" }, { "hihat", "hat" }, { "hihats", "hat" }, { "cymbals", "cymbal" },
             { "crash", "cymbal" }, { "ride", "cymbal" }, { "claps", "clap" }, { "percussion", "perc" },
             { "vox", "vocal" }, { "vocals", "vocal" }, { "chords", "chord" }, { "stab", "chord" }, { "pad", "chord" },
-            { "sub", "bass" }, { "effect", "fx" }, { "effects", "fx" }, { "riser", "fx" },
+            { "sub", "bass" }, { "drum", "drums" }, { "break", "drums" }, { "breaks", "drums" }, { "beat", "drums" }, { "effect", "fx" }, { "effects", "fx" }, { "riser", "fx" },
         };
         for (const auto& [from, to] : aliases)
             if (w == from)

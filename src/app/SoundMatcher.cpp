@@ -48,6 +48,19 @@ bool SoundMatcher::match (const juce::File& audio, int count)
     return true;
 }
 
+bool SoundMatcher::scan (const juce::StringArray& folders, const juce::File& index)
+{
+    if (setupProblem.isNotEmpty())
+        return false;
+    nlohmann::json body = { { "op", "scan" }, { "folders", nlohmann::json::array() }, { "index", index.getFullPathName().toStdString() } };
+    for (const auto& f : folders)
+        body["folders"].push_back (f.toStdString());
+    const auto id = client->send (body);
+    pending[id] = index;
+    scans[id] = true;
+    return true;
+}
+
 bool SoundMatcher::poll (Reply& reply)
 {
     claude::SidecarEvent e;
@@ -58,8 +71,18 @@ bool SoundMatcher::poll (Reply& reply)
         const auto it = pending.find (e.id);
         if (it == pending.end())
             continue;
-        reply = { it->second, std::nullopt, {} };
+        reply = {};
+        reply.file = it->second;
         pending.erase (it);
+        if (scans.erase (e.id) > 0)
+        {
+            reply.scan = true;
+            if (e.kind == claude::SidecarEvent::Kind::error)
+                reply.error = juce::String::fromUTF8 (e.text.c_str());
+            else
+                reply.summary = e.message;
+            return true;
+        }
         if (e.kind == claude::SidecarEvent::Kind::error)
         {
             reply.error = juce::String::fromUTF8 (e.text.c_str());

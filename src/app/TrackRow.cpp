@@ -160,6 +160,16 @@ void TrackRow::show (const commands::Track& track, const std::string& section, i
     synth = track.type == commands::TrackType::synth;
     patternBars = std::max (1, part.bars);
     viewBar = wantedBar % patternBars;
+    instrument = track.instrument;
+    {
+        const auto newSample = track.sample.empty() ? juce::String() : juce::String::fromUTF8 (track.sample.c_str()).fromLastOccurrenceOf ("/", false, false);
+        if (newSample != sampleName)
+        {
+            sampleName = newSample;
+            resized();
+            repaint();
+        }
+    }
     partSteps = part.steps;
     nameLabel.setTooltip ("id: " + juce::String (track.id) + ", "
                           + (audio ? juce::String ("audio")
@@ -296,6 +306,13 @@ void TrackRow::setPlayhead (int step, int bar)
 
 void TrackRow::paint (juce::Graphics& g)
 {
+    if (sampleName.isNotEmpty() && ! audio && ! synth)
+    {
+        // The sample's name, small, under the track's name.
+        g.setColour (juce::Colour (0xff8b90a0));
+        g.setFont (10.5f);
+        g.drawText (sampleName, juce::Rectangle<int> (nameLabel.getX() + 4, 17, nameLabel.getWidth() - 4, 13), juce::Justification::centredLeft, true);
+    }
     if (! audio && ! synth && playhead >= 0 && playhead < commands::stepsPerBar)
     {
         g.setColour (playheadColour);
@@ -307,6 +324,8 @@ void TrackRow::resized()
 {
     auto r = getLocalBounds().reduced (0, 3);
     nameLabel.setBounds (r.removeFromLeft (96));
+    if (sampleName.isNotEmpty())
+        nameLabel.setBounds (nameLabel.getBounds().withHeight (17).withY (0));  // the sample's name goes below
     clipArea = r.withWidth (16 * 26 + 3 * 6);
     noteStrip.setBounds (clipArea.withTrimmedRight (2));
     for (int i = 0; i < commands::stepsPerBar; ++i)
@@ -335,13 +354,21 @@ void TrackRow::mouseDown (const juce::MouseEvent& e)
 void TrackRow::showLengthMenu()
 {
     juce::PopupMenu menu;
-    menu.addSectionHeader (name + " pattern length");
+    menu.addSectionHeader (name + (sampleName.isEmpty() ? juce::String() : ": " + sampleName));
+    juce::PopupMenu length;
     for (int bars : { 1, 2, 4 })
-        menu.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), true, bars == patternBars, [this, bars] {
+        length.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), true, bars == patternBars, [this, bars] {
             // Longer repeats the pattern; shorter keeps the first bars.
             edit (commands::SetSteps { id, commands::resizeSteps (partSteps, patternBars, bars), bars, sectionId },
                   name + " " + juce::String (bars) + (bars == 1 ? " bar" : " bars"), std::nullopt);
         });
+    menu.addSubMenu ("Pattern length", length);
+    menu.addSeparator();
+    menu.addItem ("Choose sample file...", [this] { if (onChooseSample) onChooseSample (id); });
+    menu.addItem ("Browse samples...", [this] { if (onBrowseSamples) onBrowseSamples (id); });
+    menu.addItem ("Built-in " + juce::String (std::string (commands::toString (instrument))), sampleName.isNotEmpty(), sampleName.isEmpty(), [this] {
+        edit (commands::SetDrumSample { id, {} }, name + ": built-in " + juce::String (std::string (commands::toString (instrument))), std::nullopt);
+    });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameLabel));
 }
 }

@@ -15,7 +15,7 @@ struct Sample
     std::string path;      // absolute, with '/' separators
     std::string name;      // the file name without extension
     std::string folder;    // relative to the scanned folder it was found in
-    std::string role;      // kick, snare, clap, hat, cymbal, perc, bass, chord, lead, vocal, fx, other
+    std::string role;      // kick, snare, clap, hat, cymbal, perc, drums, bass, chord, lead, vocal, fx, other
     bool roleFromName = true;
     bool loop = false;     // a loop, or else a one-shot
     double seconds = 0.0;

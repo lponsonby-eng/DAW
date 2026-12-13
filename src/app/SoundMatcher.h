@@ -25,8 +25,14 @@ public:
         sidecar can't be started. */
     bool match (const juce::File& audio, int count = 8);
 
+    /** Starts indexing sample folders into an index file (docs/phase13-samples.md); the summary
+        comes from poll() with scan set. Returns false (with problem() set) if it can't start. */
+    bool scan (const juce::StringArray& folders, const juce::File& index);
+
     struct Reply
     {
+        bool scan = false;                               // a scan's reply (summary or error)
+        nlohmann::json summary;                          // scan: samples, skipped, missingFolders
         juce::File file;
         std::optional<soundmatch::MatchResult> result;  // set on success
         juce::String error;                              // otherwise, why
@@ -43,6 +49,7 @@ public:
 private:
     std::unique_ptr<claude::SidecarClient> client;
     std::map<int, juce::File> pending;
+    std::map<int, bool> scans;  // pending ids that are scans
     juce::String setupProblem;
 };
 }

@@ -1,6 +1,7 @@
 // Audio clips on the bar clock, rendered offline and compared sample by sample.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include "RealtimeGuard.h"
@@ -404,4 +405,28 @@ TEST_CASE ("drum samples swapped and retriggered while playing: real-time safe",
         rig.publish (sampleSong ({ 0, 2, 4, 6, 8, 10, 12, 14 }, n % 4 == 0 ? "" : n % 2 == 0 ? "a.wav" : "b.wav"));
     });
     CHECK_FALSE (test::realtimeViolations().any());
+}
+
+TEST_CASE ("auditioning a sample plays it at half level, outside the song; PANIC stops it", "[clips][samples]")
+{
+    const auto audio = ramp (4000, true);
+    Rig rig;  // stopped, no song: the audition plays anyway
+    rig.previews().publishNow (audio);
+    auto out = rig.render (6000);
+    REQUIRE (firstSound (out.left) == 0);
+    for (int k = 0; k < audio->length(); k += 97)
+    {
+        CHECK (out.left[static_cast<std::size_t> (k)] == Catch::Approx (Engine::previewLevel * audio->left[static_cast<std::size_t> (k)]));
+        CHECK (out.right[static_cast<std::size_t> (k)] == Catch::Approx (Engine::previewLevel * audio->right[static_cast<std::size_t> (k)]));
+    }
+    CHECK (out.left[4500] == 0.0f);
+
+    // Publishing again restarts it; PANIC cuts it off and it doesn't come back on unmute.
+    rig.previews().publishNow (audio);
+    rig.render (1000);
+    rig.panic();
+    rig.render (1000);
+    rig.unmute();
+    out = rig.render (2000);
+    CHECK (firstSound (out.left) == -1);
 }

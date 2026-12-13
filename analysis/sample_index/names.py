@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from pathlib import PurePath
 
-ROLES = ("kick", "snare", "clap", "hat", "cymbal", "perc", "bass", "chord", "lead", "vocal", "fx")
+ROLES = ("kick", "snare", "clap", "hat", "cymbal", "perc", "drums", "bass", "chord", "lead", "vocal", "fx")
 
 # Whole words (after splitting names into words) that name a role. Checked in this order for
 # each word, so "bassdrum" is a kick before "bass" could match.
@@ -19,6 +19,7 @@ KEYWORDS: dict[str, tuple[str, ...]] = {
     "cymbal": ("cymbal", "cymbals", "crash", "ride", "splash", "china", "cym"),
     "perc": ("perc", "percs", "percussion", "tom", "toms", "conga", "congas", "bongo", "bongos", "shaker", "shakers",
              "tamb", "tambourine", "cowbell", "clave", "claves", "woodblock", "timbale", "timbales", "cabasa", "guiro"),
+    "drums": ("drum", "drums", "break", "breaks", "breakbeat", "groove", "grooves", "beat", "beats", "top", "tops", "kit"),
     "bass": ("bass", "basses", "sub", "subbass", "reese", "bassline"),
     "chord": ("chord", "chords", "stab", "stabs", "pad", "pads", "keys", "piano", "rhodes", "organ", "epiano"),
     "lead": ("lead", "leads", "synth", "arp", "arps", "pluck", "plucks", "riff", "melody", "hook"),

@@ -60,6 +60,8 @@ public:
     void setPlayhead (int step, int bar);
     /** Which bar of the drum patterns to show, from 0; a shorter pattern shows it modulo its length. */
     void setViewBar (int bar) { wantedBar = bar; }
+    /** Drum tracks' sample menu (phase 13): choose a file, open the browser for this track. */
+    std::function<void (const std::string& trackId)> onChooseSample, onBrowseSamples;
     /** Updates the clips' loading status (cheap; call from a timer). */
     void refreshClipStates();
 
@@ -82,6 +84,8 @@ private:
     std::string sectionId;  // the section shown and edited
     int wantedBar = 0;      // the bar the window asks for
     commands::Pattern partSteps {};
+    juce::String sampleName;  // drum tracks playing a sample: its file name, else empty
+    commands::Instrument instrument = commands::Instrument::kick;
     void showLengthMenu();
     int viewBar = 0;        // drum tracks: which bar of the pattern the step buttons show, from 0
     juce::String name;

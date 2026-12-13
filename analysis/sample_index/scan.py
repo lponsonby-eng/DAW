@@ -21,6 +21,7 @@ from . import names, sound
 
 FORMAT = "livedaw-sample-index"
 VERSION = 1
+INDEXER = 2  # bump when what's worked out changes: entries from an older indexer are analysed again
 EXTENSIONS = {".wav", ".aif", ".aiff", ".flac"}
 MAX_SECONDS = 120.0  # longer files are songs or stems, not samples
 TONAL = {"bass", "chord", "lead", "vocal"}
@@ -90,7 +91,8 @@ def scan(folders: list[str], previous: dict[str, Any] | None = None,
          cancelled: Callable[[], bool] | None = None) -> dict[str, Any]:
     """Walks the folders and returns the index. Entries in previous are reused when the file's
     size and modification time match."""
-    known = {e["path"]: e for e in (previous or {}).get("samples", [])}
+    reusable = previous is not None and previous.get("indexer") == INDEXER
+    known = {e["path"]: e for e in previous.get("samples", [])} if reusable else {}
     samples: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     missing_folders: list[str] = []
@@ -128,6 +130,7 @@ def scan(folders: list[str], previous: dict[str, Any] | None = None,
     return {
         "format": FORMAT,
         "version": VERSION,
+        "indexer": INDEXER,
         "scanned": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "folders": list(folders),
         "missingFolders": missing_folders,
