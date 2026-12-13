@@ -122,6 +122,8 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Up to 16 sections (1–16 bars), each with its own drum steps (1, 2 or 4 bars), synth notes and clips; launched live from the screen, keys 1–9 or MPK pads, at the section's end or the next bar; an optional song order to follow; edited by hand and by Claude with undo. Old songs open as one section and save in the old format.
 - Tests: the model, file format and migration, section commands and tools, the pure section clock, engine launch timing at several block sizes, the real-time harness, controller actions; manual script on Windows.
 
+**Phases 13–20** — planned in `docs/roadmap.md`: samples and drum kits, taking a song apart to recreate it, finding sounds online, a fuller sound (more synths, effects, sidechain), the stage (setlist, cue output, recording), clips per track, Claude on stage in a safe show mode, and getting ready for real use.
+
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.
 
 ## Decisions (agreed 2026-12-07)
