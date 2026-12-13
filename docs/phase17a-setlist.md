@@ -50,3 +50,13 @@ Phase 17 is split in three, each useful alone:
 1. The setlist model, prefetching, and stopping at the section's end.
 2. The app: the Setlist window, Next song, the controller action.
 3. The manual script, an example setlist, docs and version line.
+
+## As built
+
+- **Where the buttons are:** **Setlist...** and **Next song** sit on the PANIC row, the largest free space and easy to hit on stage. The Next song button names the next song, turns orange while armed, and says "end of setlist" on the last song.
+- **No Save setlist button:** every change (adding, removing, moving) is saved to the setlist file straight away, so there's nothing to forget. **New...** asks where to save the file first.
+- **Telling a section-end stop from Stop:** the engine counts section-end stops; when the transport stops while Next song is armed, the next song opens only if that count went up. A manual Stop or PANIC calls it off.
+- **Unsaved changes while playing:** the Save / Discard / Cancel question comes when you press Next song, not when the section ends, so no dialog ever appears by itself mid-show.
+- **Opening a song another way** (Open..., recovery) finds its place in the setlist if it's on it; otherwise ▶ disappears and Next song goes to the first song after nothing, i.e. song 1.
+- **The status panel** shows "Next song audio: N ready, M loading".
+- Checked in the app on a virtual display: opening the setlist, Next song when stopped, moving songs (the open song keeps ▶), the unsaved question and Discard. Next song while playing needs an audio device; the engine tests cover the stop on the section's last bar line.

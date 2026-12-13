@@ -1,0 +1,9 @@
+{
+  "format": "livedaw-setlist",
+  "version": 1,
+  "title": "Example show",
+  "songs": [
+    { "file": "example.json" },
+    { "file": "one-loop.json" }
+  ]
+}

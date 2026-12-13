@@ -1,5 +1,6 @@
 // Setlist files (docs/phase17a-setlist.md).
 
+#include <fstream>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -72,4 +73,22 @@ TEST_CASE ("songs can be added, moved and removed", "[setlist]")
     CHECK (removed (s, 1).songs == std::vector<std::string> { "c.json", "b.json" });
     CHECK (removed (s, 7) == s);
     CHECK (added (s, "") == s);
+}
+
+TEST_CASE ("the example setlist opens and its songs are there", "[setlist]")
+{
+    const std::filesystem::path folder (LIVEDAW_SONGS_DIR);
+    const auto loaded = livedaw::setlist::loadSetlistFile (folder / "example-show.livedaw-set");
+    REQUIRE (loaded.setlist);
+    CHECK (loaded.setlist->title == "Example show");
+    REQUIRE (loaded.setlist->songs.size() == 2);
+    for (const auto& entry : loaded.setlist->songs)
+    {
+        INFO (entry);
+        CHECK (std::filesystem::exists (livedaw::setlist::resolveEntry (folder, entry)));
+    }
+    // Saved back byte for byte, so the file in the repo is in the app's own layout.
+    std::ifstream in (folder / "example-show.livedaw-set", std::ios::binary);
+    const std::string text ((std::istreambuf_iterator<char> (in)), std::istreambuf_iterator<char>());
+    CHECK (livedaw::setlist::setlistToJson (*loaded.setlist) == text);
 }

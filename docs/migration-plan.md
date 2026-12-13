@@ -142,6 +142,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Up to 4 synth tracks, each playing its own copy of the plugin in its own host process, with its own preset. The keys and Record follow the selected synth track (the KEYS badge). Hosts start and stop as the song needs them; one crashing leaves the others playing. The example song has a second synth playing chords.
 - Tests: the model and file format (version 6 only with more than one synth), tools, engine (each track's notes to its own copy, audio through its own track, keys to the selected copy, PANIC everywhere, real-time harness), two real host processes with one killed.
 
+**Phase 17a: the setlist** — built; design `docs/phase17a-setlist.md`; manual script `docs/tests/phase17a-setlist.md` to run on Windows.
+- A setlist file of song files in order (relative paths). The Setlist window edits it; Next song (button, N, controller) opens the next song at once when stopped, or when the playing section ends. The next song's audio decodes in the background. Unsaved changes get Save / Discard / Cancel. The setlist and the place in it are remembered. `songs/example-show.livedaw-set` is an example.
+- Tests: the file format and edits, prefetching in the clip loader, the engine stopping on the section's last bar line, the `next-song` action, the example setlist.
+
 **Phases 13–20** — planned in `docs/roadmap.md`: samples and drum kits, taking a song apart to recreate it, finding sounds online, a fuller sound (more synths, effects, sidechain), the stage (setlist, cue output, recording), clips per track, Claude on stage in a safe show mode, and getting ready for real use.
 
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.
