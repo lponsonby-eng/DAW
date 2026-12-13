@@ -158,6 +158,8 @@ void conform (Song& song)
     }
     for (auto& t : song.tracks)
     {
+        if (t.type != TrackType::drum || ! isSafeClipPath (t.sample))
+            t.sample.clear();
         t.parts.resize (song.sections.size());
         for (auto& p : t.parts)
             tidyPart (p, t.type);
@@ -454,6 +456,12 @@ Song apply (Song song, const Command& command)
             withPart (song, c.id, c.section, TrackType::drum, [&] (Part& p) {
                 p.bars = c.bars;
                 p.steps = c.steps;  // conform clears steps past the bars
+            });
+        },
+        [&] (const SetDrumSample& c) {
+            withTrack (song, c.id, [&] (Track& t) {
+                if (t.type == TrackType::drum && (c.sample.empty() || isSafeClipPath (c.sample)))
+                    t.sample = c.sample;
             });
         },
         [&] (const SetClips& c) {

@@ -119,6 +119,9 @@ struct Track
     std::string name;
     TrackType type = TrackType::drum;
     Instrument instrument = Instrument::kick;  // drum tracks
+    /** Drum tracks: a sample file relative to the song's folder ("samples/909-kick.wav"), played
+        instead of the built-in instrument; empty for the built-in sound (docs/phase13-samples.md). */
+    std::string sample;
     float volume = 0.7f;  // linear gain 0..1
     float pan = 0.0f;     // -1 left .. 1 right
     bool mute = false;

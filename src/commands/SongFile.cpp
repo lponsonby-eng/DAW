@@ -199,7 +199,7 @@ namespace
         if (sectioned != nullptr)
         {
             if (t.type == TrackType::drum)
-                onlyKeys (j, where, { "id", "name", "type", "instrument", "volume", "pan", "mute", "solo", "parts" });
+                onlyKeys (j, where, { "id", "name", "type", "instrument", "sample", "volume", "pan", "mute", "solo", "parts" });
             else
                 onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "parts" });
         }
@@ -221,6 +221,12 @@ namespace
             if (! instrument)
                 fail (path (where, "instrument"), "must be one of: kick, snare, hat");
             t.instrument = *instrument;
+            if (sectioned != nullptr)
+            {
+                t.sample = readString (j, where, "sample", {});
+                if (! t.sample.empty() && ! isSafeClipPath (t.sample))
+                    fail (path (where, "sample"), "must be a path inside the song's folder, like \"samples/kick.wav\" (no \"..\", no drive or leading /)");
+            }
         }
 
         const auto readPart = [&t] (const Json& pj, const std::string& pwhere, bool partKeys) {
@@ -379,7 +385,7 @@ bool fitsLegacyFormat (const Song& song)
     if (sec.id != "a" || sec.name != "A" || sec.bars != legacySectionBars (song))
         return false;
     return std::all_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) {
-        return t.type != TrackType::drum || t.parts.empty() || t.parts.front().bars == 1;
+        return t.type != TrackType::drum || ((t.parts.empty() || t.parts.front().bars == 1) && t.sample.empty());
     });
 }
 
@@ -427,7 +433,8 @@ std::string songToJson (const Song& unconformed)
     const bool legacy = fitsLegacyFormat (song);
     Json j;
     j["format"] = songFormat;
-    j["version"] = ! legacy ? songFormatVersion : song.synthTrack() != nullptr ? 2 : 1;
+    const bool samples = std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) { return ! t.sample.empty(); });
+    j["version"] = ! legacy ? (samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
     j["title"] = song.title;
     j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
@@ -456,6 +463,8 @@ std::string songToJson (const Song& unconformed)
         track["type"] = t.type == TrackType::drum ? "drum" : t.type == TrackType::audio ? "audio" : "synth";
         if (t.type == TrackType::drum)
             track["instrument"] = toString (t.instrument);
+        if (! t.sample.empty())
+            track["sample"] = t.sample;
         track["volume"] = json::number (t.volume);
         track["pan"] = json::number (t.pan);
         track["mute"] = t.mute;

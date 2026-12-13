@@ -90,6 +90,11 @@ const std::vector<ToolDefinition>& toolDefinitions()
             stepsField (false),
             drumBarsField(),
             sectionField() } },
+        { "set_drum_sample",
+          "Make a drum track play a sample file instead of its built-in sound, or go back to the built-in sound. Use a path from search_samples; "
+          "the file is copied into the song's folder. Leave out file for the built-in sound.",
+          { { "track_id", Type::string, true, 1, 64, {}, "" },
+            { "file", Type::string, false, 1, 1024, {}, "The sample's path as search_samples gave it" } } },
         { "add_audio_track",
           "Add an audio track that plays a file (a stem, loop or one-shot) in time with the bars. Audio plays at its own speed: tempo changes don't stretch it.",
           { { "name", Type::string, true, 1, 40, {}, "" }, fileField(), barField (false), loopField(), sectionField() } },
@@ -489,6 +494,22 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         if (parts.empty())
             return error ("Nothing to change: give volume, pan, mute or solo.");
         return edit (UpdateTrack { id, changes }, track->name + " " + parts);
+    }
+    if (name == "set_drum_sample")
+    {
+        const auto id = input["track_id"].get<std::string>();
+        const auto* track = song.findTrack (id);
+        if (track == nullptr)
+            return unknownTrack (song, id);
+        if (track->type != TrackType::drum)
+            return error ("Track " + id + " isn't a drum track: only drum tracks play samples.");
+        const auto file = input.contains ("file") ? input["file"].get<std::string>() : std::string();
+        if (! file.empty() && ! isSafeClipPath (file))
+            return error ("Invalid input for set_drum_sample: file must be a path from search_samples.");
+        if (file.empty())
+            return edit (SetDrumSample { id, {} }, track->name + ": built-in " + std::string (toString (track->instrument)));
+        const auto slash = file.find_last_of ('/');
+        return edit (SetDrumSample { id, file }, track->name + ": sample " + (slash == std::string::npos ? file : file.substr (slash + 1)));
     }
     if (name == "add_track")
     {

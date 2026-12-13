@@ -25,6 +25,7 @@ struct UpdateTrack { std::string id; TrackChanges changes; };
 /* Content edits name a section by id; "" means the first. */
 struct ToggleStep { std::string id; int step = 0; std::string section; };  // 0-based, within the part's bars
 struct SetSteps { std::string id; Pattern steps {}; int bars = 1; std::string section; };  // drum tracks; steps past bars are cleared
+struct SetDrumSample { std::string id; std::string sample; };  // drum tracks; "" for the built-in sound
 struct SetClips { std::string id; std::vector<Clip> clips; std::string section; };  // audio tracks
 struct AddTrack { Track track; };
 struct RemoveTrack { std::string id; };
@@ -48,7 +49,7 @@ struct RemoveSection { std::string id; };
 struct SetOrder { std::vector<std::string> order; bool loops = false; };
 
 using Command = std::variant<SetTempo, SetMetronome, SetMasterVolume, UpdateTrack, ToggleStep, SetSteps, SetClips, AddTrack, RemoveTrack,
-                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder>;
+                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample>;
 
 /** The song after one command. Pure. Values are clamped to their ranges; tempo is rounded to
     0.01 BPM; clips are tidied (see tidyClips); commands naming a missing track, or adding a

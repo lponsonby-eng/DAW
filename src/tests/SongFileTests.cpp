@@ -144,7 +144,7 @@ TEST_CASE ("bad song files are refused with the place and the problem", "[songfi
 {
     CHECK_THAT (errorFor ("{ not json"), ContainsSubstring ("not valid JSON"));
     CHECK_THAT (errorFor (R"({"format": "something-else", "version": 1, "bpm": 120, "tracks": []})"), ContainsSubstring ("isn't a Live DAW song"));
-    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 4, "bpm": 120, "tracks": []})"), ContainsSubstring ("newer Live DAW"));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 5, "bpm": 120, "tracks": []})"), ContainsSubstring ("newer Live DAW"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "tracks": []})"), ContainsSubstring ("bpm is missing"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 300, "tracks": []})"), ContainsSubstring ("bpm must be a number from 40 to 240"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 120, "tempo": 1, "tracks": []})"), ContainsSubstring ("unknown key \"tempo\""));

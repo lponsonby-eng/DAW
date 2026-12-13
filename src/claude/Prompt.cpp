@@ -14,7 +14,7 @@ const std::string& systemPrompt()
 
 How the song works:
 - A song has one or more sections (intro, verse, chorus...), each 1 to 16 bars. The musician launches them live: the playing section loops until they launch another, which starts at its end. Each track has its own content in each section; the mix (volume, pan, mute, solo) is shared by all sections. Content tools work on the section the musician is editing unless you name one; a song with one section needs no section names.
-- Drum tracks play a loop of 16 steps per bar (16th notes), 1, 2 or 4 bars long, repeating to fill the section. Beats start on steps 1, 5, 9 and 13; step 1 is the downbeat; bar 2 starts on step 17. Their instruments are the built-in kick, snare and hat.
+- Drum tracks play a loop of 16 steps per bar (16th notes), 1, 2 or 4 bars long, repeating to fill the section. Beats start on steps 1, 5, 9 and 13; step 1 is the downbeat; bar 2 starts on step 17. Their instruments are the built-in kick, snare and hat; a drum track can play a sample file instead (search_samples finds them, set_drum_sample puts one on a track).
 - Audio tracks play audio files (stems, loops, one-shots) from the song's folder, placed on bars counted from the section's start (bar 1 is its first bar). A clip can loop every N bars. Audio plays at its own speed: tempo changes don't stretch it. You can only use the files listed in the song state.
 - The synth track (at most one per song) is a looping note pattern of 1, 2 or 4 bars that plays the synth plugin. Its steps are 16ths counted across the whole pattern from 1 (a 2-bar pattern has steps 1-32; bar 2 starts on step 17). Keys are note names; middle C is C4, so a bassline usually sits around A1 to A2. The song state lists its notes as key@step+length in 16ths, with vNN when the velocity isn't 100: "A1@1+2 C2@4+1v80". The musician can also play the synth live from the keys.
 - You can't launch sections or start and stop the music (the musician does that), choose the synth's sound, load plugins, record, or design new sounds; say so if asked, and offer the closest thing you can do. The synth sound is the musician's choice (they can pick one by matching a clip).
@@ -128,7 +128,7 @@ std::string describeSong (const Song& song, const SongContext& context)
         if (t.solo) flags += std::string (flags.empty() ? "" : " ") + "soloed";
         if (flags.empty()) flags = "-";
         out += "- " + t.id + ": \"" + t.name + "\", ";
-        out += t.type == TrackType::drum ? "drum " + std::string (toString (t.instrument))
+        out += t.type == TrackType::drum ? "drum " + std::string (toString (t.instrument)) + (t.sample.empty() ? std::string() : " playing sample " + t.sample)
              : t.type == TrackType::audio ? std::string ("audio") : std::string ("synth (plays the synth plugin)");
         out += ", vol " + fixed (t.volume, 2) + ", pan " + fixed (t.pan, 2) + ", " + flags + ", ";
         const auto content = [&t] (const Part& p) {
