@@ -146,6 +146,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - A setlist file of song files in order (relative paths). The Setlist window edits it; Next song (button, N, controller) opens the next song at once when stopped, or when the playing section ends. The next song's audio decodes in the background. Unsaved changes get Save / Discard / Cancel. The setlist and the place in it are remembered. `songs/example-show.livedaw-set` is an example.
 - Tests: the file format and edits, prefetching in the clip loader, the engine stopping on the section's last bar line, the `next-song` action, the example setlist.
 
+**Phase 17b: the cue output and recording the show** — built; design `docs/phase17b-cue-and-recording.md`; manual script `docs/tests/phase17b-cue-and-recording.md` to run on Windows with a four-output interface.
+- Cue...: a second output pair for in-ear monitors carrying the click (metronome and count-in, never on the PA) and the song at its own level, through its own limiter. Record show: the main mix to a 24-bit WAV on a writer thread, playable after a crash, across song changes.
+- Tests: the ring buffer and WAV writer (exact samples, the header while recording, parts past 4 GB, errors), the engine's cue routing (bit-identical when off, click on the cue only, count-in, PANIC, too few channels), the recording equal to the main outputs, the real-time harness.
+
 **Phases 13–20** — planned in `docs/roadmap.md`: samples and drum kits, taking a song apart to recreate it, finding sounds online, a fuller sound (more synths, effects, sidechain), the stage (setlist, cue output, recording), clips per track, Claude on stage in a safe show mode, and getting ready for real use.
 
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.

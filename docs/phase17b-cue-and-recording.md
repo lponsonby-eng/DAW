@@ -49,3 +49,11 @@ Part of `docs/roadmap.md`, phase 17 (the stage), after 17a (the setlist). Design
 2. The engine: the cue routing and feeding the recorder.
 3. The app: Cue..., Record show, the status line.
 4. The manual script, docs and version line.
+
+## As built
+
+- **Where the buttons are:** **Cue: off / Cue: outputs 3+4** at the right of the top row; **Record show** after Metronome on the transport row. While recording, it's red and shows the time (REC 0:12:34); right-click it for the recordings folder.
+- **Choosing a pair turns those outputs on** in the interface's settings (and the ones before it), so there's no trip to Audio settings first.
+- **If the interface changes sample rate mid-recording,** the recording carries on in a new file (one WAV holds one rate).
+- **The status panels:** "Cue: outputs 3+4 (click on the cue only)", or a warning when the interface doesn't have that pair; "Show recording on: N MB, dropped 0" under the transport status.
+- **Checked in the app** with a virtual JACK device with four outputs: the cue menu (pairs the device lacks greyed out), the cue routing live, and a recording made while playing, read back as a valid 24-bit, 48 kHz stereo file with the song in it.

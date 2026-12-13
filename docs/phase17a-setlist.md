@@ -59,4 +59,4 @@ Phase 17 is split in three, each useful alone:
 - **Unsaved changes while playing:** the Save / Discard / Cancel question comes when you press Next song, not when the section ends, so no dialog ever appears by itself mid-show.
 - **Opening a song another way** (Open..., recovery) finds its place in the setlist if it's on it; otherwise ▶ disappears and Next song goes to the first song after nothing, i.e. song 1.
 - **The status panel** shows "Next song audio: N ready, M loading".
-- Checked in the app on a virtual display: opening the setlist, Next song when stopped, moving songs (the open song keeps ▶), the unsaved question and Discard. Next song while playing needs an audio device; the engine tests cover the stop on the section's last bar line.
+- Checked in the app on a virtual display: opening the setlist, Next song when stopped, moving songs (the open song keeps ▶), the unsaved question and Discard. Later, with a virtual JACK audio device: Next song while playing (the section ran to its end, then the next song opened with its audio already decoded) and a manual Stop calling it off.
