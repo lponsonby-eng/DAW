@@ -57,12 +57,15 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     effectsTail = 0;
     duckAge = -1;
     duckEnv = 0.0f;
-    synthOffAt.fill (-1);
-    nextSynthOff = -1;
     lastSynthStep = -1;
     sampleClock = 0;
-    if (pluginSlot != nullptr)
-        pluginSlot->prepare (sampleRate, maxBlockSize);
+    for (auto& c : copies)
+    {
+        c.offAt.fill (-1);
+        c.nextOff = -1;
+        if (c.slot != nullptr)
+            c.slot->prepare (sampleRate, maxBlockSize);
+    }
 }
 
 void Engine::process (float* const* output, int numChannels, int numSamples) noexcept
@@ -77,8 +80,9 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         muted.store (true);
         panicCount.fetch_add (1, std::memory_order_relaxed);
         releaseSynthNotes();
-        if (pluginSlot != nullptr)
-            pluginSlot->queueAllNotesOff();
+        for (auto& c : copies)
+            if (c.slot != nullptr)
+                c.slot->queueAllNotesOff();
         transportRequest.store (requestStop);
         for (auto& t : trackStates)
         {
@@ -98,16 +102,19 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         stopClips (false);  // the master fade below silences them within this block
     }
 
-    if (allNotesOffRequested.exchange (false) && pluginSlot != nullptr)
-        pluginSlot->queueAllNotesOff();
+    if (allNotesOffRequested.exchange (false))
+        for (auto& c : copies)
+            if (c.slot != nullptr)
+                c.slot->queueAllNotesOff();
 
     // MIDI input goes to the plugin, unless muted after a PANIC.
     const bool isMuted = muted.load();
     const bool stamping = playing && ! isMuted && recording.load();
     const double stampPosition = stamping ? songPosition (recordLatency.load()) : 0.0;
-    midiIn.drain ([this, isMuted, stamping, stampPosition] (const MidiQueue::Message& m) {
-        if (pluginSlot != nullptr && ! isMuted)
-            pluginSlot->queueMidi (m.bytes, m.size, 0);
+    auto* keysSlot = copies[static_cast<std::size_t> (keysCopy.load())].slot;
+    midiIn.drain ([this, keysSlot, isMuted, stamping, stampPosition] (const MidiQueue::Message& m) {
+        if (keysSlot != nullptr && ! isMuted)
+            keysSlot->queueMidi (m.bytes, m.size, 0);
         const int kind = m.size >= 3 ? (m.bytes[0] & 0xf0) : 0;
         if (stamping && (kind == 0x90 || kind == 0x80))
         {
@@ -168,25 +175,30 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     const int rampSamples = std::max (1, std::min (fadeSamples, numSamples));
     const float step = std::abs (target - gain) / static_cast<float> (rampSamples);
 
-    // The plugin's audio for this block (rendered from the previous block's request). It's mixed
-    // below: through the synth track if the song has one, else as it is.
+    // Each plugin copy's audio for this block (rendered from the previous block's request). It's
+    // mixed below: through its synth track if the song has synth tracks, else copy 0 as it is.
     const int pluginSamples = std::min (numSamples, ipc::maxBlockSize);
-    std::fill (pluginLeft.begin(), pluginLeft.begin() + pluginSamples, 0.0f);
-    std::fill (pluginRight.begin(), pluginRight.begin() + pluginSamples, 0.0f);
-    if (pluginSlot != nullptr)
-    {
-        float* pluginOut[] = { pluginLeft.data(), pluginRight.data() };
-        pluginSlot->pullAudio (pluginOut, 2, pluginSamples);
-    }
-    // A buggy plugin can output NaN or infinity: one such sample would poison the mix (and the
-    // limiter). The plugin's whole block becomes silence instead.
+    pluginSamplesNow = pluginSamples;
     bool badBlock = false;
-    for (int i = 0; i < pluginSamples && ! badBlock; ++i)
-        badBlock = ! std::isfinite (pluginLeft[static_cast<std::size_t> (i)]) || ! std::isfinite (pluginRight[static_cast<std::size_t> (i)]);
-    if (badBlock)
+    for (auto& c : copies)
     {
-        std::fill (pluginLeft.begin(), pluginLeft.begin() + pluginSamples, 0.0f);
-        std::fill (pluginRight.begin(), pluginRight.begin() + pluginSamples, 0.0f);
+        std::fill (c.left.begin(), c.left.begin() + pluginSamples, 0.0f);
+        std::fill (c.right.begin(), c.right.begin() + pluginSamples, 0.0f);
+        if (c.slot == nullptr)
+            continue;
+        float* pluginOut[] = { c.left.data(), c.right.data() };
+        c.slot->pullAudio (pluginOut, 2, pluginSamples);
+        // A buggy plugin can output NaN or infinity: one such sample would poison the mix (and the
+        // limiter). That copy's whole block becomes silence instead.
+        bool bad = false;
+        for (int i = 0; i < pluginSamples && ! bad; ++i)
+            bad = ! std::isfinite (c.left[static_cast<std::size_t> (i)]) || ! std::isfinite (c.right[static_cast<std::size_t> (i)]);
+        if (bad)
+        {
+            badBlock = true;
+            std::fill (c.left.begin(), c.left.begin() + pluginSamples, 0.0f);
+            std::fill (c.right.begin(), c.right.begin() + pluginSamples, 0.0f);
+        }
     }
     float lowestGain = 1.0f;
 
@@ -228,10 +240,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         songGain = songGain < songGainTarget ? std::min (songGainTarget, songGain + gainStep)
                                              : std::max (songGainTarget, songGain - gainStep);
         float left = 0.0f, right = 0.0f;
-        const float pluginL = i < pluginSamples ? pluginLeft[static_cast<std::size_t> (i)] : 0.0f;
-        const float pluginR = i < pluginSamples ? pluginRight[static_cast<std::size_t> (i)] : 0.0f;
         float sends[4] = { 0.0f, 0.0f, 0.0f, 0.0f };  // reverb L, R, delay L, R
-        mixTracks (left, right, pluginL, pluginR, sends);
+        mixTracks (left, right, i, sends);
         if (effectsOn)
             applyEffects (left, right, sends);
         masterFilter.process (left, right);
@@ -254,10 +264,10 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
             left += a;
             right += previewAudio->isStereo() ? previewAudio->right[k] * previewLevel : a;
         }
-        if (! synthMapped)
+        if (! synthMapped && i < pluginSamples)
         {
-            left += pluginL;  // no synth track: the plugin plays as it is, outside the song's mixer
-            right += pluginR;
+            left += copies[0].left[static_cast<std::size_t> (i)];  // no synth track: the keys' plugin plays as it is, outside the song's mixer
+            right += copies[0].right[static_cast<std::size_t> (i)];
         }
 
         // The last stage before the PANIC fade: nothing louder than -1 dBFS, nothing that isn't a number.
@@ -316,8 +326,9 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     // The next block's pattern notes go with this block's request (see the class comment).
     if (playing)
         scheduleSynth (song, numSamples);
-    if (pluginSlot != nullptr)
-        pluginSlot->pushRequest (numSamples);
+    for (auto& c : copies)
+        if (c.slot != nullptr)
+            c.slot->pushRequest (numSamples);
     sampleClock += numSamples;
 
     // Master fade: muting (PANIC) silences everything within this block.
@@ -480,6 +491,8 @@ void Engine::mapTracks (const commands::Song* song) noexcept
     bool anySolo = false;
     for (int i = 0; i < mappedTracks; ++i)
         anySolo = anySolo || song->tracks[static_cast<std::size_t> (i)].solo;
+    std::array<bool, commands::maxSynthTracks> copyAudible {};
+    int synthsSeen = 0;
     for (int i = 0; i < mappedTracks; ++i)
     {
         const auto& track = song->tracks[static_cast<std::size_t> (i)];
@@ -488,6 +501,12 @@ void Engine::mapTracks (const commands::Song* song) noexcept
         const float g = audible ? track.volume : 0.0f;
         t.audioTrack = track.type == commands::TrackType::audio;
         t.synthTrack = track.type == commands::TrackType::synth;
+        t.synthCopy = -1;
+        if (t.synthTrack && synthsSeen < commands::maxSynthTracks)
+        {
+            t.synthCopy = synthsSeen++;
+            copyAudible[static_cast<std::size_t> (t.synthCopy)] = audible;
+        }
         if (t.synthTrack)
         {
             // The plugin is stereo: pan works as balance, as for audio.
@@ -541,13 +560,11 @@ void Engine::mapTracks (const commands::Song* song) noexcept
         }
     }
 
-    // The synth track: gone, muted or soloed out, its held pattern notes end now.
-    const auto* synth = song != nullptr ? song->synthTrack() : nullptr;
-    synthMapped = false;
-    for (int i = 0; i < mappedTracks; ++i)
-        synthMapped = synthMapped || song->tracks[static_cast<std::size_t> (i)].type == commands::TrackType::synth;
-    if (synth == nullptr || synth->mute || (anySolo && ! synth->solo))
-        releaseSynthNotes();
+    // A synth track gone, muted or soloed out: its copy's held pattern notes end now.
+    synthMapped = synthsSeen > 0;
+    for (std::size_t k = 0; k < copies.size(); ++k)
+        if (! copyAudible[k])
+            releaseCopyNotes (copies[k]);
 
     songGainTarget = song != nullptr ? song->masterVolume : 0.0f;
     if (first)
@@ -659,7 +676,7 @@ void Engine::applyEffects (float& left, float& right, const float* sends) noexce
     right += wetR + echoR;
 }
 
-void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR, float* sends) noexcept
+void Engine::mixTracks (float& left, float& right, int sample, float* sends) noexcept
 {
     const auto approach = [this] (float& g, float target) {
         g = g < target ? std::min (target, g + gainStep) : std::max (target, g - gainStep);
@@ -710,7 +727,13 @@ void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR,
         approach (t.gainR, t.targetR);
         if (t.synthTrack)
         {
-            out (t, pluginL * t.gainL, pluginR * t.gainR);
+            if (t.synthCopy >= 0 && sample < pluginSamplesNow)
+            {
+                const auto& c = copies[static_cast<std::size_t> (t.synthCopy)];
+                out (t, c.left[static_cast<std::size_t> (sample)] * t.gainL, c.right[static_cast<std::size_t> (sample)] * t.gainR);
+            }
+            else
+                out (t, 0.0f, 0.0f);  // still smooths its gains and sends
             continue;
         }
         if (! t.audioTrack)
@@ -853,7 +876,7 @@ void Engine::triggerDrum (const commands::Track& track, TrackState& t) noexcept
 
 void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
 {
-    if (pluginSlot == nullptr)
+    if (std::none_of (copies.begin(), copies.end(), [] (const SynthCopy& c) { return c.slot != nullptr; }))
         return;
     const std::int64_t windowStart = sampleClock + numSamples;  // the next block, assumed the same size
     const auto absoluteStep = [] (int bar, std::int64_t stepInBar) { return static_cast<std::int64_t> (bar - 1) * commands::stepsPerBar + stepInBar; };
@@ -916,66 +939,89 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
 
 void Engine::triggerSynthStep (const commands::Song* song, const SectionPosition& where, std::int64_t stepInBar, int offset, std::int64_t at) noexcept
 {
-    const auto* track = song != nullptr ? song->synthTrack() : nullptr;
-    if (track == nullptr || track->mute || partIn (*track, where.section).notes.empty())
+    if (song == nullptr)
         return;
-    if (! track->solo && std::any_of (song->tracks.begin(), song->tracks.end(), [] (const commands::Track& t) { return t.solo; }))
-        return;
-    const auto& part = partIn (*track, where.section);
-    const auto patternStep = static_cast<int> (((where.bar - 1) % part.bars) * commands::stepsPerBar + stepInBar);
+    const bool anySolo = std::any_of (song->tracks.begin(), song->tracks.end(), [] (const commands::Track& t) { return t.solo; });
     const double samplesPerStep = sampleRate * 60.0 / (song->bpm * commands::stepsPerBeat);
-    for (const auto& n : part.notes)
+    int copyIndex = 0;
+    for (const auto& track : song->tracks)
     {
-        if (n.step < patternStep)
+        if (track.type != commands::TrackType::synth)
             continue;
-        if (n.step > patternStep)
-            break;  // notes are sorted by step
-        const auto key = static_cast<std::size_t> (n.key);
-        if (synthOffAt[key] >= 0)  // the same key still held from an earlier note: end it first
+        if (copyIndex >= commands::maxSynthTracks)
+            break;
+        auto& copy = copies[static_cast<std::size_t> (copyIndex++)];
+        if (copy.slot == nullptr || track.mute || (anySolo && ! track.solo))
+            continue;
+        const auto& part = partIn (track, where.section);
+        if (part.notes.empty())
+            continue;
+        const auto patternStep = static_cast<int> (((where.bar - 1) % part.bars) * commands::stepsPerBar + stepInBar);
+        for (const auto& n : part.notes)
         {
-            const std::uint8_t off[] = { static_cast<std::uint8_t> (0x80 | synthChannel), static_cast<std::uint8_t> (n.key), 0 };
-            pluginSlot->queueMidi (off, 3, offset);
+            if (n.step < patternStep)
+                continue;
+            if (n.step > patternStep)
+                break;  // notes are sorted by step
+            const auto key = static_cast<std::size_t> (n.key);
+            if (copy.offAt[key] >= 0)  // the same key still held from an earlier note: end it first
+            {
+                const std::uint8_t off[] = { static_cast<std::uint8_t> (0x80 | synthChannel), static_cast<std::uint8_t> (n.key), 0 };
+                copy.slot->queueMidi (off, 3, offset);
+            }
+            const std::uint8_t on[] = { static_cast<std::uint8_t> (0x90 | synthChannel), static_cast<std::uint8_t> (n.key),
+                                        static_cast<std::uint8_t> (n.velocity) };
+            copy.slot->queueMidi (on, 3, offset);
+            copy.offAt[key] = at + std::max<std::int64_t> (1, std::llround (n.length * samplesPerStep));
+            if (copy.nextOff < 0 || copy.offAt[key] < copy.nextOff)
+                copy.nextOff = copy.offAt[key];
         }
-        const std::uint8_t on[] = { static_cast<std::uint8_t> (0x90 | synthChannel), static_cast<std::uint8_t> (n.key),
-                                    static_cast<std::uint8_t> (n.velocity) };
-        pluginSlot->queueMidi (on, 3, offset);
-        synthOffAt[key] = at + std::max<std::int64_t> (1, std::llround (n.length * samplesPerStep));
-        if (nextSynthOff < 0 || synthOffAt[key] < nextSynthOff)
-            nextSynthOff = synthOffAt[key];
     }
 }
 
 void Engine::releaseSynthNotesDue (std::int64_t at, int offset) noexcept
 {
-    if (nextSynthOff < 0 || at < nextSynthOff)
+    for (auto& c : copies)
+        releaseCopyNotesDue (c, at, offset);
+}
+
+void Engine::releaseCopyNotesDue (SynthCopy& copy, std::int64_t at, int offset) noexcept
+{
+    if (copy.nextOff < 0 || at < copy.nextOff)
         return;
-    nextSynthOff = -1;
-    for (std::size_t key = 0; key < synthOffAt.size(); ++key)
+    copy.nextOff = -1;
+    for (std::size_t key = 0; key < copy.offAt.size(); ++key)
     {
-        if (synthOffAt[key] < 0)
+        if (copy.offAt[key] < 0)
             continue;
-        if (synthOffAt[key] <= at)
+        if (copy.offAt[key] <= at)
         {
             const std::uint8_t off[] = { static_cast<std::uint8_t> (0x80 | synthChannel), static_cast<std::uint8_t> (key), 0 };
-            if (pluginSlot != nullptr)
-                pluginSlot->queueMidi (off, 3, offset);
-            synthOffAt[key] = -1;
+            if (copy.slot != nullptr)
+                copy.slot->queueMidi (off, 3, offset);
+            copy.offAt[key] = -1;
         }
-        else if (nextSynthOff < 0 || synthOffAt[key] < nextSynthOff)
+        else if (copy.nextOff < 0 || copy.offAt[key] < copy.nextOff)
         {
-            nextSynthOff = synthOffAt[key];
+            copy.nextOff = copy.offAt[key];
         }
     }
 }
 
 void Engine::releaseSynthNotes() noexcept
 {
-    if (nextSynthOff < 0)
+    for (auto& c : copies)
+        releaseCopyNotes (c);
+}
+
+void Engine::releaseCopyNotes (SynthCopy& copy) noexcept
+{
+    if (copy.nextOff < 0)
         return;
-    for (std::size_t key = 0; key < synthOffAt.size(); ++key)
-        if (synthOffAt[key] >= 0)
-            synthOffAt[key] = 0;  // due now
-    releaseSynthNotesDue (std::numeric_limits<std::int64_t>::max(), 0);
+    for (auto& when : copy.offAt)
+        if (when >= 0)
+            when = 0;  // due now
+    releaseCopyNotesDue (copy, std::numeric_limits<std::int64_t>::max(), 0);
 }
 
 double Engine::songPosition (std::int64_t latencySamples) const noexcept

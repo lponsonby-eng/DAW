@@ -183,6 +183,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SongFileTests.cpp
         tests/SynthTrackTests.cpp
         tests/SynthEngineTests.cpp
+        tests/SynthsEngineTests.cpp
         tests/NoteRecorderTests.cpp
         tests/AutosaveTests.cpp
         tests/SectionTests.cpp

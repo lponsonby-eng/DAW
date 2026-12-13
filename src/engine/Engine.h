@@ -71,8 +71,18 @@ public:
     static constexpr double clickSeconds = 0.03;
     static constexpr int maxTracks = 64;              // tracks beyond this are not played
 
-    /** Before audio starts: the plugin slot to play (nullptr for none). It must outlive the engine's use of it. */
-    void setPluginSlot (PluginSlot* slot) noexcept { pluginSlot = slot; }
+    /** Before audio starts: the slot plugin copy 0 plays (nullptr for none). It must outlive the engine's use of it. */
+    void setPluginSlot (PluginSlot* slot) noexcept { setPluginSlot (0, slot); }
+    /** Before audio starts: the slot plugin copy n plays, n below commands::maxSynthTracks (docs/phase16b-synths.md).
+        The n-th synth track plays copy n. */
+    void setPluginSlot (int copy, PluginSlot* slot) noexcept
+    {
+        if (copy >= 0 && copy < commands::maxSynthTracks)
+            copies[static_cast<std::size_t> (copy)].slot = slot;
+    }
+    /** Which plugin copy the keys (MIDI input) play: the selected synth track's. Any thread. */
+    void setKeysCopy (int copy) noexcept { keysCopy.store (std::clamp (copy, 0, commands::maxSynthTracks - 1)); }
+    int keysCopyIndex() const noexcept { return keysCopy.load(); }
 
     /** Off the audio thread, before audio starts. Prepares the plugin slot too. */
     void prepare (double sampleRate, int maxBlockSize) noexcept;
@@ -193,7 +203,7 @@ private:
 
     void transportSample (const commands::Song*& song) noexcept;
     void mapTracks (const commands::Song* song) noexcept;
-    void mixTracks (float& left, float& right, float pluginL, float pluginR, float* sends) noexcept;
+    void mixTracks (float& left, float& right, int sample, float* sends) noexcept;
     void applyEffects (float& left, float& right, const float* sends) noexcept;
     void startBar() noexcept;
     void startClips (const commands::Song& song) noexcept;
@@ -240,7 +250,20 @@ private:
     std::atomic<std::uint64_t> barsPassed { 0 };
     std::atomic<int> currentBarNow { 0 };
     std::atomic<std::uint64_t> beatInBarBits { 0 };  // double, for the UI
-    PluginSlot* pluginSlot = nullptr;
+    /** One copy of the plugin (docs/phase16b-synths.md): its slot, its audio for this block, and
+        the pattern notes it's holding. */
+    struct SynthCopy
+    {
+        PluginSlot* slot = nullptr;
+        std::array<float, ipc::maxBlockSize> left {}, right {};
+        std::array<std::int64_t, 128> offAt {};  // sample (sampleClock time) each held key's note ends; -1 not held
+        std::int64_t nextOff = -1;               // the earliest of those, -1 if none
+    };
+    std::array<SynthCopy, commands::maxSynthTracks> copies;
+    std::atomic<int> keysCopy { 0 };
+    int pluginSamplesNow = 0;  // this block's samples of plugin audio
+    void releaseCopyNotes (SynthCopy&) noexcept;
+    void releaseCopyNotesDue (SynthCopy&, std::int64_t at, int offset) noexcept;
 
     // Stats written by the audio thread.
     std::atomic<std::uint64_t> blockCount { 0 }, overrunCount { 0 }, panicCount { 0 };
@@ -299,6 +322,7 @@ private:
         bool used = false;
         bool audioTrack = false;
         bool synthTrack = false;
+        int synthCopy = -1;      // synth tracks: which plugin copy plays it
         DrumVoice voice;
         SampleVoice samples;     // drum tracks with a sample (phase 13)
         ClipVoice clip, fading;  // the playing clip, and the one it cut off as it fades out
@@ -326,10 +350,7 @@ private:
 
     // The synth track: the plugin's audio for this block, and the pattern notes it's holding.
     static constexpr std::uint8_t synthChannel = 1;  // MIDI channel 2 (0-based); keys stay on their own
-    std::array<float, ipc::maxBlockSize> pluginLeft {}, pluginRight {};
-    bool synthMapped = false;                        // the song has a synth track: the plugin goes through it
-    std::array<std::int64_t, 128> synthOffAt {};     // sample (sampleClock time) each held key's note ends; -1 not held
-    std::int64_t nextSynthOff = -1;                  // the earliest of those, -1 if none
+    bool synthMapped = false;                        // the song has a synth track: the plugin copies go through them
     std::int64_t lastSynthStep = -1;                 // the last absolute step whose notes were sent
     std::int64_t sampleClock = 0;                    // samples processed since prepare()
 
