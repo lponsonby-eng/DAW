@@ -576,6 +576,7 @@ TEST_CASE ("asked to stop at the section's end, the transport stops on its last 
     rig.runUntil (4 * barSamples);
     CHECK_FALSE (rig.engine.isPlaying());
     CHECK_FALSE (rig.engine.stoppingAtSectionEnd());  // used up
+    CHECK (rig.engine.sectionEndStops() == 1);
     CHECK (keysAtBars (rig.plugin, 4) == std::vector<int> { 40, 40, 0, 0 });  // A's two bars (its 1-bar pattern repeats), nothing after
     CHECK (rig.plugin.times (0x90, 40).size() == 2);  // the loop's next note was never sent
     int held = 0;
@@ -604,4 +605,5 @@ TEST_CASE ("stopping at the section's end can be called off, and Stop clears it"
     rig.engine.stop();
     rig.runUntil (rig.played + 256);
     CHECK_FALSE (rig.engine.stoppingAtSectionEnd());
+    CHECK (rig.engine.sectionEndStops() == 0);  // a plain Stop doesn't count
 }

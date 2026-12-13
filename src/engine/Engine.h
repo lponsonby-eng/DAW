@@ -123,6 +123,8 @@ public:
         Any thread; cleared when the transport stops for any reason. */
     void stopAtSectionEnd (bool on) noexcept { stopAtEnd.store (on); }
     bool stoppingAtSectionEnd() const noexcept { return stopAtEnd.load(); }
+    /** How many times the transport stopped because of stopAtSectionEnd (to tell such a stop from Stop). */
+    std::uint64_t sectionEndStops() const noexcept { return sectionEndStopCount.load(); }
     // --- Sections (phase 12) ------------------------------------------------
     /** Launches a section by id: it starts when the playing one reaches its end, or at the next
         bar line. Launched while stopped, Play starts there. A newer launch replaces one waiting. */
@@ -347,6 +349,7 @@ private:
     SectionPosition position;
     std::uint64_t playingKey = 0;     // position.section's id key, to find it again after edits
     std::atomic<bool> stopAtEnd { false };
+    std::atomic<std::uint64_t> sectionEndStopCount { 0 };
     bool stopAtEndNow = false;        // stopAtEnd, read once per block so the transport and the synth lookahead agree
     std::uint64_t pendingKey = 0;     // the launched section's key, 0 if none
     bool pendingNextBar = false;

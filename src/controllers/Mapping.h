@@ -24,7 +24,8 @@ enum class Action
     trackMute, trackSolo,                                               // buttons on a track
     trackVolume, trackPan, masterVolume, tempo,                         // knobs
     launchSection, nextSection,                                         // buttons: song sections (phase 12)
-    filter                                                              // knob: the master filter (phase 16)
+    filter,                                                             // knob: the master filter (phase 16)
+    nextSong                                                            // button: the setlist's next song (phase 17a)
 };
 
 /** How a knob's CC value is read. */

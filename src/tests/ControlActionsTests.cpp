@@ -145,6 +145,14 @@ TEST_CASE ("section buttons launch a section by number, or the next one", "[acti
     CHECK (r.section == -1);
 }
 
+TEST_CASE ("next-song asks the app for the setlist's next song", "[actions][setlist]")
+{
+    ControlActions actions;
+    const auto r = actions.apply (press (Action::nextSong), defaultSong());
+    CHECK (r.kind == Kind::nextSong);
+    CHECK (r.note == "next song");
+}
+
 TEST_CASE ("the filter knob sets the master filter, open in the middle, without touching the song", "[actions]")
 {
     ControlActions actions;

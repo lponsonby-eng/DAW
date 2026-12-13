@@ -812,6 +812,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
             {
                 // Asked to stop at the section's end (Next song in a setlist): stop on this bar line.
                 position = {};
+                sectionEndStopCount.fetch_add (1, std::memory_order_relaxed);
                 stopTransport();
                 return;
             }
