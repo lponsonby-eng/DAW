@@ -43,6 +43,20 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     gain = 0.0f;
     masterGain = muted.load() ? 0.0f : 1.0f;
     limiter.prepare (sampleRate);
+    try
+    {
+        reverb.prepare (sampleRate);
+        delay.prepare (sampleRate);
+        effectsReady = true;
+    }
+    catch (...)
+    {
+        effectsReady = false;  // no memory for them: the song plays dry
+    }
+    masterFilter.prepare (sampleRate);
+    effectsTail = 0;
+    duckAge = -1;
+    duckEnv = 0.0f;
     synthOffAt.fill (-1);
     nextSynthOff = -1;
     lastSynthStep = -1;
@@ -73,6 +87,14 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         }
         if (previewAudio != nullptr)
             previewPos = previewAudio->length();  // PANIC stops an audition too
+        if (effectsReady)
+        {
+            reverb.clear();  // no tails ring on after a PANIC
+            delay.clear();
+        }
+        effectsTail = 0;
+        duckAge = -1;
+        duckEnv = 0.0f;
         stopClips (false);  // the master fade below silences them within this block
     }
 
@@ -168,6 +190,26 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     }
     float lowestGain = 1.0f;
 
+    // Effects for this block: the delay follows the tempo, the duck its release.
+    masterFilter.setAmount (filterKnob.load (std::memory_order_relaxed));
+    if (song != nullptr)
+    {
+        const double samplesPerStep = sampleRate * 60.0 / (song->bpm * commands::stepsPerBeat);
+        delay.setTime (song->effects.delaySteps * samplesPerStep);
+        delay.setFeedback (song->effects.delayFeedback);
+        reverb.setSize (song->effects.reverbSize);
+        duckAttack = std::max (1.0, 0.002 * sampleRate);
+        duckRelease = std::max (1.0, song->effects.duckSteps * samplesPerStep);
+        if (sendsActive && effectsReady)
+        {
+            // After the last send stops: long enough for the reverb, and for the delay's repeats to fall below -80 dB.
+            const double fb = std::max (0.01, static_cast<double> (song->effects.delayFeedback));
+            const double repeats = std::ceil (std::log (1.0e-4) / std::log (fb));
+            effectsTail = static_cast<std::int64_t> (std::min (60.0 * sampleRate, std::max (8.0 * sampleRate, repeats * song->effects.delaySteps * samplesPerStep + sampleRate)));
+        }
+    }
+    const bool effectsOn = effectsReady && effectsTail > 0;
+
     for (int i = 0; i < numSamples; ++i)
     {
         if (gain < target)
@@ -188,7 +230,11 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         float left = 0.0f, right = 0.0f;
         const float pluginL = i < pluginSamples ? pluginLeft[static_cast<std::size_t> (i)] : 0.0f;
         const float pluginR = i < pluginSamples ? pluginRight[static_cast<std::size_t> (i)] : 0.0f;
-        mixTracks (left, right, pluginL, pluginR);
+        float sends[4] = { 0.0f, 0.0f, 0.0f, 0.0f };  // reverb L, R, delay L, R
+        mixTracks (left, right, pluginL, pluginR, sends);
+        if (effectsOn)
+            applyEffects (left, right, sends);
+        masterFilter.process (left, right);
         if (clickRemaining > 0)
         {
             const float click = metronomeLevel * clickAmplitude * static_cast<float> (std::cos (2.0 * std::numbers::pi * clickPhase));
@@ -238,6 +284,17 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
 
     if (gain == 0.0f)
         phase = 0.0;  // reset so the next tone starts cleanly
+    if (effectsOn && ! sendsActive)
+    {
+        effectsTail -= numSamples;
+        if (effectsTail <= 0)
+        {
+            effectsTail = 0;
+            reverb.clear();  // silent by now: start the next send from exact silence
+            delay.clear();
+        }
+    }
+    effectsRunningNow.store (effectsOn, std::memory_order_relaxed);
 
     limiterGainBits.store (std::bit_cast<std::uint32_t> (limiter.currentGain()), std::memory_order_relaxed);
     if (lowestGain < std::bit_cast<float> (limiterLowestBits.load (std::memory_order_relaxed)))
@@ -469,10 +526,18 @@ void Engine::mapTracks (const commands::Song* song) noexcept
             t.clip = {};
             t.fading = {};
         }
+        t.reverbTarget = track.reverb;
+        t.delayTarget = track.delay;
+        t.duckTarget = track.duck;
+        t.kickSource = audible && track.type == commands::TrackType::drum && track.instrument == commands::Instrument::kick;
+        sendsActive = sendsActive || t.reverbTarget > 0.0f || t.delayTarget > 0.0f;  // start the effects in this block
         if (! matched[static_cast<std::size_t> (i)])
         {
             t.gainL = t.targetL;  // a new track is silent anyway: start at its level, don't fade in
             t.gainR = t.targetR;
+            t.reverbSend = t.reverbTarget;
+            t.delaySend = t.delayTarget;
+            t.duck = t.duckTarget;
         }
     }
 
@@ -585,10 +650,58 @@ void Engine::startClips (const commands::Song& song) noexcept
     }
 }
 
-void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR) noexcept
+void Engine::applyEffects (float& left, float& right, const float* sends) noexcept
+{
+    float wetL = 0.0f, wetR = 0.0f, echoL = 0.0f, echoR = 0.0f;
+    reverb.process (sends[0], sends[1], wetL, wetR);
+    delay.process (sends[2], sends[3], echoL, echoR);
+    left += wetL + echoL;
+    right += wetR + echoR;
+}
+
+void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR, float* sends) noexcept
 {
     const auto approach = [this] (float& g, float target) {
         g = g < target ? std::min (target, g + gainStep) : std::max (target, g - gainStep);
+    };
+    // The duck: a quick dip on each kick, swelling back over the release.
+    if (duckAge >= 0)
+    {
+        const double age = static_cast<double> (duckAge++);
+        if (age < duckAttack)
+            duckEnv = static_cast<float> (age / duckAttack);
+        else if (age < duckAttack + duckRelease)
+        {
+            const double rest = 1.0 - (age - duckAttack) / duckRelease;
+            duckEnv = static_cast<float> (rest * rest);
+        }
+        else
+        {
+            duckEnv = 0.0f;
+            duckAge = -1;
+        }
+    }
+    bool sending = false;
+    const auto out = [&] (TrackState& t, float l, float r) {
+        if (t.duck != 0.0f || t.duckTarget != 0.0f)
+        {
+            approach (t.duck, t.duckTarget);
+            const float g = 1.0f - t.duck * duckEnv;
+            l *= g;
+            r *= g;
+        }
+        left += l;
+        right += r;
+        if (t.reverbSend != 0.0f || t.reverbTarget != 0.0f || t.delaySend != 0.0f || t.delayTarget != 0.0f)
+        {
+            approach (t.reverbSend, t.reverbTarget);
+            approach (t.delaySend, t.delayTarget);
+            sends[0] += l * t.reverbSend;
+            sends[1] += r * t.reverbSend;
+            sends[2] += l * t.delaySend;
+            sends[3] += r * t.delaySend;
+            sending = true;
+        }
     };
     for (int i = 0; i < mappedTracks; ++i)
     {
@@ -597,8 +710,7 @@ void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR)
         approach (t.gainR, t.targetR);
         if (t.synthTrack)
         {
-            left += pluginL * t.gainL;
-            right += pluginR * t.gainR;
+            out (t, pluginL * t.gainL, pluginR * t.gainR);
             continue;
         }
         if (! t.audioTrack)
@@ -606,8 +718,7 @@ void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR)
             const float s = t.voice.next();
             float sl = s, sr = s;
             t.samples.next (sl, sr);
-            left += sl * t.gainL;
-            right += sr * t.gainR;
+            out (t, sl * t.gainL, sr * t.gainR);
             continue;
         }
         float l = 0.0f, r = 0.0f;
@@ -638,9 +749,9 @@ void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR)
             }
             ++v->pos;
         }
-        left += l * t.gainL;
-        right += r * t.gainR;
+        out (t, l * t.gainL, r * t.gainR);
     }
+    sendsActive = sending;
 }
 
 void Engine::startBar() noexcept
@@ -720,6 +831,8 @@ void Engine::transportSample (const commands::Song*& song) noexcept
 
 void Engine::triggerDrum (const commands::Track& track, TrackState& t) noexcept
 {
+    if (t.kickSource)
+        duckAge = 0;  // the duck starts on the kick's own sample
     // A loaded sample plays instead of the built-in sound; until it loads (or if its file is
     // missing) the built-in sound plays, so the track never goes silent.
     const ClipBank* bank = mappedBank != nullptr && mappedBank->sampleRate == sampleRate ? mappedBank : nullptr;

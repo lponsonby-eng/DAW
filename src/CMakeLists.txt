@@ -172,6 +172,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/RealtimeGuard.cpp
         tests/RealtimeGuardTests.cpp
         tests/SequencerTests.cpp
+        tests/EffectsEngineTests.cpp
         tests/ClipTests.cpp
         tests/ClipLoaderTests.cpp
         tests/MappingTests.cpp

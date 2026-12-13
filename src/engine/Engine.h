@@ -6,6 +6,9 @@
 #include "engine/DrumVoice.h"
 #include "engine/SampleVoice.h"
 #include "engine/Limiter.h"
+#include "engine/Delay.h"
+#include "engine/Filter.h"
+#include "engine/Reverb.h"
 #include "engine/SectionClock.h"
 #include "engine/MidiQueue.h"
 #include "engine/SnapshotExchange.h"
@@ -81,6 +84,13 @@ public:
     void setToneEnabled (bool enabled) noexcept { toneEnabled.store (enabled); }
     void setToneFrequency (float hz) noexcept { toneHz.store (hz); }
     void setToneLevel (float linear) noexcept { toneLevel.store (linear); }
+
+    /** The master filter knob (phase 16): -1 (low-pass closed) .. 0 (off) .. 1 (high-pass open). A
+        performance control, not part of the song. */
+    void setFilter (float amount) noexcept { filterKnob.store (std::isfinite (amount) ? std::clamp (amount, -1.0f, 1.0f) : 0.0f); }
+    float filter() const noexcept { return filterKnob.load(); }
+    /** Whether the reverb and delay are running (some track sends to them, or their tails are still ringing). */
+    bool effectsRunning() const noexcept { return effectsRunningNow.load (std::memory_order_relaxed); }
 
     // --- Song and transport (any thread) -------------------------------------
     SnapshotExchange<commands::Song>& songs() noexcept { return songExchange; }
@@ -183,7 +193,8 @@ private:
 
     void transportSample (const commands::Song*& song) noexcept;
     void mapTracks (const commands::Song* song) noexcept;
-    void mixTracks (float& left, float& right, float pluginL, float pluginR) noexcept;
+    void mixTracks (float& left, float& right, float pluginL, float pluginR, float* sends) noexcept;
+    void applyEffects (float& left, float& right, const float* sends) noexcept;
     void startBar() noexcept;
     void startClips (const commands::Song& song) noexcept;
     void resolveClipAudio() noexcept;
@@ -239,6 +250,19 @@ private:
     std::atomic<std::uint64_t> badBlockCount { 0 };
     Limiter limiter;
 
+    // Effects (phase 16): the song's reverb and delay, the kick's duck, the master filter.
+    Reverb reverb;
+    Delay delay;
+    MasterFilter masterFilter;
+    bool effectsReady = false;        // prepare() got the effects' memory
+    std::atomic<float> filterKnob { 0.0f };
+    std::atomic<bool> effectsRunningNow { false };
+    std::int64_t effectsTail = 0;     // samples the reverb and delay keep running after the last send
+    bool sendsActive = false;         // some track sends (or its send is still fading out)
+    float duckEnv = 0.0f;             // 0 (no duck) .. 1 (deepest)
+    std::int64_t duckAge = -1;        // samples since the last kick, -1 when no duck is running
+    double duckAttack = 96.0, duckRelease = 4800.0;  // samples
+
     // Audio-thread state (only touched in prepare() and process()).
     double sampleRate = 48000.0;
     double phase = 0.0;          // 0..1
@@ -279,6 +303,9 @@ private:
         SampleVoice samples;     // drum tracks with a sample (phase 13)
         ClipVoice clip, fading;  // the playing clip, and the one it cut off as it fades out
         float gainL = 0.0f, gainR = 0.0f, targetL = 0.0f, targetR = 0.0f;
+        float reverbSend = 0.0f, delaySend = 0.0f, duck = 0.0f;           // smoothed
+        float reverbTarget = 0.0f, delayTarget = 0.0f, duckTarget = 0.0f;
+        bool kickSource = false;  // an audible drum track playing a kick: its hits duck the others
     };
     std::array<TrackState, maxTracks> trackStates {};
     void triggerDrum (const commands::Track&, TrackState&) noexcept;
