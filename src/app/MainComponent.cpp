@@ -220,6 +220,14 @@ MainComponent::MainComponent()
         effectsWindow->setVisible (true);
         effectsWindow->toFront (true);
     };
+    addAndMakeVisible (setlistButton);
+    setlistButton.setTooltip ("The show's songs in order (docs/phase17a-setlist.md)");
+    setlistButton.setWantsKeyboardFocus (false);
+    setlistButton.onClick = [this] { showSetlist(); };
+    addAndMakeVisible (nextSongButton);
+    nextSongButton.setTooltip ("Open the setlist's next song: now if stopped, or when the playing section ends");
+    nextSongButton.setWantsKeyboardFocus (false);
+    nextSongButton.onClick = [this] { nextSong(); };
     addAndMakeVisible (filterKnob);
     filterKnob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     filterKnob.setTextBoxStyle (juce::Slider::TextBoxRight, true, 90, 20);
@@ -316,6 +324,17 @@ MainComponent::MainComponent()
         openSongFile (last);
     else
         savedVersion = store.version();
+
+    // The last setlist, and where in it we were.
+    if (const juce::File set (settings->getValue ("setlistFile")); set.existsAsFile())
+    {
+        openSetlistFile (set);
+        const int pos = settings->getIntValue ("setlistPos", -1);
+        if (pos >= 0 && pos < static_cast<int> (setlist.songs.size())
+            && juce::File (setlist::resolveEntry (set.getParentDirectory().getFullPathName().toStdString(), setlist.songs[static_cast<std::size_t> (pos)]).string()) == songFile)
+            setlistPos = pos;
+        refreshSetlistControls();
+    }
 
     // Unsaved changes from last time (a crash, or quitting without saving)?
     autosave = std::make_unique<commands::Autosave> (
@@ -461,6 +480,7 @@ void MainComponent::showLearnMenu()
     item ("Tempo (knob)", Action::tempo);
     item ("Master volume (knob)", Action::masterVolume);
     item ("Filter (knob)", Action::filter);
+    item ("Next song", Action::nextSong);
     menu.addSeparator();
     const auto song = store.projected();
     {
@@ -536,6 +556,7 @@ void MainComponent::handleControl (const ControllerHub::Event& ev)
                     showSection (r.section);
                 }
                 break;
+            case controllers::ActionResult::Kind::nextSong:     nextSong(); break;
             case controllers::ActionResult::Kind::filter:
                 engine.setFilter (r.filter);
                 filterKnob.setValue (r.filter, juce::dontSendNotification);
@@ -789,6 +810,9 @@ juce::String MainComponent::pluginStatusText()
          << "Host restarts:   " << juce::String (static_cast<juce::int64> (s.restarts))
          << "\nSynth preset:    " << presetStatusText (0)
          << "\n" << soundMatcher->statusText();
+    if (prefetchedPath.isNotEmpty())
+        text << "\nNext song audio: " << juce::String (clipLoader.prefetchedReady()) << " ready, "
+             << juce::String (clipLoader.prefetchedLoading()) << " loading";
     if (s.restarts > 0)
         text << "\nRecovery:        last " << ms (s.lastRecoveryMs) << "   worst " << ms (s.worstRecoveryMs)
              << "\n                 (" << juce::String (s.lastFailure) << ")";
@@ -976,6 +1000,11 @@ void MainComponent::openSong()
                           });
 }
 
+namespace
+{
+std::filesystem::path pathOf (const juce::File& f) { return std::filesystem::path (f.getFullPathName().toStdString()); }
+}
+
 void MainComponent::openSongFile (const juce::File& file)
 {
     const auto loaded = commands::loadSongFile (file.getFullPathName().toStdString());
@@ -990,9 +1019,286 @@ void MainComponent::openSongFile (const juce::File& file)
     savedVersion = store.version();
     settings->setValue ("songFile", file.getFullPathName());
     settings->setValue ("songFolder", file.getParentDirectory().getFullPathName());
+    // Opened some other way than the setlist: find its place there, if it has one.
+    if (setlistFile != juce::File()
+        && (setlistPos < 0 || setlistPos >= static_cast<int> (setlist.songs.size())
+            || juce::File (setlist::resolveEntry (pathOf (setlistFile.getParentDirectory()), setlist.songs[static_cast<std::size_t> (setlistPos)]).string()) != file))
+    {
+        setlistPos = -1;
+        for (std::size_t i = 0; i < setlist.songs.size(); ++i)
+            if (juce::File (setlist::resolveEntry (pathOf (setlistFile.getParentDirectory()), setlist.songs[i]).string()) == file)
+            {
+                setlistPos = static_cast<int> (i);
+                break;
+            }
+        settings->setValue ("setlistPos", setlistPos);
+        refreshSetlistControls();
+    }
     settings->saveIfNeeded();
     syncSong();
     refreshSongControls();
+}
+
+// --- The setlist (docs/phase17a-setlist.md) ---------------------------------------------------
+
+void MainComponent::showSetlist()
+{
+    if (setlistWindow == nullptr)
+    {
+        SetlistEditor::Callbacks c;
+        c.newSetlist = [this] { newSetlist(); };
+        c.openSetlist = [this] { openSetlist(); };
+        c.addSongs = [this] { addSetlistSongs(); };
+        c.changed = [this] (setlist::Setlist s) { changeSetlist (std::move (s)); };
+        c.openSong = [this] (int index) { openSetlistSong (index); };
+        setlistWindow = std::make_unique<SetlistWindow> (std::move (c));
+    }
+    refreshSetlistControls();
+    setlistWindow->setVisible (true);
+    setlistWindow->toFront (true);
+}
+
+void MainComponent::newSetlist()
+{
+    setlistChooser = std::make_unique<juce::FileChooser> ("New setlist", songFolder().getChildFile ("Show.livedaw-set"), "*.livedaw-set");
+    setlistChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                     | juce::FileBrowserComponent::warnAboutOverwriting,
+                                 [this] (const juce::FileChooser& fc) {
+                                     auto file = fc.getResult();
+                                     if (file == juce::File())
+                                         return;
+                                     file = file.withFileExtension ("livedaw-set");
+                                     setlist::Setlist fresh;
+                                     fresh.title = file.getFileNameWithoutExtension().toStdString();
+                                     if (const auto error = setlist::saveSetlistFile (pathOf (file), fresh); ! error.empty())
+                                     {
+                                         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't save the setlist",
+                                                                                 juce::String (error));
+                                         return;
+                                     }
+                                     openSetlistFile (file);
+                                 });
+}
+
+void MainComponent::openSetlist()
+{
+    setlistChooser = std::make_unique<juce::FileChooser> ("Open a setlist", songFolder(), "*.livedaw-set");
+    setlistChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                 [this] (const juce::FileChooser& fc) {
+                                     if (const auto file = fc.getResult(); file != juce::File())
+                                         openSetlistFile (file);
+                                 });
+}
+
+void MainComponent::openSetlistFile (const juce::File& file)
+{
+    auto loaded = setlist::loadSetlistFile (pathOf (file));
+    if (! loaded.setlist)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open the setlist", juce::String (loaded.error));
+        return;
+    }
+    setlist = std::move (*loaded.setlist);
+    setlistFile = file;
+    nextSongArmed = false;
+    engine.stopAtSectionEnd (false);
+    // The song open now, if it's on the list.
+    setlistPos = -1;
+    for (std::size_t i = 0; i < setlist.songs.size(); ++i)
+        if (juce::File (setlist::resolveEntry (pathOf (file.getParentDirectory()), setlist.songs[i]).string()) == songFile)
+        {
+            setlistPos = static_cast<int> (i);
+            break;
+        }
+    settings->setValue ("setlistFile", file.getFullPathName());
+    settings->setValue ("setlistPos", setlistPos);
+    settings->saveIfNeeded();
+    refreshSetlistControls();
+}
+
+void MainComponent::addSetlistSongs()
+{
+    if (setlistFile == juce::File())
+        return;
+    setlistChooser = std::make_unique<juce::FileChooser> ("Add songs to the setlist", songFolder(), "*.json");
+    setlistChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+                                     | juce::FileBrowserComponent::canSelectMultipleItems,
+                                 [this] (const juce::FileChooser& fc) {
+                                     auto changed = setlist;
+                                     for (const auto& f : fc.getResults())
+                                         if (changed.songs.size() < setlist::maxSongs)
+                                             changed = setlist::added (std::move (changed),
+                                                                       setlist::relativeEntry (pathOf (setlistFile.getParentDirectory()), pathOf (f)));
+                                     changeSetlist (std::move (changed));
+                                 });
+}
+
+void MainComponent::changeSetlist (setlist::Setlist changed)
+{
+    if (setlistFile == juce::File() || changed == setlist)
+        return;
+    // Keep the open song's place across moves and removals.
+    const auto openEntry = setlistPos >= 0 && setlistPos < static_cast<int> (setlist.songs.size())
+                             ? std::optional<std::string> (setlist.songs[static_cast<std::size_t> (setlistPos)])
+                             : std::nullopt;
+    if (const auto error = setlist::saveSetlistFile (pathOf (setlistFile), changed); ! error.empty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't save the setlist", juce::String (error));
+        return;
+    }
+    setlist = std::move (changed);
+    setlistPos = -1;
+    if (openEntry)
+        for (std::size_t i = 0; i < setlist.songs.size(); ++i)
+            if (setlist.songs[i] == *openEntry)
+            {
+                setlistPos = static_cast<int> (i);
+                break;
+            }
+    settings->setValue ("setlistPos", setlistPos);
+    prefetchedPath.clear();
+    refreshSetlistControls();
+}
+
+void MainComponent::whenSongSaved (std::function<void()> next)
+{
+    if (store.version() == savedVersion)
+    {
+        next();
+        return;
+    }
+    if (askingAboutUnsaved)
+        return;
+    askingAboutUnsaved = true;
+    auto options = juce::MessageBoxOptions()
+                       .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                       .withTitle ("Save the changes to this song?")
+                       .withMessage ("\"" + juce::String (store.present().title) + "\" has unsaved changes.")
+                       .withButton ("Save", 1)
+                       .withButton ("Discard", 2)
+                       .withButton ("Cancel", 0);
+    juce::AlertWindow::showAsync (options, [this, next = std::move (next)] (int result) {
+        askingAboutUnsaved = false;
+        if (result == 0)
+            return;  // Cancel
+        if (result == 1)
+        {
+            if (songFile == juce::File())
+            {
+                saveSong (true);  // a new song: choose where; the next song waits for another press
+                return;
+            }
+            writeSong (songFile);
+            if (store.version() != savedVersion)
+                return;  // couldn't save: the error is showing
+        }
+        next();
+    });
+}
+
+void MainComponent::openSetlistSong (int index)
+{
+    if (index < 0 || index >= static_cast<int> (setlist.songs.size()))
+        return;
+    whenSongSaved ([this, index] {
+        const auto file = juce::File (setlist::resolveEntry (pathOf (setlistFile.getParentDirectory()), setlist.songs[static_cast<std::size_t> (index)]).string());
+        if (! file.existsAsFile())
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't open the song",
+                                                    file.getFullPathName() + " isn't there any more. Remove it from the setlist, or put it back.");
+            return;
+        }
+        if (take != nullptr)
+            endTake (false);
+        engine.stop();
+        nextSongArmed = false;
+        engine.stopAtSectionEnd (false);
+        openSongFile (file);
+        if (songFile == file)
+        {
+            setlistPos = index;
+            settings->setValue ("setlistPos", setlistPos);
+            settings->saveIfNeeded();
+        }
+        refreshSetlistControls();
+    });
+}
+
+void MainComponent::nextSong()
+{
+    const int next = setlistPos + 1;
+    if (setlistFile == juce::File() || next >= static_cast<int> (setlist.songs.size()))
+        return;
+    if (! engine.isPlaying())
+    {
+        openSetlistSong (next);
+        return;
+    }
+    if (nextSongArmed)  // pressed again: call it off
+    {
+        nextSongArmed = false;
+        engine.stopAtSectionEnd (false);
+        refreshSetlistControls();
+        return;
+    }
+    // Ask about unsaved changes now, while the song plays, not when the section ends.
+    whenSongSaved ([this] {
+        if (! engine.isPlaying())
+        {
+            openSetlistSong (setlistPos + 1);
+            return;
+        }
+        nextSongArmed = true;
+        sectionEndStopsSeen = engine.sectionEndStops();
+        engine.stopAtSectionEnd (true);
+        refreshSetlistControls();
+    });
+}
+
+void MainComponent::tickSetlist()
+{
+    if (nextSongArmed && ! engine.isPlaying())
+    {
+        nextSongArmed = false;
+        if (engine.sectionEndStops() != sectionEndStopsSeen)
+            openSetlistSong (setlistPos + 1);  // already saved or discarded when armed
+        refreshSetlistControls();            // a manual Stop calls it off
+    }
+    // Decode the next song's audio while this one plays, so it's ready when it opens.
+    const int next = setlistPos + 1;
+    juce::String nextPath;
+    if (setlistFile != juce::File() && next < static_cast<int> (setlist.songs.size()))
+        nextPath = juce::String (setlist::resolveEntry (pathOf (setlistFile.getParentDirectory()), setlist.songs[static_cast<std::size_t> (next)]).string());
+    if (nextPath != prefetchedPath)
+    {
+        prefetchedPath = nextPath;
+        if (nextPath.isNotEmpty())
+            if (const auto loaded = commands::loadSongFile (nextPath.toStdString()); loaded.song)
+                clipLoader.prefetch (pathOf (juce::File (nextPath).getParentDirectory()), songMediaFiles (*loaded.song));
+    }
+    if (setlistWindow != nullptr && setlistWindow->isVisible())
+        setlistWindow->editor().show (setlist, setlistFile.getFileName(), setlistPos);
+}
+
+void MainComponent::refreshSetlistControls()
+{
+    const int next = setlistPos + 1;
+    const bool hasNext = setlistFile != juce::File() && next < static_cast<int> (setlist.songs.size());
+    nextSongButton.setEnabled (hasNext);
+    juce::String text;
+    if (setlistFile == juce::File())
+        text = "Next song  (no setlist)";
+    else if (! hasNext)
+        text = "Next song  (end of setlist)";
+    else if (nextSongArmed)
+        text = "Next song: after this section";
+    else
+        text = "Next song: " + juce::String (setlist::displayName (setlist.songs[static_cast<std::size_t> (next)]));
+    nextSongButton.setButtonText (text);
+    nextSongButton.setColour (juce::TextButton::buttonColourId, nextSongArmed ? juce::Colour (0xffe8a33d) : getLookAndFeel().findColour (juce::TextButton::buttonColourId));
+    nextSongButton.setColour (juce::TextButton::textColourOffId, nextSongArmed ? juce::Colours::black : juce::Colours::white);
+    if (setlistWindow != nullptr)
+        setlistWindow->editor().show (setlist, setlistFile.getFileName(), setlistPos);
 }
 
 void MainComponent::saveSong (bool chooseFile)
@@ -1034,21 +1340,27 @@ void MainComponent::writeSong (const juce::File& file)
 void MainComponent::updateWantedClips()
 {
     // Load what's playing and what's queued for the next bar, so a queued clip is ready in time.
-    std::vector<std::string> files;
-    const auto projected = store.projected();
-    for (const auto* song : { &store.present(), &projected })
-        for (const auto& t : song->tracks)
-            for (const auto& p : t.parts)  // every section's, so launching one needs no loading
-                for (const auto& c : p.clips)
-                    if (std::find (files.begin(), files.end(), c.file) == files.end())
-                        files.push_back (c.file);
-    for (const auto* song : { &store.present(), &projected })  // drum samples load the same way
-        for (const auto& t : song->tracks)
-            if (! t.sample.empty() && std::find (files.begin(), files.end(), t.sample) == files.end())
-                files.push_back (t.sample);
+    auto files = songMediaFiles (store.present());
+    for (auto& f : songMediaFiles (store.projected()))
+        if (std::find (files.begin(), files.end(), f) == files.end())
+            files.push_back (std::move (f));
     const auto folder = songFile == juce::File() ? std::filesystem::path()
                                                  : std::filesystem::path (songFile.getParentDirectory().getFullPathName().toStdString());
     clipLoader.want (folder, files);
+}
+
+std::vector<std::string> MainComponent::songMediaFiles (const commands::Song& song)
+{
+    std::vector<std::string> files;
+    for (const auto& t : song.tracks)
+        for (const auto& p : t.parts)  // every section's, so launching one needs no loading
+            for (const auto& c : p.clips)
+                if (std::find (files.begin(), files.end(), c.file) == files.end())
+                    files.push_back (c.file);
+    for (const auto& t : song.tracks)  // drum samples load the same way
+        if (! t.sample.empty() && std::find (files.begin(), files.end(), t.sample) == files.end())
+            files.push_back (t.sample);
+    return files;
 }
 
 void MainComponent::sendClipBank()
@@ -2035,6 +2347,11 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         }
         return true;
     }
+    if ((key == juce::KeyPress ('n') || key == juce::KeyPress ('N')) && ! key.getModifiers().isCommandDown())
+    {
+        nextSong();
+        return true;
+    }
     if (key == juce::KeyPress ('r') || key == juce::KeyPress ('R'))
     {
         toggleRecord();
@@ -2113,6 +2430,7 @@ void MainComponent::timerCallback()
             pollTake();
     }
     watchAudioDevice();
+    tickSetlist();
     refreshSectionStrip();
     sectionStrip.tick();
     if (! recoveryQuestionOpen)
@@ -2349,6 +2667,10 @@ void MainComponent::resized()
     panicButton.setBounds (panicRow.removeFromLeft (260));
     panicRow.removeFromLeft (16);
     unmuteButton.setBounds (panicRow.removeFromLeft (120).reduced (0, 12));
+    panicRow.removeFromLeft (24);
+    nextSongButton.setBounds (panicRow.removeFromRight (std::min (280, panicRow.getWidth() - 108)).reduced (0, 12));
+    panicRow.removeFromRight (8);
+    setlistButton.setBounds (panicRow.removeFromRight (100).reduced (0, 12));
 
     area.removeFromTop (12);
     auto transportRow = area.removeFromTop (48);

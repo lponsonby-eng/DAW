@@ -9,6 +9,7 @@
 #include "app/SectionStrip.h"
 #include "app/SongOrder.h"
 #include "app/EffectsWindow.h"
+#include "app/SetlistWindow.h"
 #include "app/SampleBrowser.h"
 #include "app/RecreateWindow.h"
 #include "recreate/Recreate.h"
@@ -89,6 +90,22 @@ private:
     void newSong();
     void openSong();
     void openSongFile (const juce::File&);
+
+    // The setlist (docs/phase17a-setlist.md).
+    void showSetlist();
+    void newSetlist();
+    void openSetlist();
+    void openSetlistFile (const juce::File&);
+    void addSetlistSongs();
+    void changeSetlist (setlist::Setlist);
+    void nextSong();
+    /** Opens the setlist's song at index, asking about unsaved changes first. */
+    void openSetlistSong (int index);
+    void tickSetlist();
+    void refreshSetlistControls();
+    /** Asks Save / Discard / Cancel if the song has unsaved changes; then runs next (not on Cancel). */
+    void whenSongSaved (std::function<void()> next);
+    static std::vector<std::string> songMediaFiles (const commands::Song&);
     void saveSong (bool chooseFile);
     void writeSong (const juce::File&);
     juce::File songFolder() const;
@@ -169,6 +186,17 @@ private:
     juce::TextButton addSynthButton { "Add synth track" };
     juce::TextButton effectsButton { "Effects..." };
     std::unique_ptr<EffectsWindow> effectsWindow;
+    juce::TextButton setlistButton { "Setlist..." };
+    juce::TextButton nextSongButton { "Next song  (N)" };
+    std::unique_ptr<SetlistWindow> setlistWindow;
+    std::unique_ptr<juce::FileChooser> setlistChooser;
+    setlist::Setlist setlist;
+    juce::File setlistFile;
+    int setlistPos = -1;          // the song open now, in the setlist (-1: not from it)
+    bool nextSongArmed = false;   // opening the next song when the playing section ends
+    std::uint64_t sectionEndStopsSeen = 0;
+    juce::String prefetchedPath;  // the next song whose files are prefetching
+    bool askingAboutUnsaved = false;
     juce::Slider filterKnob;  // the master filter (phase 16): a performance control, not saved
     juce::Label filterLabel;
     juce::TextButton recordButton { "Record  (R)" };

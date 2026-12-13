@@ -97,6 +97,7 @@ if(LIVEDAW_BUILD_APP)
         app/SectionStrip.cpp
         app/SongOrder.cpp
         app/EffectsWindow.cpp
+        app/SetlistWindow.cpp
         app/SampleBrowser.cpp
         app/RecreateWindow.cpp
         app/MainComponent.cpp
