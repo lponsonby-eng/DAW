@@ -220,6 +220,20 @@ MainComponent::MainComponent()
         effectsWindow->setVisible (true);
         effectsWindow->toFront (true);
     };
+    addAndMakeVisible (cueButton);
+    cueButton.setTooltip ("A second pair of outputs for in-ear monitors: the click goes there, never to the PA");
+    cueButton.setWantsKeyboardFocus (false);
+    cueButton.onClick = [this] { showCueMenu(); };
+    addAndMakeVisible (recordShowButton);
+    recordShowButton.setTooltip ("Record what the audience hears to a WAV file (right-click: the recordings folder)");
+    recordShowButton.setWantsKeyboardFocus (false);
+    recordShowButton.onClick = [this] {
+        if (juce::ModifierKeys::currentModifiers.isPopupMenu())
+            showRecordingMenu();
+        else
+            toggleShowRecording();
+    };
+    engine.setRecordRing (&showRecorder.ring());
     addAndMakeVisible (setlistButton);
     setlistButton.setTooltip ("The show's songs in order (docs/phase17a-setlist.md)");
     setlistButton.setWantsKeyboardFocus (false);
@@ -325,6 +339,8 @@ MainComponent::MainComponent()
     else
         savedVersion = store.version();
 
+    applyCue();
+
     // The last setlist, and where in it we were.
     if (const juce::File set (settings->getValue ("setlistFile")); set.existsAsFile())
     {
@@ -355,6 +371,8 @@ MainComponent::~MainComponent()
     autosave->quitCleanly();  // unsaved changes stay in the autosave, offered at the next start
     deviceManager.removeChangeListener (this);
     deviceManager.removeAudioCallback (&audioHost);
+    showRecorder.stop();
+    engine.setRecordRing (nullptr);
     for (auto& s : supervisors)
         if (s != nullptr)
             s->stop();
@@ -1299,6 +1317,161 @@ void MainComponent::refreshSetlistControls()
     nextSongButton.setColour (juce::TextButton::textColourOffId, nextSongArmed ? juce::Colours::black : juce::Colours::white);
     if (setlistWindow != nullptr)
         setlistWindow->editor().show (setlist, setlistFile.getFileName(), setlistPos);
+}
+
+// --- The cue output and recording the show (docs/phase17b-cue-and-recording.md) -----------------
+
+void MainComponent::showCueMenu()
+{
+    const int outputs = [this] {
+        if (auto* device = deviceManager.getCurrentAudioDevice())
+            return device->getOutputChannelNames().size();
+        return 0;
+    }();
+    const int cue = settings->getIntValue ("cueChannel", -1);
+    const float song = static_cast<float> (settings->getDoubleValue ("cueSong", 0.5));
+    const float click = static_cast<float> (settings->getDoubleValue ("cueClick", 1.0));
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Cue output (in-ear monitors)");
+    menu.addItem ("Off: the click on the main outputs", true, cue < 0, [this] { setCueOutput (-1); });
+    for (int first = 2; first + 1 < std::max (outputs, 8); first += 2)
+    {
+        const bool has = first + 1 < outputs;
+        menu.addItem ("Outputs " + juce::String (first + 1) + "+" + juce::String (first + 2) + (has ? juce::String() : juce::String ("  (not on this interface)")),
+                      has, cue == first, [this, first] { setCueOutput (first); });
+    }
+    menu.addSeparator();
+    juce::PopupMenu songLevels;
+    for (const auto& [name, v] : { std::pair { "Off", 0.0 }, { "25%", 0.25 }, { "50%", 0.5 }, { "75%", 0.75 }, { "Full", 1.0 } })
+        songLevels.addItem (name, true, std::abs (song - static_cast<float> (v)) < 0.01f, [this, v = v] {
+            settings->setValue ("cueSong", v);
+            applyCue();
+        });
+    menu.addSubMenu ("Song in the cue", songLevels, cue >= 0);
+    juce::PopupMenu clickLevels;
+    for (const auto& [name, v] : { std::pair { "Quiet", 0.5 }, { "Normal", 1.0 }, { "Loud", 2.0 } })
+        clickLevels.addItem (name, true, std::abs (click - static_cast<float> (v)) < 0.01f, [this, v = v] {
+            settings->setValue ("cueClick", v);
+            applyCue();
+        });
+    menu.addSubMenu ("Click in the cue", clickLevels, cue >= 0);
+    menu.addSeparator();
+    menu.addItem ("The click plays when the metronome is on and in the count-in. With a cue it plays there only.", false, false, [] {});
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (cueButton));
+}
+
+void MainComponent::setCueOutput (int firstChannel)
+{
+    settings->setValue ("cueChannel", firstChannel);
+    if (firstChannel >= 2)
+        if (auto* device = deviceManager.getCurrentAudioDevice(); device != nullptr && firstChannel + 1 < device->getOutputChannelNames().size())
+        {
+            // Make sure the interface sends audio to the pair (and the ones before it, which carry the main mix).
+            auto setup = deviceManager.getAudioDeviceSetup();
+            if (setup.outputChannels.countNumberOfSetBits() < firstChannel + 2 || ! setup.outputChannels[firstChannel + 1])
+            {
+                setup.useDefaultOutputChannels = false;
+                setup.outputChannels.setRange (0, firstChannel + 2, true);
+                if (const auto error = deviceManager.setAudioDeviceSetup (setup, true); error.isNotEmpty())
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't turn on the cue outputs", error);
+                saveAudioSettings();
+            }
+        }
+    applyCue();
+}
+
+void MainComponent::applyCue()
+{
+    const int cue = settings->getIntValue ("cueChannel", -1);
+    engine.setCue (cue, static_cast<float> (settings->getDoubleValue ("cueSong", 0.5)), static_cast<float> (settings->getDoubleValue ("cueClick", 1.0)));
+    settings->saveIfNeeded();
+    cueButton.setButtonText (cue < 0 ? juce::String ("Cue: off") : "Cue: outputs " + juce::String (cue + 1) + "+" + juce::String (cue + 2));
+}
+
+juce::File MainComponent::recordingsFolder() const
+{
+    const juce::File chosen (settings->getValue ("recordingsFolder"));
+    if (chosen.getFullPathName().isNotEmpty())
+        return chosen;
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Live DAW recordings");
+}
+
+void MainComponent::showRecordingMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem ("Recordings go to: " + recordingsFolder().getFullPathName(), false, false, [] {});
+    menu.addItem ("Change the recordings folder...", ! showRecordingWanted, false, [this] {
+        setlistChooser = std::make_unique<juce::FileChooser> ("Where show recordings go", recordingsFolder());
+        setlistChooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                     [this] (const juce::FileChooser& fc) {
+                                         if (const auto f = fc.getResult(); f != juce::File())
+                                         {
+                                             settings->setValue ("recordingsFolder", f.getFullPathName());
+                                             settings->saveIfNeeded();
+                                         }
+                                     });
+    });
+    menu.addItem ("Show the recordings folder", true, false, [this] {
+        recordingsFolder().createDirectory();
+        recordingsFolder().startAsProcess();
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (recordShowButton));
+}
+
+void MainComponent::toggleShowRecording()
+{
+    if (showRecordingWanted)
+    {
+        showRecordingWanted = false;
+        showRecorder.stop();
+        tickShowRecording();
+        return;
+    }
+    auto* device = deviceManager.getCurrentAudioDevice();
+    const double rate = device != nullptr ? device->getCurrentSampleRate() : 0.0;
+    const auto title = setlistFile != juce::File() ? juce::String (setlist.title) : juce::String (store.present().title);
+    const auto name = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H-%M-%S ") + juce::File::createLegalFileName (title.substring (0, 60)) + ".wav";
+    const auto file = recordingsFolder().getChildFile (name);
+    if (const auto error = showRecorder.start (std::filesystem::path (file.getFullPathName().toStdString()), rate); ! error.empty())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Couldn't start recording", juce::String (error));
+        return;
+    }
+    showRecordingWanted = true;
+    showRecordingError.clear();
+    tickShowRecording();
+}
+
+void MainComponent::tickShowRecording()
+{
+    const auto s = showRecorder.status();
+    if (showRecordingWanted && ! s.recording)
+    {
+        // Stopped by itself: a write error (disk full, folder gone).
+        showRecordingWanted = false;
+        if (! s.error.empty() && s.error != showRecordingError)
+        {
+            showRecordingError = s.error;
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "The show recording stopped", juce::String (s.error));
+        }
+    }
+    if (showRecordingWanted)
+        if (auto* device = deviceManager.getCurrentAudioDevice(); device != nullptr && device->isPlaying()
+            && std::abs (device->getCurrentSampleRate() - s.sampleRate) > 0.5)
+        {
+            // The interface's rate changed: one file can't hold two rates, so carry on in a new one.
+            showRecordingWanted = false;
+            showRecorder.stop();
+            toggleShowRecording();
+            return;
+        }
+    const auto seconds = s.sampleRate > 0.0 ? static_cast<int> (static_cast<double> (s.frames) / s.sampleRate) : 0;
+    const auto clock = juce::String (seconds / 3600) + ":" + juce::String ((seconds / 60) % 60).paddedLeft ('0', 2) + ":"
+                     + juce::String (seconds % 60).paddedLeft ('0', 2);
+    recordShowButton.setButtonText (showRecordingWanted ? "REC " + clock : juce::String ("Record show"));
+    recordShowButton.setColour (juce::TextButton::buttonColourId,
+                                showRecordingWanted ? juce::Colour (0xffc0392b) : getLookAndFeel().findColour (juce::TextButton::buttonColourId));
 }
 
 void MainComponent::saveSong (bool chooseFile)
@@ -2431,6 +2604,7 @@ void MainComponent::timerCallback()
     }
     watchAudioDevice();
     tickSetlist();
+    tickShowRecording();
     refreshSectionStrip();
     sectionStrip.tick();
     if (! recoveryQuestionOpen)
@@ -2504,6 +2678,9 @@ void MainComponent::timerCallback()
         if (const auto loading = clipLoader.loadingCount(); loading > 0)
             song << ", loading " << loading;
     }
+    if (const auto rec = showRecorder.status(); rec.recording || rec.frames > 0)
+        song << "\nShow recording " << (rec.recording ? "on: " : "stopped: ") << juce::String (static_cast<double> (rec.bytes) / 1.0e6, 1)
+             << " MB, dropped " << juce::String (static_cast<juce::int64> (rec.dropped));
     const bool countingIn = take != nullptr && (engine.isCountingIn() || ! takeSawPlaying);
     recordButton.setColour (juce::TextButton::buttonColourId,
                             take == nullptr ? getLookAndFeel().findColour (juce::TextButton::buttonColourId)
@@ -2546,6 +2723,9 @@ void MainComponent::timerCallback()
          << "   most " << juce::String (juce::Decibels::gainToDecibels (s.limiterLowestGain), 1) << " dB";
     if (s.badBlocks > 0)
         text << "\nBad audio from the plugin, silenced: " << juce::String (static_cast<juce::int64> (s.badBlocks)) << " blocks";
+    if (const int cue = engine.cueChannel(); cue >= 0)
+        text << "\nCue: outputs " << juce::String (cue + 1) << "+" << juce::String (cue + 2)
+             << (engine.cueActive() ? juce::String ("  (click on the cue only)") : juce::String ("  NOT ON THIS INTERFACE: the click is on the main outputs"));
     statsLabel.setText (text, juce::dontSendNotification);
     pluginLabel.setText (pluginStatusText(), juce::dontSendNotification);
 
@@ -2648,6 +2828,7 @@ void MainComponent::resized()
     toneButton.setBounds (controls.removeFromLeft (120).reduced (0, 6));
     controls.removeFromLeft (130);
     levelSlider.setBounds (controls.removeFromLeft (220));
+    cueButton.setBounds (controls.removeFromRight (std::min (130, std::max (0, controls.getWidth() - 8))).reduced (0, 6));
 
     auto pluginRow = area.removeFromTop (48);
     loadPluginButton.setBounds (pluginRow.removeFromLeft (160).reduced (0, 6));
@@ -2678,9 +2859,11 @@ void MainComponent::resized()
     transportRow.removeFromLeft (6);
     recordButton.setBounds (transportRow.removeFromLeft (110).reduced (0, 6));
     transportRow.removeFromLeft (70);
-    tempoSlider.setBounds (transportRow.removeFromLeft (236));
+    tempoSlider.setBounds (transportRow.removeFromLeft (206));
     transportRow.removeFromLeft (16);
-    metronomeButton.setBounds (transportRow.removeFromLeft (120).reduced (0, 6));
+    metronomeButton.setBounds (transportRow.removeFromLeft (110).reduced (0, 6));
+    transportRow.removeFromLeft (8);
+    recordShowButton.setBounds (transportRow.removeFromLeft (std::min (150, transportRow.getWidth())).reduced (0, 6));
 
     auto editRow = area.removeFromTop (48);
     waitForBarToggle.setBounds (editRow.removeFromLeft (220).reduced (0, 6));

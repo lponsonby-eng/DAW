@@ -10,6 +10,7 @@
 #include "app/SongOrder.h"
 #include "app/EffectsWindow.h"
 #include "app/SetlistWindow.h"
+#include "record/ShowRecorder.h"
 #include "app/SampleBrowser.h"
 #include "app/RecreateWindow.h"
 #include "recreate/Recreate.h"
@@ -106,6 +107,15 @@ private:
     /** Asks Save / Discard / Cancel if the song has unsaved changes; then runs next (not on Cancel). */
     void whenSongSaved (std::function<void()> next);
     static std::vector<std::string> songMediaFiles (const commands::Song&);
+
+    // The cue output and recording the show (docs/phase17b-cue-and-recording.md).
+    void showCueMenu();
+    void setCueOutput (int firstChannel);
+    void applyCue();
+    void toggleShowRecording();
+    void showRecordingMenu();
+    juce::File recordingsFolder() const;
+    void tickShowRecording();
     void saveSong (bool chooseFile);
     void writeSong (const juce::File&);
     juce::File songFolder() const;
@@ -138,6 +148,8 @@ private:
     // track. Slots are made up front (null if shared memory couldn't be set up); copies after the
     // first get a running host only while the song has that many synth tracks.
     std::array<std::unique_ptr<PluginSlot>, commands::maxSynthTracks> slots;
+    // Declared before the engine so it outlives it: the engine pushes into its ring.
+    record::ShowRecorder showRecorder;
     Engine engine;
     commands::CommandStore store { commands::defaultSong() };
     commands::SongSync songSync { store, engine.songs() };
@@ -187,6 +199,10 @@ private:
     juce::TextButton effectsButton { "Effects..." };
     std::unique_ptr<EffectsWindow> effectsWindow;
     juce::TextButton setlistButton { "Setlist..." };
+    juce::TextButton cueButton { "Cue: off" };
+    juce::TextButton recordShowButton { "Record show" };
+    bool showRecordingWanted = false;  // the button is on (a new file follows a sample rate change)
+    std::string showRecordingError;    // shown once
     juce::TextButton nextSongButton { "Next song  (N)" };
     std::unique_ptr<SetlistWindow> setlistWindow;
     std::unique_ptr<juce::FileChooser> setlistChooser;
