@@ -449,3 +449,89 @@ TEST_CASE ("Claude writes a bassline on a new synth track, and one undo takes it
     REQUIRE (rig.host.store.undo());
     CHECK (rig.host.store.present() == before);
 }
+
+// --- Tools that read, and inputs the app rewrites (phase 13) ------------------------------------
+
+namespace
+{
+struct SampleHost final : SessionHost
+{
+    commands::CommandStore store { commands::defaultSong(), [] { return 0.0; } };
+    std::vector<json> queries;
+    std::string songState() override { return describeSong (store.projected(), {}); }
+    commands::Song projectedSong() override { return store.projected(); }
+    std::string applyEdit (const std::vector<commands::Command>& cmds, const std::string& label) override
+    {
+        return store.commit (cmds, label) ? "Applied." : "No change.";
+    }
+    std::string undoLatest() override { return "Nothing to undo."; }
+    std::string answerQuery (const std::string& name, const json& input) override
+    {
+        queries.push_back (input);
+        return name == "search_samples" ? json::array ({ { { "path", "D:/Samples/909/BD 01.wav" }, { "role", "kick" } } }).dump() : "?";
+    }
+    std::string prepareInput (const std::string& name, json& input) override
+    {
+        if (name != "set_drum_sample" || ! input.contains ("file") || ! input["file"].is_string())
+            return {};
+        if (input["file"] != "D:/Samples/909/BD 01.wav")
+            return "isn't in the sample index";
+        input["file"] = "samples/BD 01.wav";  // as if copied into the song's folder
+        return {};
+    }
+};
+}
+
+TEST_CASE ("Claude searches samples (changing nothing) and puts one on a track", "[claude-session][samples]")
+{
+    ScriptedClaude claude;
+    SampleHost host;
+    ClaudeSession session { claude, host };
+    const auto before = host.store.present();
+    claude.replies = {
+        reply ({ toolUse ("s1", "search_samples", { { "query", "909 kick" }, { "kind", "one-shot" } }) }, "tool_use"),
+        reply ({ toolUse ("s2", "set_drum_sample", { { "track_id", "kick" }, { "file", "D:/Samples/909/BD 01.wav" } }),
+                 toolUse ("s3", "set_drum_sample", { { "track_id", "snare" }, { "file", "C:/Windows/evil.wav" } }) },
+               "tool_use"),
+        reply ({ text ("The kick now plays the 909 BD.") }, "end_turn"),
+    };
+    REQUIRE (session.send ("use a 909 kick"));
+    claude.pump (session);
+
+    REQUIRE (host.queries.size() == 1);
+    CHECK (host.queries[0]["query"] == "909 kick");
+    // The search's answer went back to Claude as it was; the panel shows a count.
+    const auto& firstResults = claude.seen[1].back()["content"];
+    CHECK_THAT (firstResults[0]["content"].get<std::string>(), ContainsSubstring ("D:/Samples/909/BD 01.wav"));
+    CHECK (session.transcript()[1].note == "1 found.");
+
+    // The library path was rewritten to the song's copy; a path outside the index was refused.
+    CHECK (host.store.present().findTrack ("kick")->sample == "samples/BD 01.wav");
+    CHECK (host.store.present().findTrack ("snare")->sample.empty());
+    const auto& second = claude.seen[2].back()["content"];
+    CHECK (second[1]["is_error"] == true);
+    CHECK_THAT (second[1]["content"].get<std::string>(), ContainsSubstring ("isn't in the sample index"));
+
+    // Apart from the kick's sample, nothing changed.
+    auto expected = before;
+    expected.findTrack ("kick");
+    for (auto& t : expected.tracks)
+        if (t.id == "kick")
+            t.sample = "samples/BD 01.wav";
+    CHECK (host.store.present() == expected);
+}
+
+TEST_CASE ("bad search input is an error, and no query reaches the app", "[claude-session][samples]")
+{
+    ScriptedClaude claude;
+    SampleHost host;
+    ClaudeSession session { claude, host };
+    claude.replies = {
+        reply ({ toolUse ("s1", "search_samples", { { "kind", "chord" } }) }, "tool_use"),
+        reply ({ text ("Sorry.") }, "end_turn"),
+    };
+    REQUIRE (session.send ("find something"));
+    claude.pump (session);
+    CHECK (host.queries.empty());
+    CHECK (claude.seen[1].back()["content"][0]["is_error"] == true);
+}

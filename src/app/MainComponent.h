@@ -109,6 +109,8 @@ private:
     std::string editedSection() override { return editSectionId (store.projected()); }
     std::string applyEdit (const std::vector<commands::Command>&, const std::string& label) override;
     std::string undoLatest() override;
+    std::string answerQuery (const std::string& name, const nlohmann::json& input) override;
+    std::string prepareInput (const std::string& name, nlohmann::json& input) override;
     std::vector<std::string> audioFilesInSongFolder() const;
 
     std::unique_ptr<juce::PropertiesFile> settings;

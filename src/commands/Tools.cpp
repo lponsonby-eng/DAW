@@ -90,6 +90,16 @@ const std::vector<ToolDefinition>& toolDefinitions()
             stepsField (false),
             drumBarsField(),
             sectionField() } },
+        { "search_samples",
+          "Search the musician's sample library (their indexed sample folders) by words, role, kind, tempo and key. Changes nothing. "
+          "Returns up to limit samples, best first, each with a path to give set_drum_sample. Words all have to match the sample's name, "
+          "folder, role or key: use short words (\"909 kick\", \"open hat\", \"clap\").",
+          { { "query", Type::string, false, 0, 200, {}, "Words to match, e.g. 909 kick" },
+            { "role", Type::choice, false, 0, 0, { "kick", "snare", "clap", "hat", "cymbal", "perc", "drums", "bass", "chord", "lead", "vocal", "fx", "other" }, "" },
+            { "kind", Type::choice, false, 0, 0, { "one-shot", "loop" }, "Drum tracks play one-shots" },
+            { "bpm", Type::number, false, 40, 250, {}, "Prefer loops near this tempo" },
+            { "key", Type::string, false, 0, 20, {}, "Prefer this key, e.g. A minor" },
+            { "limit", Type::integer, false, 1, 20, {}, "How many results (default 8)" } } },
         { "set_drum_sample",
           "Make a drum track play a sample file instead of its built-in sound, or go back to the built-in sound. Use a path from search_samples; "
           "the file is copied into the song's folder. Leave out file for the built-in sound.",
@@ -494,6 +504,15 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         if (parts.empty())
             return error ("Nothing to change: give volume, pan, mute or solo.");
         return edit (UpdateTrack { id, changes }, track->name + " " + parts);
+    }
+    if (name == "search_samples")
+    {
+        ToolOutcome o;
+        o.kind = ToolOutcome::Kind::query;
+        const auto q = input.contains ("query") ? input["query"].get<std::string>() : std::string();
+        const auto role = input.contains ("role") ? input["role"].get<std::string>() : std::string();
+        o.message = "Search samples" + (q.empty() ? std::string() : ": " + q) + (role.empty() ? std::string() : " (" + role + ")");
+        return o;
     }
     if (name == "set_drum_sample")
     {

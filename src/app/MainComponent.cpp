@@ -1594,6 +1594,55 @@ void MainComponent::useSample (const juce::File& file, const std::string& trackI
     edit (commands::SetDrumSample { trackId, relative }, juce::String (track->name) + ": sample " + file.getFileName());
 }
 
+std::string MainComponent::answerQuery (const std::string& name, const nlohmann::json& input)
+{
+    if (name != "search_samples")
+        return SessionHost::answerQuery (name, input);
+    if (! sampleIndex)
+        return "There's no sample index yet: the musician adds sample folders in Samples... and presses Scan.";
+    samples::Query q;
+    q.text = input.value ("query", std::string());
+    q.role = input.value ("role", std::string());
+    if (input.contains ("kind"))
+        q.loop = input["kind"] == "loop";
+    if (input.contains ("bpm"))
+        q.bpm = input["bpm"].get<double>();
+    q.key = input.value ("key", std::string());
+    q.limit = static_cast<std::size_t> (input.value ("limit", 8));
+    return samples::resultsForClaude (samples::search (*sampleIndex, q)).dump();
+}
+
+std::string MainComponent::prepareInput (const std::string& name, nlohmann::json& input)
+{
+    // set_drum_sample takes a path from search_samples: copy that sample into the song's folder
+    // and give the song's path for it. Only samples in the index are taken, so Claude can't
+    // reach other files on the machine.
+    if (name != "set_drum_sample" || ! input.is_object() || ! input.contains ("file") || ! input["file"].is_string()
+        || ! input.contains ("track_id") || ! input["track_id"].is_string())
+        return {};  // the tool's own checks explain what's wrong
+    const auto path = input["file"].get<std::string>();
+    const auto* track = store.projected().findTrack (input["track_id"].get<std::string>());
+    if (path.empty() || track == nullptr || track->type != commands::TrackType::drum)
+        return {};
+    if (songFile == juce::File())
+        return "The song hasn't been saved yet, and samples are copied next to the song file: ask the musician to save it first.";
+    if (commands::isSafeClipPath (path) && songFolder().getChildFile (juce::String::fromUTF8 (path.c_str())).existsAsFile())
+        return {};  // already in the song's folder
+    const bool indexed = sampleIndex && std::any_of (sampleIndex->samples.begin(), sampleIndex->samples.end(),
+                                                     [&path] (const samples::Sample& s) { return s.path == path; });
+    if (! indexed)
+        return "\"" + path + "\" isn't in the sample index: use a path from search_samples.";
+    const juce::File file (juce::String::fromUTF8 (path.c_str()));
+    if (! file.existsAsFile())
+        return "The sample " + path + " isn't there any more (the musician may need to scan again).";
+    juce::String error;
+    const auto relative = importInto (file, "samples", error);
+    if (relative.empty())
+        return error.toStdString();
+    input["file"] = relative;
+    return {};
+}
+
 void MainComponent::chooseSampleFile (const std::string& trackId)
 {
     if (songFile == juce::File())
@@ -1945,7 +1994,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 12: song sections",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 13: samples",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     g.setColour (panel);

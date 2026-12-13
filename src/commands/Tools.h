@@ -41,11 +41,11 @@ nlohmann::json toolsForApi();
 
 struct ToolOutcome
 {
-    enum class Kind { edit, undo, error };
+    enum class Kind { edit, undo, query, error };  // query: valid, answered by the app, changes nothing
     Kind kind = Kind::error;
     std::vector<Command> commands;  // edit
     std::string label;              // edit: what the change is called in undo history and the UI
-    std::string message;            // error: what was wrong, for Claude to fix and retry
+    std::string message;            // error: what was wrong, for Claude to fix and retry; query: a short label
 };
 
 /** Validates one tool call and turns it into commands, checked against the song as it will be

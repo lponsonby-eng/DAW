@@ -122,14 +122,29 @@ json ClaudeSession::runTool (const json& call)
 {
     const auto id = call.value ("id", std::string());
     const auto name = call.value ("name", std::string());
-    const json input = call.contains ("input") ? call["input"] : json::object();
+    json input = call.contains ("input") ? call["input"] : json::object();
 
-    const auto outcome = commands::planToolCall (name, input, host.projectedSong(), host.editedSection());
-    std::string note;
+    // The host may first rewrite the input (a library sample becomes a file in the song's
+    // folder); the rewritten call is then checked like any other.
+    commands::ToolOutcome outcome;
+    if (const auto problem = host.prepareInput (name, input); ! problem.empty())
+        outcome = { commands::ToolOutcome::Kind::error, {}, {}, problem };
+    else
+        outcome = commands::planToolCall (name, input, host.projectedSong(), host.editedSection());
+    std::string note, shown;  // what Claude gets, and what the panel shows if different
     std::string label = name;
     bool ok = true;
     switch (outcome.kind)
     {
+        case commands::ToolOutcome::Kind::query:
+        {
+            label = outcome.message;
+            note = host.answerQuery (name, input);
+            const auto results = json::parse (note, nullptr, false);
+            if (results.is_array())
+                shown = results.empty() ? std::string ("Nothing found.") : std::to_string (results.size()) + " found.";
+            break;
+        }
         case commands::ToolOutcome::Kind::error:
             note = outcome.message;
             ok = false;
@@ -143,7 +158,7 @@ json ClaudeSession::runTool (const json& call)
             note = host.applyEdit (outcome.commands, outcome.label);
             break;
     }
-    add ({ Entry::Kind::change, label, note, ok });
+    add ({ Entry::Kind::change, label, shown.empty() ? note : shown, ok });
     json result = { { "type", "tool_result" }, { "tool_use_id", id }, { "content", note } };
     if (! ok)
         result["is_error"] = true;

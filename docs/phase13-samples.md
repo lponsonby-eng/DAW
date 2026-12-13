@@ -55,3 +55,12 @@ Part of `docs/roadmap.md`. Designed and built without a go-ahead step, as agreed
 3. The indexer and the C++ index search.
 4. The app: track menu, sample browser, preview.
 5. Claude's sample tools, the manual script, docs and version line.
+
+## As built
+
+Built as designed, with these differences:
+
+- **A "drums" role** for full drum loops, alongside the single-hit roles, so "drum loop 124" finds them.
+- **The index records the indexer's version:** after an update that changes how roles or tempos are worked out, Scan analyses every file again instead of keeping old answers.
+- **Claude's library paths are checked by the app:** `set_drum_sample` given a path from `search_samples` is copied into the song's `samples` folder first, and the song gets that copy's path. A path that isn't in the index is refused with the reason, so Claude can't reach other files on the machine. The song must be saved first.
+- **The panel shows "N found."** for a search; Claude gets the full list (path, role, one-shot or loop, tempo, key, length).

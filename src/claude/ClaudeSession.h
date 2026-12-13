@@ -37,6 +37,22 @@ public:
     virtual std::string applyEdit (const std::vector<commands::Command>&, const std::string& label) = 0;
     /** Claude's undo tool. Returns what happened, for Claude. */
     virtual std::string undoLatest() = 0;
+    /** A tool that only reads (search_samples): its answer, for Claude. The input is valid. */
+    virtual std::string answerQuery (const std::string& name, const nlohmann::json& input)
+    {
+        (void) input;
+        return "The app can't answer " + name + ".";
+    }
+    /** Before a tool call is checked: a chance to turn it into what the song needs, e.g. copy a
+        sample from the library into the song's folder and give its song path. Returns "" or why
+        the call can't go ahead (sent to Claude as an error). The input may be malformed: leave
+        that to the tool's own checks. */
+    virtual std::string prepareInput (const std::string& name, nlohmann::json& input)
+    {
+        (void) name;
+        (void) input;
+        return {};
+    }
 };
 
 /** One line of the panel's conversation. */
