@@ -88,10 +88,18 @@ TEST_CASE ("synth track commands", "[synth]")
     CHECK (song.synthTrack()->parts[0].bars == 2);
     CHECK (song.synthTrack()->parts[0].notes == std::vector<Note> { note (0, 33, 2) });
 
-    // At most one synth track.
-    auto second = synthTrack();
-    second.id = "lead";
-    CHECK (apply (song, AddTrack { second }) == song);
+    // At most four synth tracks (docs/phase16b-synths.md).
+    auto more = song;
+    for (const char* id : { "lead", "pad", "arp" })
+    {
+        auto t = synthTrack();
+        t.id = id;
+        more = apply (more, AddTrack { t });
+    }
+    CHECK (more.synthTracks().size() == 4);
+    auto fifth = synthTrack();
+    fifth.id = "fifth";
+    CHECK (apply (more, AddTrack { fifth }) == more);
 
     // Replacing the pattern.
     const auto set = apply (song, SetNotes { "bass", 1, { note (4, 45), note (0, 33, 16) } });
@@ -113,7 +121,7 @@ TEST_CASE ("synth track commands", "[synth]")
     CHECK (apply (song, UpdateTrack { "bass", { .volume = 0.3f } }).synthTrack()->volume == 0.3f);
     const auto removed = apply (song, RemoveTrack { "bass" });
     CHECK (removed.synthTrack() == nullptr);
-    CHECK (apply (removed, AddTrack { second }).synthTrack()->id == "lead");
+    CHECK (apply (removed, AddTrack { fifth }).synthTrack()->id == "fifth");
 }
 
 TEST_CASE ("synth tracks round-trip through song files", "[synth][songfile]")
@@ -159,8 +167,8 @@ TEST_CASE ("bad synth tracks in song files say where", "[synth][songfile]")
     CHECK_THAT (loadError (songText (R"({"id": "b", "type": "synth", "notes": [{"step": 1, "key": "A1", "pitch": 3}]})")),
                 ContainsSubstring ("unknown key \"pitch\""));
     CHECK_THAT (loadError (songText (R"({"id": "b", "type": "synth", "steps": [1]})")), ContainsSubstring ("unknown key \"steps\""));
-    CHECK_THAT (loadError (songText (R"({"id": "a", "type": "synth"}, {"id": "b", "type": "synth"})")),
-                ContainsSubstring ("tracks[1] is a second synth track"));
+    CHECK_THAT (loadError (songText (R"({"id": "a", "type": "synth"}, {"id": "b", "type": "synth"}, {"id": "c", "type": "synth"}, {"id": "d", "type": "synth"}, {"id": "e", "type": "synth"})")),
+                ContainsSubstring ("tracks[4] is a synth track too many; a song has at most 4"));
     CHECK_THAT (loadError (songText (R"({"id": "b", "type": "piano"})")), ContainsSubstring ("must be \"drum\", \"audio\" or \"synth\""));
 }
 
@@ -220,7 +228,11 @@ TEST_CASE ("add_synth_track and set_notes", "[synth][tools]")
     CHECK (bass->parts[0].notes == std::vector<Note> { note (0, 33, 2), note (16, 36) });
     CHECK_THAT (planToolCall ("add_synth_track", { { "name", "Bass" } }, defaultSong()).label, ContainsSubstring ("Add synth track Bass (id bass), 1 bar"));
 
-    CHECK_THAT (toolError (song, "add_synth_track", { { "name", "Lead" } }), ContainsSubstring ("already has a synth track, \"bass\""));
+    auto full = song;
+    for (const char* name : { "Lead", "Pad", "Arp" })
+        full = applyTool (full, "add_synth_track", { { "name", name } });
+    CHECK (full.synthTracks().size() == 4);
+    CHECK_THAT (toolError (full, "add_synth_track", { { "name", "More" } }), ContainsSubstring ("already has 4 synth tracks (\"bass\", \"lead\", \"pad\", \"arp\")"));
 
     // replace, add, remove
     auto replaced = applyTool (song, "set_notes", { { "track_id", "bass" }, { "mode", "replace" }, { "bars", 1 }, { "notes", json::array ({ noteJson (5, "E2") }) } });
@@ -249,10 +261,10 @@ TEST_CASE ("bad note input is rejected with a reason Claude can act on", "[synth
     CHECK_THAT (toolError (song, "set_notes", { { "track_id", "bass" }, { "mode", "remove" }, { "notes", json::array ({ noteJson (3, "A1") }) } }),
                 ContainsSubstring ("None of those notes are in Bass. Its notes: A1@1 A2@9"));
     CHECK_THAT (toolError (song, "set_notes", { { "track_id", "kick" }, { "mode", "replace" }, { "notes", json::array() } }),
-                ContainsSubstring ("The synth track is \"bass\""));
+                ContainsSubstring ("The synth tracks: \"bass\"."));
     CHECK_THAT (toolError (song, "set_pattern", { { "track_id", "bass" }, { "steps", { 1 } }, { "mode", "replace" } }),
-                ContainsSubstring ("is the synth track: it has notes"));
-    CHECK_THAT (toolError (song, "add_clip", { { "track_id", "bass" }, { "file", "a.wav" }, { "bar", 1 } }), ContainsSubstring ("is the synth track"));
+                ContainsSubstring ("is a synth track: it has notes"));
+    CHECK_THAT (toolError (song, "add_clip", { { "track_id", "bass" }, { "file", "a.wav" }, { "bar", 1 } }), ContainsSubstring ("is a synth track"));
 }
 
 TEST_CASE ("Claude sees the synth track's notes compactly", "[synth][prompt]")
@@ -260,7 +272,7 @@ TEST_CASE ("Claude sees the synth track's notes compactly", "[synth][prompt]")
     auto song = withBass();
     song = apply (song, SetNotes { "bass", 2, { note (0, 33, 2), note (3, 36, 1, 80), note (16, 45, 4) } });
     const auto text = livedaw::claude::describeSong (song, {});
-    CHECK_THAT (text, ContainsSubstring ("- bass: \"Bass\", synth (plays the synth plugin), vol 0.70, pan 0.00, -, 2 bars, notes A1@1+2 C2@4+1v80 A2@17+4"));
+    CHECK_THAT (text, ContainsSubstring ("- bass: \"Bass\", synth (sound: the plugin's own, chosen by the musician), vol 0.70, pan 0.00, -, 2 bars, notes A1@1+2 C2@4+1v80 A2@17+4"));
     CHECK_THAT (livedaw::claude::systemPrompt(), ContainsSubstring ("key@step+length"));
 }
 
@@ -307,4 +319,78 @@ TEST_CASE ("a pattern made longer repeats; made shorter, it keeps its first bars
     CHECK (resizePattern (twoBars, 2, 4) == std::vector<Note> { note (0, 45, 2), note (14, 48, 8), note (20, 50),
                                                                  note (32, 45, 2), note (46, 48, 8), note (52, 50) });
     CHECK (resizePattern (twoBars, 2, 2) == twoBars);
+}
+
+TEST_CASE ("several synth tracks, each with its own sound", "[synth][synths]")
+{
+    auto song = apply (defaultSong(), AddTrack { synthTrack ({ note (0, 33, 2) }) });
+    auto lead = synthTrack ({ note (0, 57) });
+    lead.id = "lead";
+    lead.name = "Lead";
+    song = apply (song, AddTrack { lead });
+    REQUIRE (song.synthTracks().size() == 2);
+    CHECK (song.synthCopy ("bass") == 0);
+    CHECK (song.synthCopy ("lead") == 1);
+    CHECK (song.synthCopy ("kick") == -1);
+
+    // The first synth track's sound is the song's synthPreset; the others keep their own.
+    song = apply (song, SetSynthPreset { "Basses/Bass 1.fxp", "bass" });
+    song = apply (song, SetSynthPreset { "Leads/Lead 2.fxp", "lead" });
+    CHECK (song.synthPreset == "Basses/Bass 1.fxp");
+    CHECK (song.findTrack ("bass")->preset.empty());
+    CHECK (song.findTrack ("lead")->preset == "Leads/Lead 2.fxp");
+    CHECK (song.presetOfCopy (0) == "Basses/Bass 1.fxp");
+    CHECK (song.presetOfCopy (1) == "Leads/Lead 2.fxp");
+    CHECK (song.presetOfCopy (2).empty());
+    CHECK (apply (song, SetSynthPreset { "Leads/Lead 3.fxp", "" }).synthPreset == "Leads/Lead 3.fxp");  // "" names the first
+    CHECK (apply (song, SetSynthPreset { "../../evil.fxp", "lead" }) == song);
+    CHECK (apply (song, SetSynthPreset { "Leads/Lead 3.fxp", "kick" }) == song);
+
+    // Removing the first synth track: the lead becomes first, its sound moving with it.
+    const auto removed = apply (song, RemoveTrack { "bass" });
+    CHECK (removed.synthCopy ("lead") == 0);
+    CHECK (removed.synthPreset == "Leads/Lead 2.fxp");
+    CHECK (removed.findTrack ("lead")->preset.empty());
+    // Removing another keeps the first's sound.
+    CHECK (apply (song, RemoveTrack { "lead" }).synthPreset == "Basses/Bass 1.fxp");
+
+    // A preset on a non-synth track, or on the first synth track, doesn't stick.
+    auto odd = song;
+    odd.tracks[0].preset = "Leads/Lead 2.fxp";
+    for (auto& t : odd.tracks)
+        if (t.id == "bass")
+            t.preset = "Leads/Lead 9.fxp";
+    conform (odd);
+    CHECK (odd == song);
+}
+
+TEST_CASE ("several synth tracks round-trip through song files as version 6", "[synth][synths][songfile]")
+{
+    auto song = apply (defaultSong(), AddTrack { synthTrack ({ note (0, 33, 2) }) });
+    song = apply (song, SetSynthPreset { "Basses/Bass 1.fxp", "bass" });
+    const auto one = songToJson (song);
+    CHECK (one.find ("\"version\": 2") != std::string::npos);  // one synth track: as before
+
+    auto lead = synthTrack ({ note (0, 57) });
+    lead.id = "lead";
+    song = apply (song, AddTrack { lead });
+    song = apply (song, SetSynthPreset { "Leads/Lead 2.fxp", "lead" });
+    const auto text = songToJson (song);
+    CHECK (text.find ("\"version\": 6") != std::string::npos);
+    CHECK (text.find ("\"preset\": \"Leads/Lead 2.fxp\"") != std::string::npos);
+    CHECK (text.find ("\"synth\": {\n    \"preset\": \"Basses/Bass 1.fxp\"") != std::string::npos);
+    const auto back = songFromJson (text);
+    INFO (back.error);
+    REQUIRE (back.song.has_value());
+    CHECK (*back.song == song);
+
+    const auto v6 = [] (const std::string& tracks) {
+        return R"({"format": "livedaw-song", "version": 6, "bpm": 120, "sections": [{"id": "a", "name": "A", "bars": 1}], "tracks": [)" + tracks + "]}";
+    };
+    CHECK_THAT (loadError (v6 (R"({"id": "a", "type": "synth", "preset": "Leads/Lead 2.fxp"})")),
+                ContainsSubstring ("tracks[0].preset doesn't apply to the first synth track"));
+    CHECK_THAT (loadError (v6 (R"({"id": "a", "type": "synth"}, {"id": "b", "type": "synth", "preset": "../x.fxp"})")),
+                ContainsSubstring ("tracks[1].preset must be a preset's path"));
+    CHECK_THAT (loadError (v6 (R"({"id": "a", "type": "drum", "instrument": "kick", "preset": "Leads/Lead 2.fxp"})")),
+                ContainsSubstring ("unknown key \"preset\""));
 }

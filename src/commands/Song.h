@@ -131,6 +131,10 @@ struct Track
     float reverb = 0.0f;
     float delay = 0.0f;
     float duck = 0.0f;
+    /** Synth tracks after the first (docs/phase16b-synths.md): the sound of this track's copy of
+        the plugin, as Song::synthPreset. The first synth track's sound is Song::synthPreset, so
+        this is always empty on it. */
+    std::string preset;
     /** The track's content in each section: parts[i] is for the song's sections[i]. conform()
         keeps the two the same length. */
     std::vector<Part> parts { Part {} };
@@ -151,6 +155,8 @@ struct Effects
 inline constexpr int maxDelaySteps = 16;
 inline constexpr float maxDelayFeedback = 0.9f;
 inline constexpr int maxDuckSteps = 8;
+/** Synth tracks per song: each plays its own copy of the plugin (docs/phase16b-synths.md). */
+inline constexpr int maxSynthTracks = 4;
 
 /** A song as plain values. The message thread edits copies; the audio thread reads immutable snapshots. */
 struct Song
@@ -160,8 +166,9 @@ struct Song
     bool metronome = false;
     float masterVolume = 0.8f;  // linear gain 0..1
     std::vector<Track> tracks;
-    /** The synth's sound: a sound-library id, the preset's path inside Surge XT's factory
-        patches ("Basses/Bass 1.fxp"), or "" for whatever the plugin has loaded. */
+    /** The first plugin copy's sound (the first synth track's, or the keys' with no synth
+        track): a sound-library id, the preset's path inside Surge XT's factory patches
+        ("Basses/Bass 1.fxp"), or "" for whatever the plugin has loaded. */
     std::string synthPreset;
     /** At least one; the first is where Play starts. */
     std::vector<Section> sections { Section { "a", "A", 1 } };
@@ -174,8 +181,14 @@ struct Song
     const Track* findTrack (std::string_view id) const noexcept;
     /** The index of a section, or -1. */
     int sectionIndex (std::string_view id) const noexcept;
-    /** The song's synth track (there is at most one: it plays the plugin), or nullptr. */
+    /** The song's first synth track, or nullptr. */
     const Track* synthTrack() const noexcept;
+    /** The synth tracks, top to bottom (at most maxSynthTracks): the n-th plays plugin copy n. */
+    std::vector<const Track*> synthTracks() const;
+    /** Which plugin copy a track plays (0 for the first synth track), or -1 if it isn't a synth track. */
+    int synthCopy (std::string_view trackId) const noexcept;
+    /** The sound of a plugin copy: synthPreset for copy 0, else that synth track's preset ("" if none). */
+    std::string presetOfCopy (int copy) const;
 };
 
 /** Makes the song's shape consistent: at least one section (with unique, non-empty ids), section

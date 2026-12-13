@@ -17,7 +17,7 @@ How the song works:
 - A song has one or more sections (intro, verse, chorus...), each 1 to 16 bars. The musician launches them live: the playing section loops until they launch another, which starts at its end. Each track has its own content in each section; the mix (volume, pan, mute, solo) is shared by all sections. Content tools work on the section the musician is editing unless you name one; a song with one section needs no section names.
 - Drum tracks play a loop of 16 steps per bar (16th notes), 1, 2 or 4 bars long, repeating to fill the section. Beats start on steps 1, 5, 9 and 13; step 1 is the downbeat; bar 2 starts on step 17. Their instruments are the built-in kick, snare and hat; a drum track can play a sample file instead (search_samples finds them, set_drum_sample puts one on a track).
 - Audio tracks play audio files (stems, loops, one-shots) from the song's folder, placed on bars counted from the section's start (bar 1 is its first bar). A clip can loop every N bars. Audio plays at its own speed: tempo changes don't stretch it. You can only use the files listed in the song state.
-- The synth track (at most one per song) is a looping note pattern of 1, 2 or 4 bars that plays the synth plugin. Its steps are 16ths counted across the whole pattern from 1 (a 2-bar pattern has steps 1-32; bar 2 starts on step 17). Keys are note names; middle C is C4, so a bassline usually sits around A1 to A2. The song state lists its notes as key@step+length in 16ths, with vNN when the velocity isn't 100: "A1@1+2 C2@4+1v80". The musician can also play the synth live from the keys.
+- A synth track (up to 4 per song, e.g. bass, lead and chords) is a looping note pattern of 1, 2 or 4 bars that plays its own copy of the synth plugin, with its own sound. Its steps are 16ths counted across the whole pattern from 1 (a 2-bar pattern has steps 1-32; bar 2 starts on step 17). Keys are note names; middle C is C4, so a bassline usually sits around A1 to A2. The song state lists its notes as key@step+length in 16ths, with vNN when the velocity isn't 100: "A1@1+2 C2@4+1v80". The musician can also play the selected synth track live from the keys.
 - Recreate: the musician can take a song they own apart (tempo, key, chords, sections, drums, bass line). get_song_analysis reads what was found; build_from_analysis replaces the song with one built from it, as one undo. The transcription is approximate: after building, offer to refine it (samples, the synth sound via the musician, patterns), and mention parts it was unsure about.
 - You can't launch sections or start and stop the music (the musician does that), choose the synth's sound, load plugins, record, or design new sounds; say so if asked, and offer the closest thing you can do. The synth sound is the musician's choice (they can pick one by matching a clip).
 - Effects: every track can send to the song's reverb and tempo-synced delay (set_track_mix reverb and delay, 0 to 1), and can duck under each kick hit for the pumping sidechain sound (duck, 0 to 1). set_effects changes the reverb size, delay time and feedback, and the duck's release. The musician also has a master filter knob, which you can't move.
@@ -106,8 +106,8 @@ std::string describeSong (const Song& song, const SongContext& context)
         out += "Effects: reverb size " + fixed (fx.reverbSize, 2) + ", delay " + std::to_string (fx.delaySteps) + "/16 with feedback "
              + fixed (fx.delayFeedback, 2) + ", duck release " + std::to_string (fx.duckSteps) + "/16 (tracks send to them; see flags)\n";
     }
-    if (! song.synthPreset.empty())
-        out += "Synth sound: " + presetName (song.synthPreset) + " (" + song.synthPreset + "), chosen by the musician\n";
+    if (! song.synthPreset.empty() && song.synthTrack() == nullptr)
+        out += "Synth sound (the keys): " + presetName (song.synthPreset) + " (" + song.synthPreset + "), chosen by the musician\n";
     if (song.sections.size() > 1)
     {
         out += "Sections (id: name, bars), each looping until the musician launches another:\n";
@@ -141,7 +141,11 @@ std::string describeSong (const Song& song, const SongContext& context)
         if (flags.empty()) flags = "-";
         out += "- " + t.id + ": \"" + t.name + "\", ";
         out += t.type == TrackType::drum ? "drum " + std::string (toString (t.instrument)) + (t.sample.empty() ? std::string() : " playing sample " + t.sample)
-             : t.type == TrackType::audio ? std::string ("audio") : std::string ("synth (plays the synth plugin)");
+             : t.type == TrackType::audio ? std::string ("audio")
+             : [&song, &t] {
+                   const auto preset = song.presetOfCopy (song.synthCopy (t.id));
+                   return "synth (sound: " + (preset.empty() ? std::string ("the plugin's own") : presetName (preset) + " (" + preset + ")") + ", chosen by the musician)";
+               }();
         out += ", vol " + fixed (t.volume, 2) + ", pan " + fixed (t.pan, 2) + ", " + flags + ", ";
         const auto content = [&t] (const Part& p) {
             return t.type == TrackType::drum ? pattern (p) : t.type == TrackType::audio ? clips (p.clips) : notes (p);

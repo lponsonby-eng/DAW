@@ -200,6 +200,8 @@ namespace
         {
             if (t.type == TrackType::drum)
                 onlyKeys (j, where, { "id", "name", "type", "instrument", "sample", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "parts" });
+            else if (t.type == TrackType::synth)
+                onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "preset", "parts" });
             else
                 onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "parts" });
         }
@@ -220,6 +222,12 @@ namespace
             t.reverb = static_cast<float> (readNumber (j, where, "reverb", 0, 1, 0));
             t.delay = static_cast<float> (readNumber (j, where, "delay", 0, 1, 0));
             t.duck = static_cast<float> (readNumber (j, where, "duck", 0, 1, 0));
+            if (t.type == TrackType::synth)
+            {
+                t.preset = readString (j, where, "preset", {});
+                if (! t.preset.empty() && ! isPresetId (t.preset))
+                    fail (path (where, "preset"), "must be a preset's path inside Surge's patches folder, like \"Basses/Bass 1.fxp\"");
+            }
         }
         if (t.type == TrackType::drum)
         {
@@ -382,8 +390,10 @@ namespace
             auto t = readTrack ((*tracks)[i], "tracks[" + std::to_string (i) + "]", sectioned ? &s : nullptr);
             if (! ids.insert (t.id).second)
                 fail ("tracks[" + std::to_string (i) + "].id", "\"" + t.id + "\" is used by another track");
-            if (t.type == TrackType::synth && s.synthTrack() != nullptr)
-                fail ("tracks[" + std::to_string (i) + "]", "is a second synth track; a song has at most one (it plays the plugin)");
+            if (t.type == TrackType::synth && static_cast<int> (s.synthTracks().size()) >= maxSynthTracks)
+                fail ("tracks[" + std::to_string (i) + "]", "is a synth track too many; a song has at most " + std::to_string (maxSynthTracks));
+            if (t.type == TrackType::synth && s.synthTrack() == nullptr && ! t.preset.empty())
+                fail ("tracks[" + std::to_string (i) + "].preset", "doesn't apply to the first synth track: its sound is \"synth\": {\"preset\": ...}");
             s.tracks.push_back (std::move (t));
         }
         if (! sectioned)
@@ -400,7 +410,7 @@ bool fitsLegacyFormat (const Song& song)
     const auto& sec = song.sections.front();
     if (sec.id != "a" || sec.name != "A" || sec.bars != legacySectionBars (song))
         return false;
-    if (song.effects != Effects {})
+    if (song.effects != Effects {} || song.synthTracks().size() > 1)
         return false;
     return std::all_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) {
         return t.reverb == 0.0f && t.delay == 0.0f && t.duck == 0.0f
@@ -455,7 +465,8 @@ std::string songToJson (const Song& unconformed)
     const bool samples = std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) { return ! t.sample.empty(); });
     const bool effects = song.effects != Effects {}
                       || std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) { return t.reverb != 0.0f || t.delay != 0.0f || t.duck != 0.0f; });
-    j["version"] = ! legacy ? (effects ? 5 : samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
+    const bool synths = song.synthTracks().size() > 1;
+    j["version"] = ! legacy ? (synths ? 6 : effects ? 5 : samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
     j["title"] = song.title;
     j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
@@ -496,6 +507,8 @@ std::string songToJson (const Song& unconformed)
         for (const auto& [key, value] : { std::pair { "reverb", t.reverb }, std::pair { "delay", t.delay }, std::pair { "duck", t.duck } })
             if (value != 0.0f)
                 track[key] = json::number (value);
+        if (! t.preset.empty())
+            track["preset"] = t.preset;
         if (legacy)
         {
             const Part empty;

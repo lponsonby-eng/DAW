@@ -30,7 +30,7 @@ struct SetDrumSample { std::string id; std::string sample; };  // drum tracks; "
 struct SetClips { std::string id; std::vector<Clip> clips; std::string section; };  // audio tracks
 struct AddTrack { Track track; };
 struct RemoveTrack { std::string id; };
-struct SetSynthPreset { std::string preset; };  // "" for none
+struct SetSynthPreset { std::string preset; std::string track; };  // preset "" for none; track "" for the first synth track (or the keys' sound)
 struct SetNotes { std::string id; int bars = 1; std::vector<Note> notes; std::string section; };  // synth tracks
 
 /* Sections (phase 12). */

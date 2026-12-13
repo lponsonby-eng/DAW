@@ -74,6 +74,37 @@ const Track* Song::synthTrack() const noexcept
     return it == tracks.end() ? nullptr : &*it;
 }
 
+std::vector<const Track*> Song::synthTracks() const
+{
+    std::vector<const Track*> out;
+    for (const auto& t : tracks)
+        if (t.type == TrackType::synth)
+            out.push_back (&t);
+    return out;
+}
+
+int Song::synthCopy (std::string_view trackId) const noexcept
+{
+    int n = 0;
+    for (const auto& t : tracks)
+    {
+        if (t.type != TrackType::synth)
+            continue;
+        if (t.id == trackId)
+            return n;
+        ++n;
+    }
+    return -1;
+}
+
+std::string Song::presetOfCopy (int copy) const
+{
+    if (copy == 0)
+        return synthPreset;
+    const auto synths = synthTracks();
+    return copy > 0 && copy < static_cast<int> (synths.size()) ? synths[static_cast<std::size_t> (copy)]->preset : std::string();
+}
+
 int Song::sectionIndex (std::string_view id) const noexcept
 {
     for (std::size_t i = 0; i < sections.size(); ++i)
@@ -139,6 +170,19 @@ void conform (Song& song)
     fx.delayFeedback = unit (fx.delayFeedback, maxDelayFeedback, 0.35f);
     fx.delaySteps = std::clamp (fx.delaySteps, 1, maxDelaySteps);
     fx.duckSteps = std::clamp (fx.duckSteps, 1, maxDuckSteps);
+    // At most maxSynthTracks synth tracks; only those after the first keep a preset of their own.
+    {
+        int synths = 0;
+        std::erase_if (song.tracks, [&synths] (const Track& t) { return t.type == TrackType::synth && ++synths > maxSynthTracks; });
+        bool first = true;
+        for (auto& t : song.tracks)
+        {
+            if (t.type != TrackType::synth || first || ! isPresetId (t.preset))
+                t.preset.clear();
+            if (t.type == TrackType::synth)
+                first = false;
+        }
+    }
     for (auto& t : song.tracks)
     {
         t.reverb = unit (t.reverb, 1.0f, 0.0f);
@@ -490,8 +534,10 @@ Song apply (Song song, const Command& command)
                 t.pan = std::isfinite (t.pan) ? std::clamp (t.pan, -1.0f, 1.0f) : 0.0f;
                 if (t.type == TrackType::synth)
                 {
-                    if (song.synthTrack() != nullptr)
+                    if (static_cast<int> (song.synthTracks().size()) >= maxSynthTracks)
                         return;
+                    if (song.synthTrack() == nullptr)
+                        t.preset.clear();  // the first synth track's sound is the song's synthPreset
                     for (const auto& p : t.parts)
                         if (! checkNotes (p.notes, p.bars).empty())
                             return;
@@ -500,11 +546,27 @@ Song apply (Song song, const Command& command)
             }
         },
         [&] (const RemoveTrack& c) {
+            // Removing the first synth track: the next one becomes first, and its sound moves to synthPreset.
+            const auto synths = song.synthTracks();
+            if (synths.size() >= 2 && synths[0]->id == c.id)
+            {
+                song.synthPreset = synths[1]->preset;
+                for (auto& t : song.tracks)
+                    if (t.id == synths[1]->id)
+                        t.preset.clear();
+            }
             std::erase_if (song.tracks, [&] (const Track& t) { return t.id == c.id; });
         },
         [&] (const SetSynthPreset& c) {
-            if (c.preset.empty() || isPresetId (c.preset))
+            if (! c.preset.empty() && ! isPresetId (c.preset))
+                return;
+            const int copy = c.track.empty() ? 0 : song.synthCopy (c.track);
+            if (copy == 0)
                 song.synthPreset = c.preset;
+            else if (copy > 0)
+                for (auto& t : song.tracks)
+                    if (t.id == c.track)
+                        t.preset = c.preset;
         },
         [&] (const SetNotes& c) {
             if (! checkNotes (c.notes, c.bars).empty())

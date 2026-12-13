@@ -133,10 +133,11 @@ const std::vector<ToolDefinition>& toolDefinitions()
         { "remove_clip", "Remove the clip that starts on a given bar of an audio track.",
           { { "track_id", Type::string, true, 1, 64, {}, "" }, barField (true), sectionField() } },
         { "add_synth_track",
-          "Add the synth track: a looping note pattern that plays the synth plugin (the musician picks its sound). A song has at most one synth track.",
+          "Add a synth track: a looping note pattern that plays its own copy of the synth plugin (the musician picks each track's sound). "
+          "A song has at most 4 synth tracks, e.g. a bass, a lead and chords.",
           { { "name", Type::string, true, 1, 40, {}, "" }, barsField (false), notesField (false), sectionField() } },
         { "set_notes",
-          "Edit the synth track's note pattern. Use mode 'replace' to write a whole new part, 'add' to add notes, or 'remove' to take out notes (matched by step and key).",
+          "Edit a synth track's note pattern. Use mode 'replace' to write a whole new part, 'add' to add notes, or 'remove' to take out notes (matched by step and key).",
           { { "track_id", Type::string, true, 1, 64, {}, "" },
             notesField (true),
             { "mode", Type::choice, true, 0, 0, { "replace", "add", "remove" }, "" },
@@ -485,7 +486,7 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         if (track->type == TrackType::audio)
             return error ("\"" + id + "\" is an audio track: it has clips, not steps. Use add_clip or remove_clip.");
         if (track->type == TrackType::synth)
-            return error ("\"" + id + "\" is the synth track: it has notes, not drum steps. Use set_notes.");
+            return error ("\"" + id + "\" is a synth track: it has notes, not drum steps. Use set_notes.");
         const auto& part = track->parts[secIndex];
         const int bars = input.contains ("bars") ? input["bars"].get<int>() : part.bars;
         if (! isPatternBars (bars))
@@ -624,7 +625,7 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         if (track->type == TrackType::drum)
             return error ("\"" + id + "\" is a drum track: it has steps, not clips. Use add_audio_track for audio.");
         if (track->type == TrackType::synth)
-            return error ("\"" + id + "\" is the synth track: it has notes, not clips. Use add_audio_track for audio.");
+            return error ("\"" + id + "\" is a synth track: it has notes, not clips. Use add_audio_track for audio.");
         auto clips = track->parts[secIndex].clips;
         if (name == "add_clip")
         {
@@ -648,8 +649,13 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
     }
     if (name == "add_synth_track")
     {
-        if (const auto* existing = song.synthTrack())
-            return error ("The song already has a synth track, \"" + existing->id + "\" (a song has one: it plays the synth). Use set_notes on it.");
+        if (const auto synths = song.synthTracks(); static_cast<int> (synths.size()) >= maxSynthTracks)
+        {
+            std::string ids;
+            for (const auto* s : synths)
+                ids += (ids.empty() ? "\"" : ", \"") + s->id + "\"";
+            return error ("The song already has " + std::to_string (maxSynthTracks) + " synth tracks (" + ids + "), the most it can have. Use set_notes on one of them.");
+        }
         Track t;
         t.type = TrackType::synth;
         t.name = input["name"].get<std::string>();
@@ -671,8 +677,13 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         if (track == nullptr)
             return unknownTrack (song, id);
         if (track->type != TrackType::synth)
-            return error ("\"" + id + "\" isn't the synth track; only the synth track has notes."
-                          + (song.synthTrack() != nullptr ? " The synth track is \"" + song.synthTrack()->id + "\"." : " Add one with add_synth_track."));
+        {
+            std::string ids;
+            for (const auto* s : song.synthTracks())
+                ids += (ids.empty() ? "\"" : ", \"") + s->id + "\"";
+            return error ("\"" + id + "\" isn't a synth track; only synth tracks have notes."
+                          + (! ids.empty() ? " The synth tracks: " + ids + "." : " Add one with add_synth_track."));
+        }
         const auto& part = track->parts[secIndex];
         const int bars = input.contains ("bars") ? input["bars"].get<int>() : part.bars;
         const auto given = notesFromInput (input["notes"]);
