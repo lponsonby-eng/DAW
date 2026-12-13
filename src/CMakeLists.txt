@@ -33,6 +33,7 @@ add_library(livedaw_core STATIC
     plugins/Presets.cpp
     plugins/TestSynth.cpp
     plugins/ipc/SharedMemory.cpp
+    samples/SampleIndex.cpp
     soundmatch/SoundMatch.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
@@ -134,6 +135,7 @@ if(LIVEDAW_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/sidecar/claude_sidecar $<TARGET_FILE_DIR:LiveDAW>/sidecar/claude_sidecar
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_SOURCE_DIR}/sidecar/run.py ${PROJECT_SOURCE_DIR}/sidecar/requirements.txt $<TARGET_FILE_DIR:LiveDAW>/sidecar
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/analysis/sound_match $<TARGET_FILE_DIR:LiveDAW>/analysis/sound_match
+        COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/analysis/sample_index $<TARGET_FILE_DIR:LiveDAW>/analysis/sample_index
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PROJECT_SOURCE_DIR}/analysis/run.py ${PROJECT_SOURCE_DIR}/analysis/requirements.txt $<TARGET_FILE_DIR:LiveDAW>/analysis
         COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/library $<TARGET_FILE_DIR:LiveDAW>/library
         COMMENT "Copying the plugin host, example songs, controller mappings, the sidecars and the sound library next to the app")
@@ -179,6 +181,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/AutosaveTests.cpp
         tests/SectionTests.cpp
         tests/SampleTests.cpp
+        tests/SampleIndexTests.cpp
         tests/RecordingEngineTests.cpp
         tests/LimiterTests.cpp
         tests/DeviceWatchTests.cpp

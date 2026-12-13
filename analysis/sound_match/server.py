@@ -8,6 +8,8 @@ the token, then answer requests one at a time, as newline-delimited JSON.
     us → app   {"type":"message","id":3,"message":{"query":{…},"matches":[…]}}
     us → app   {"type":"error","id":3,"kind":"bad-audio","message":"…","retryable":false}
 
+Ops: "match" (a clip against the sound library) and "scan" (index sample folders).
+
 Error kinds: bad-audio (the clip can't be read or has no clear note), bad-request, library (the
 library couldn't be loaded), cancelled, internal. When the app closes the connection, we exit.
 """
@@ -197,6 +199,23 @@ class Server:
             return False
 
 
+def scan_samples(request: dict[str, Any]) -> dict[str, Any]:
+    """Op "scan" (docs/phase13-samples.md): {"folders": [...], "index": path} -> a summary.
+    One request at a time, so a match waits for a scan to finish."""
+    from sample_index import scan
+
+    folders = request.get("folders")
+    index = request.get("index")
+    if not isinstance(folders, list) or not all(isinstance(f, str) and f for f in folders) or not folders:
+        raise RequestError(BAD_REQUEST, "folders must be a list of folder paths")
+    if not isinstance(index, str) or not index:
+        raise RequestError(BAD_REQUEST, "index must be a file path")
+    try:
+        return scan.run(Path(index), folders)
+    except OSError as err:
+        raise RequestError(INTERNAL, f"couldn't write the sample index: {err}") from err
+
+
 def read_token(path: Path) -> str:
     """The app writes the token to a private temporary file; we read it once and delete it."""
     token = path.read_text(encoding="utf-8").strip()
@@ -237,7 +256,7 @@ def main(argv: list[str]) -> int:
     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     with sock, sock.makefile("rb") as reader, sock.makefile("wb") as writer:
         try:
-            Server(reader, writer, {"match": matching}, matching.warm_up).serve(token)
+            Server(reader, writer, {"match": matching, "scan": scan_samples}, matching.warm_up).serve(token)
         except OSError:
             pass  # connection dropped: the app is gone
     return 0

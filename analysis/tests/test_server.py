@@ -161,6 +161,24 @@ def test_a_crash_in_an_op_is_an_internal_error(connect):
     assert peer.read()["kind"] == "bad-request"
 
 
+def test_a_scan(connect, tmp_path):
+    from sound_match.server import scan_samples
+
+    peer = connect({"scan": scan_samples})
+    folder = tmp_path / "Samples"
+    folder.mkdir()
+    write_wav(folder / "Kick 1.wav", saw(0.3))
+    index = tmp_path / "index.json"
+    peer.send({"type": "request", "id": 5, "op": "scan", "folders": [str(folder)], "index": str(index)})
+    reply = peer.read()
+    assert reply["type"] == "message" and reply["id"] == 5
+    assert reply["message"]["samples"] == 1
+    assert index.is_file()
+    peer.send({"type": "request", "id": 6, "op": "scan", "folders": [], "index": str(index)})
+    reply = peer.read()
+    assert reply["type"] == "error" and reply["kind"] == "bad-request"
+
+
 def test_read_token_deletes_the_file(tmp_path):
     f = tmp_path / "token"
     f.write_text("abc\n")

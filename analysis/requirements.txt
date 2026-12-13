@@ -1,4 +1,5 @@
 # surgepy itself is built from source by setup.sh
 numpy>=1.26
 librosa>=0.11  # 0.11 is the last release supporting Python 3.11
+soundfile>=0.12  # sample_index reads audio with it (librosa needs it too)
 pytest>=8.0
