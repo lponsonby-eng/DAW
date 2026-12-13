@@ -1,3 +1,4 @@
 # Song and mapping files are compared byte for byte by the tests: keep them LF on every platform.
 *.json text eol=lf
+*.livedaw-set text eol=lf
 *.wav binary
