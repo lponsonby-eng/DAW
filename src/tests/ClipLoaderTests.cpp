@@ -165,3 +165,81 @@ TEST_CASE ("a load that finishes after its song was closed is ignored", "[loader
     CHECK (loader.bank()->entries.empty());
     CHECK_FALSE (loader.status ("slow.wav").has_value());
 }
+
+TEST_CASE ("the next song's files are prefetched and ready the moment it's opened", "[loader][setlist]")
+{
+    TempFolder now, next;
+    now.touch ("audio/a.wav");
+    next.touch ("audio/a.wav");  // the same name in another song's folder: a different file
+    next.touch ("audio/n.wav");
+    FakeDecoder fake;
+    ClipLoader loader (fake.fn());
+    loader.setSampleRate (48000);
+    loader.want (now.path, { "audio/a.wav" });
+    loader.prefetch (next.path, { "audio/a.wav", "audio/n.wav" });
+    CHECK (loader.prefetchedLoading() == 2);
+    settle (loader);
+    loader.poll();
+    CHECK (fake.calls == 3);
+    CHECK (loader.prefetchedReady() == 2);
+    CHECK (loader.bank()->entries.size() == 1);  // prefetched audio isn't in the bank yet
+
+    // The next song becomes current: no decoding, everything ready at once.
+    loader.want (next.path, { "audio/a.wav", "audio/n.wav" });
+    CHECK (loader.loadingCount() == 0);
+    CHECK (loader.poll());
+    CHECK (fake.calls == 3);
+    CHECK (loader.bank()->entries.size() == 2);
+    CHECK (loader.status ("audio/n.wav")->state == ClipLoader::State::ready);
+
+    // A new prefetch list drops what it no longer names.
+    loader.prefetch (now.path, {});
+    CHECK (loader.prefetchedReady() == 0);
+}
+
+TEST_CASE ("a song opened mid-prefetch takes the prefetch's result when it lands", "[loader][setlist]")
+{
+    TempFolder next;
+    next.touch ("slow.wav");
+    FakeDecoder fake;
+    std::promise<void> release;
+    fake.gates["slow.wav"] = release.get_future().share();
+    ClipLoader loader (fake.fn());
+    loader.setSampleRate (44100);
+    loader.prefetch (next.path, { "slow.wav" });
+    loader.want (next.path, { "slow.wav" });  // opened before the prefetch finished
+    CHECK (loader.status ("slow.wav")->state == ClipLoader::State::loading);
+    release.set_value();
+    settle (loader);
+    CHECK (loader.poll());
+    CHECK (loader.status ("slow.wav")->state == ClipLoader::State::ready);
+    CHECK (fake.calls == 1);  // decoded once
+    REQUIRE (loader.bank()->find (clipFileHash ("slow.wav")) != nullptr);
+}
+
+TEST_CASE ("prefetching survives the current song changing folder, and a new rate redoes it", "[loader][setlist]")
+{
+    TempFolder a, b, next;
+    a.touch ("x.wav");
+    b.touch ("y.wav");
+    next.touch ("n.wav");
+    FakeDecoder fake;
+    ClipLoader loader (fake.fn());
+    loader.setSampleRate (48000);
+    loader.prefetch (next.path, { "n.wav" });
+    loader.want (a.path, { "x.wav" });
+    loader.want (b.path, { "y.wav" });  // the current song changes: prefetch jobs aren't dropped
+    settle (loader);
+    loader.poll();
+    CHECK (loader.prefetchedReady() == 1);
+
+    loader.setSampleRate (44100);
+    CHECK (loader.prefetchedReady() == 0);  // at the old rate: forgotten
+    loader.prefetch (next.path, { "n.wav" });
+    settle (loader);
+    loader.poll();
+    loader.want (next.path, { "n.wav" });
+    loader.poll();
+    REQUIRE (loader.bank()->find (clipFileHash ("n.wav")) != nullptr);
+    CHECK (loader.bank()->find (clipFileHash ("n.wav"))->left[0] == 44100.0f);
+}

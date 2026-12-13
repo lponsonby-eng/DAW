@@ -73,6 +73,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     const rt::ScopedAudioThread audioThread;
     const auto started = std::chrono::steady_clock::now();
 
+    stopAtEndNow = stopAtEnd.load (std::memory_order_relaxed);
+
     // PANIC first: it overrides everything else in this block.
     if (panicRequested.exchange (false))
     {
@@ -370,6 +372,8 @@ namespace
 
 void Engine::stopTransport() noexcept
 {
+    stopAtEnd.store (false, std::memory_order_relaxed);
+    stopAtEndNow = false;
     if (playing)
         releaseSynthNotes();
     playing = false;
@@ -803,6 +807,14 @@ void Engine::transportSample (const commands::Song*& song) noexcept
         if (song != nullptr && ! song->sections.empty())
         {
             auto launch = pendingLaunch (song);
+            if (! starting && previousBar >= 1 && stopAtEndNow
+                && position.bar >= song->sections[static_cast<std::size_t> (std::clamp (position.section, 0, static_cast<int> (song->sections.size()) - 1))].bars)
+            {
+                // Asked to stop at the section's end (Next song in a setlist): stop on this bar line.
+                position = {};
+                stopTransport();
+                return;
+            }
             if (! starting && previousBar >= 1)  // (play set the start; the count-in's end isn't a move)
                 position = nextBar (*song, position, launch, followOrder.load());
             usedLaunch (launch);
@@ -917,6 +929,8 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
                 PendingLaunch launch;
                 if (simLaunchKey != 0)
                     launch = { findSection (*simSong, simLaunchKey), pendingNextBar };
+                if (previousBar >= 1 && stopAtEndNow && simPos.bar >= simSong->sections[static_cast<std::size_t> (simPos.section)].bars)
+                    break;  // the transport stops here: nothing more to play
                 if (previousBar >= 1)
                     simPos = nextBar (*simSong, simPos, launch, followOrder.load());
                 if (launch.section < 0)

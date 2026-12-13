@@ -53,7 +53,7 @@ void ClipLoader::run()
         }
 
         l.lock();
-        done.push_back ({ job.generation, std::move (job.file), std::move (result) });
+        done.push_back ({ job.generation, std::move (job.file), std::move (result), job.prefetch, std::move (job.path) });
         --busy;
         if (jobs.empty() && busy == 0)
             idle.notify_all();
@@ -80,13 +80,63 @@ void ClipLoader::setSampleRate (double sampleRate)
     reloadAll();
 }
 
+std::filesystem::path ClipLoader::fullPath (const std::string& file) const
+{
+    return songFolder.empty() ? std::filesystem::path() : (songFolder / std::filesystem::path (file)).lexically_normal();
+}
+
+void ClipLoader::prefetch (const std::filesystem::path& folder, const std::vector<std::string>& files)
+{
+    std::vector<std::filesystem::path> paths;
+    if (! folder.empty())
+        for (const auto& f : files)
+            paths.push_back ((folder / std::filesystem::path (f)).lexically_normal());
+    // Drop what's no longer wanted, unless the current song is waiting on it.
+    for (auto it = prefetched.begin(); it != prefetched.end();)
+    {
+        const bool adopted = std::any_of (entries.begin(), entries.end(), [&] (const auto& kv) {
+            return kv.second.status.state == State::loading && fullPath (kv.first) == it->first;
+        });
+        if (std::find (paths.begin(), paths.end(), it->first) == paths.end() && ! adopted)
+            it = prefetched.erase (it);
+        else
+            ++it;
+    }
+    for (const auto& p : paths)
+    {
+        if (prefetched.count (p) != 0)
+            continue;
+        prefetched[p].status.state = State::loading;
+        if (rate > 0.0)
+        {
+            {
+                const std::lock_guard l (lock);
+                jobs.push_back ({ prefetchGeneration, {}, p, rate, true });
+            }
+            wake.notify_one();
+        }
+    }
+}
+
+int ClipLoader::prefetchedReady() const
+{
+    return static_cast<int> (std::count_if (prefetched.begin(), prefetched.end(), [] (const auto& kv) { return kv.second.status.state == State::ready; }));
+}
+
+int ClipLoader::prefetchedLoading() const
+{
+    return static_cast<int> (std::count_if (prefetched.begin(), prefetched.end(), [] (const auto& kv) { return kv.second.status.state == State::loading; }));
+}
+
 void ClipLoader::reloadAll()
 {
     ++generation;
+    ++prefetchGeneration;
     {
         const std::lock_guard l (lock);
         jobs.clear();
     }
+    prefetched.clear();  // the next prefetch() asks for them again
     std::vector<std::string> files;
     for (const auto& [file, e] : entries)
         files.push_back (file);
@@ -110,7 +160,7 @@ void ClipLoader::want (const std::filesystem::path& folder, const std::vector<st
         entries.clear();
         ++generation;
         const std::lock_guard l (lock);
-        jobs.clear();
+        std::erase_if (jobs, [] (const Job& j) { return ! j.prefetch; });  // prefetches still count
     }
 
     for (auto it = entries.begin(); it != entries.end();)
@@ -128,6 +178,14 @@ void ClipLoader::want (const std::filesystem::path& folder, const std::vector<st
     for (const auto& f : files)
         if (entries.count (f) == 0)
         {
+            // Prefetched for this song (it was the setlist's next one): ready at once, or adopted
+            // while it finishes.
+            if (const auto it = songFolder.empty() ? prefetched.end() : prefetched.find (fullPath (f)); it != prefetched.end())
+            {
+                entries[f] = it->second;
+                removed = removed || it->second.status.state != State::loading;  // (the bank gains it)
+                continue;
+            }
             if (rate > 0.0)
                 request (f);
             else
@@ -147,6 +205,30 @@ bool ClipLoader::poll()
     bool changed = false;
     for (auto& d : finished)
     {
+        if (d.prefetch)
+        {
+            if (d.generation != prefetchGeneration)
+                continue;
+            const auto it = prefetched.find (d.path);
+            if (it == prefetched.end() || it->second.status.state != State::loading)
+                continue;
+            auto& e = it->second;
+            if (d.result.audio != nullptr)
+            {
+                e.audio = std::move (d.result.audio);
+                e.status = { State::ready, {}, e.audio->bytes() };
+            }
+            else
+                e.status = { State::failed, std::move (d.result.error), 0 };
+            // The current song may be waiting on it (it became current mid-prefetch).
+            for (auto& [file, entry] : entries)
+                if (entry.status.state == State::loading && fullPath (file) == d.path)
+                {
+                    entry = e;
+                    changed = true;
+                }
+            continue;
+        }
         if (d.generation != generation)
             continue;  // loaded for an older folder or rate
         const auto it = entries.find (d.file);

@@ -118,6 +118,11 @@ public:
     bool isCountingIn() const noexcept { return countingInNow.load (std::memory_order_relaxed); }
     void stop() noexcept { transportRequest.store (requestStop); }
     bool isPlaying() const noexcept { return playingNow.load(); }
+    /** The transport stops when the playing section reaches its end (its last bar ends), rather
+        than looping or moving on: how a setlist's Next song ends a song (docs/phase17a-setlist.md).
+        Any thread; cleared when the transport stops for any reason. */
+    void stopAtSectionEnd (bool on) noexcept { stopAtEnd.store (on); }
+    bool stoppingAtSectionEnd() const noexcept { return stopAtEnd.load(); }
     // --- Sections (phase 12) ------------------------------------------------
     /** Launches a section by id: it starts when the playing one reaches its end, or at the next
         bar line. Launched while stopped, Play starts there. A newer launch replaces one waiting. */
@@ -341,6 +346,8 @@ private:
     // Sections: where we are, and the launch waiting (audio thread).
     SectionPosition position;
     std::uint64_t playingKey = 0;     // position.section's id key, to find it again after edits
+    std::atomic<bool> stopAtEnd { false };
+    bool stopAtEndNow = false;        // stopAtEnd, read once per block so the transport and the synth lookahead agree
     std::uint64_t pendingKey = 0;     // the launched section's key, 0 if none
     bool pendingNextBar = false;
     std::uint64_t seenLaunchSeq = 0;

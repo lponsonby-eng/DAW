@@ -562,3 +562,46 @@ TEST_CASE ("launching and following sections is real-time safe", "[engine][secti
     CHECK (v.deallocations == 0);
     CHECK (v.locks == 0);
 }
+
+TEST_CASE ("asked to stop at the section's end, the transport stops on its last bar line", "[engine][sections][setlist]")
+{
+    SynthRig rig;
+    rig.publishNow (sectionSong (2));
+    rig.engine.play();
+    rig.runUntil (barSamples / 2);
+    rig.engine.stopAtSectionEnd (true);
+    CHECK (rig.engine.stoppingAtSectionEnd());
+    rig.runUntil (2 * barSamples - 1000);
+    CHECK (rig.engine.isPlaying());  // still in A's second bar
+    rig.runUntil (4 * barSamples);
+    CHECK_FALSE (rig.engine.isPlaying());
+    CHECK_FALSE (rig.engine.stoppingAtSectionEnd());  // used up
+    CHECK (keysAtBars (rig.plugin, 4) == std::vector<int> { 40, 40, 0, 0 });  // A's two bars (its 1-bar pattern repeats), nothing after
+    CHECK (rig.plugin.times (0x90, 40).size() == 2);  // the loop's next note was never sent
+    int held = 0;
+    for (const auto& e : rig.plugin.events)
+        held += (e.status & 0xf0) == 0x90 ? 1 : (e.status & 0xf0) == 0x80 ? -1 : 0;
+    CHECK (held == 0);
+
+    // Played again, it loops as usual: the request was used up.
+    rig.engine.play();
+    rig.runUntil (rig.played + 3 * barSamples);
+    CHECK (rig.engine.isPlaying());
+}
+
+TEST_CASE ("stopping at the section's end can be called off, and Stop clears it", "[engine][sections][setlist]")
+{
+    SynthRig rig;
+    rig.publishNow (sectionSong (1));
+    rig.engine.play();
+    rig.runUntil (barSamples / 2);
+    rig.engine.stopAtSectionEnd (true);
+    rig.engine.stopAtSectionEnd (false);
+    rig.runUntil (3 * barSamples);
+    CHECK (rig.engine.isPlaying());
+
+    rig.engine.stopAtSectionEnd (true);
+    rig.engine.stop();
+    rig.runUntil (rig.played + 256);
+    CHECK_FALSE (rig.engine.stoppingAtSectionEnd());
+}

@@ -35,6 +35,7 @@ add_library(livedaw_core STATIC
     plugins/ipc/SharedMemory.cpp
     samples/SampleIndex.cpp
     recreate/Recreate.cpp
+    setlist/Setlist.cpp
     soundmatch/SoundMatch.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
@@ -184,6 +185,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SynthTrackTests.cpp
         tests/SynthEngineTests.cpp
         tests/SynthsEngineTests.cpp
+        tests/SetlistTests.cpp
         tests/NoteRecorderTests.cpp
         tests/AutosaveTests.cpp
         tests/SectionTests.cpp

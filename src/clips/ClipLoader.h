@@ -55,6 +55,15 @@ public:
         saved yet: its files can't be found, and are reported as such. */
     void want (const std::filesystem::path& folder, const std::vector<std::string>& files);
 
+    /** Files another song will use soon (the setlist's next song, docs/phase17a-setlist.md):
+        decoded in the background, after the current song's, and kept aside. When want() later
+        asks for one of them (same full path), it's ready at once. Each call replaces the last
+        one's list; an empty list frees them. */
+    void prefetch (const std::filesystem::path& folder, const std::vector<std::string>& files);
+    /** For tests and the status panel: prefetched files ready, and still loading. */
+    int prefetchedReady() const;
+    int prefetchedLoading() const;
+
     /** Forgets every loaded file and loads them again (after editing them elsewhere, say). */
     void reloadAll();
 
@@ -85,12 +94,15 @@ private:
         std::string file;
         std::filesystem::path path;
         double sampleRate;
+        bool prefetch = false;
     };
     struct Done
     {
         std::uint64_t generation;
         std::string file;
         DecodeResult result;
+        bool prefetch = false;
+        std::filesystem::path path;
     };
     struct Entry
     {
@@ -112,6 +124,9 @@ private:
     std::shared_ptr<const ClipBank> currentBank;
     bool dirty = false;                    // bank() changed since poll() last said so
     std::uint64_t generation = 1;          // bumped whenever earlier loads stop counting
+    std::map<std::filesystem::path, Entry> prefetched;  // by full path
+    std::uint64_t prefetchGeneration = 1;  // bumped when earlier prefetches stop counting (a new rate)
+    std::filesystem::path fullPath (const std::string& file) const;
 
     // Shared with the loader thread.
     mutable std::mutex lock;
