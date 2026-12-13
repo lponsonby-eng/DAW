@@ -4,6 +4,7 @@
 #include "commands/Song.h"
 #include "engine/ClipBank.h"
 #include "engine/DrumVoice.h"
+#include "engine/SampleVoice.h"
 #include "engine/Limiter.h"
 #include "engine/SectionClock.h"
 #include "engine/MidiQueue.h"
@@ -267,10 +268,12 @@ private:
         bool audioTrack = false;
         bool synthTrack = false;
         DrumVoice voice;
+        SampleVoice samples;     // drum tracks with a sample (phase 13)
         ClipVoice clip, fading;  // the playing clip, and the one it cut off as it fades out
         float gainL = 0.0f, gainR = 0.0f, targetL = 0.0f, targetR = 0.0f;
     };
     std::array<TrackState, maxTracks> trackStates {};
+    void triggerDrum (const commands::Track&, TrackState&) noexcept;
     std::array<int, maxTracks> trackSlot {};  // song track index -> trackStates index
     int mappedTracks = 0;
     const commands::Song* mappedSong = nullptr;

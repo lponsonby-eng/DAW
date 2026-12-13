@@ -912,6 +912,10 @@ void MainComponent::updateWantedClips()
                 for (const auto& c : p.clips)
                     if (std::find (files.begin(), files.end(), c.file) == files.end())
                         files.push_back (c.file);
+    for (const auto* song : { &store.present(), &projected })  // drum samples load the same way
+        for (const auto& t : song->tracks)
+            if (! t.sample.empty() && std::find (files.begin(), files.end(), t.sample) == files.end())
+                files.push_back (t.sample);
     const auto folder = songFile == juce::File() ? std::filesystem::path()
                                                  : std::filesystem::path (songFile.getParentDirectory().getFullPathName().toStdString());
     clipLoader.want (folder, files);
@@ -1072,10 +1076,18 @@ void MainComponent::copyClipsTo (const juce::File& newFolder)
     // Save As to another folder: take the song's audio along, so it still plays from there.
     const auto oldFolder = songFile.getParentDirectory();
     for (const auto& t : store.present().tracks)
-        for (const auto& c : [&t] { std::vector<commands::Clip> all; for (const auto& p : t.parts) all.insert (all.end(), p.clips.begin(), p.clips.end()); return all; }())
+        for (const auto& file : [&t] {
+                 std::vector<std::string> all;
+                 for (const auto& p : t.parts)
+                     for (const auto& c : p.clips)
+                         all.push_back (c.file);
+                 if (! t.sample.empty())
+                     all.push_back (t.sample);  // drum samples go along too
+                 return all;
+             }())
         {
-            const auto from = oldFolder.getChildFile (juce::String (c.file));
-            const auto to = newFolder.getChildFile (juce::String (c.file));
+            const auto from = oldFolder.getChildFile (juce::String (file));
+            const auto to = newFolder.getChildFile (juce::String (file));
             if (from.existsAsFile() && ! to.exists())
             {
                 to.getParentDirectory().createDirectory();

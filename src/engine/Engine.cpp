@@ -67,7 +67,10 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
             pluginSlot->queueAllNotesOff();
         transportRequest.store (requestStop);
         for (auto& t : trackStates)
+        {
             t.voice.stop();
+            t.samples.stop();
+        }
         stopClips (false);  // the master fade below silences them within this block
     }
 
@@ -377,6 +380,7 @@ void Engine::mapTracks (const commands::Song* song) noexcept
         {
             trackStates[j].used = false;
             trackStates[j].voice.stop();
+            trackStates[j].samples.stop();
             trackStates[j].clip = {};
             trackStates[j].fading = {};
         }
@@ -392,6 +396,7 @@ void Engine::mapTracks (const commands::Song* song) noexcept
                 t.used = true;
                 t.idHash = hashId (song->tracks[static_cast<std::size_t> (i)].id);
                 t.voice.stop();
+                t.samples.stop();
                 t.clip = {};
                 t.fading = {};
                 trackSlot[static_cast<std::size_t> (i)] = static_cast<int> (j);
@@ -419,6 +424,7 @@ void Engine::mapTracks (const commands::Song* song) noexcept
             t.clip = {};
             t.fading = {};
             t.voice.stop();
+            t.samples.stop();
         }
         else if (t.audioTrack)
         {
@@ -583,8 +589,10 @@ void Engine::mixTracks (float& left, float& right, float pluginL, float pluginR)
         if (! t.audioTrack)
         {
             const float s = t.voice.next();
-            left += s * t.gainL;
-            right += s * t.gainR;
+            float sl = s, sr = s;
+            t.samples.next (sl, sr);
+            left += sl * t.gainL;
+            right += sr * t.gainR;
             continue;
         }
         float l = 0.0f, r = 0.0f;
@@ -687,12 +695,30 @@ void Engine::transportSample (const commands::Song*& song) noexcept
                 const auto& part = playingPart (track);
                 const auto partStep = ((position.bar - 1) % part.bars) * commands::stepsPerBar + step;
                 if (track.type == commands::TrackType::drum && part.steps[static_cast<std::size_t> (partStep)])
-                    trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])].voice.trigger (track.instrument);
+                    triggerDrum (track, trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])]);
             }
     }
 
     const double bpm = song != nullptr ? song->bpm : 120.0;
     tick += std::llround (bpm * 100.0);
+}
+
+void Engine::triggerDrum (const commands::Track& track, TrackState& t) noexcept
+{
+    // A loaded sample plays instead of the built-in sound; until it loads (or if its file is
+    // missing) the built-in sound plays, so the track never goes silent.
+    const ClipBank* bank = mappedBank != nullptr && mappedBank->sampleRate == sampleRate ? mappedBank : nullptr;
+    const DecodedAudio* audio = bank != nullptr && ! track.sample.empty() ? bank->find (clipFileHash (track.sample)) : nullptr;
+    if (audio != nullptr)
+    {
+        t.voice.stop();
+        t.samples.trigger (audio);
+    }
+    else
+    {
+        t.samples.cutOff();
+        t.voice.trigger (track.instrument);
+    }
 }
 
 // --- The synth track's pattern notes ---------------------------------------------------------

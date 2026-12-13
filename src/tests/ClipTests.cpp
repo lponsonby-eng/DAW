@@ -313,3 +313,95 @@ TEST_CASE ("launching another section fades out a clip it doesn't have, and star
     out = rig.render (barSamples);  // the switch is at barSamples / 2 again
     CHECK (out.right[static_cast<std::size_t> (barSamples / 2 + 10)] == b->right[10]);  // b from its start, on the bar
 }
+
+// --- Drum samples (phase 13) ---------------------------------------------------------------------
+
+namespace
+{
+Song sampleSong (std::vector<int> steps, std::string sample)
+{
+    Song s;
+    s.bpm = 120;
+    s.masterVolume = 1.0f;
+    Track t;
+    t.id = "kick";
+    t.instrument = Instrument::kick;
+    t.volume = 1.0f;
+    t.sample = std::move (sample);
+    t.parts[0].steps = patternFromSteps (steps);
+    s.tracks.push_back (t);
+    return s;
+}
+constexpr int stepSamples = barSamples / 16;
+}
+
+TEST_CASE ("a drum sample plays from its step's exact sample, at any block size", "[clips][samples]")
+{
+    const int blockSize = GENERATE (32, 113, 128);
+    CAPTURE (blockSize);
+    const auto audio = ramp (3000);
+    Rig rig;
+    rig.publish (bankWith ({ { "samples/kick.wav", audio } }));
+    rig.publish (sampleSong ({ 4 }, "samples/kick.wav"));  // the 5th 16th
+    rig.play();
+    const auto out = rig.render (barSamples, blockSize);
+    REQUIRE (firstSound (out.left) == 4 * stepSamples);
+    // The level is constant: the track's centre pan gain times the sample.
+    const float gain = out.left[static_cast<std::size_t> (4 * stepSamples)] / audio->left[0];
+    CHECK (gain > 0.5f);
+    for (int k = 0; k < audio->length(); ++k)
+        if (std::abs (out.left[static_cast<std::size_t> (4 * stepSamples + k)] - gain * audio->left[static_cast<std::size_t> (k)]) > 1e-5f)
+            FAIL ("sample " << k << " differs");
+    CHECK (out.left[static_cast<std::size_t> (4 * stepSamples + audio->length())] == 0.0f);
+}
+
+TEST_CASE ("retriggering a sample fades the old hit out over 64 samples", "[clips][samples]")
+{
+    const auto audio = ramp (20000);  // longer than a step: the second hit cuts it off
+    Rig rig;
+    rig.publish (bankWith ({ { "s.wav", audio } }));
+    rig.publish (sampleSong ({ 0, 1 }, "s.wav"));
+    rig.play();
+    const auto out = rig.render (3 * stepSamples);
+    const float gain = out.left[0] / audio->left[0];
+    const auto at = [&] (int k) { return out.left[static_cast<std::size_t> (k)]; };
+    const auto a = [&] (int k) { return gain * audio->left[static_cast<std::size_t> (k)]; };
+    // Halfway through the fade: the new hit plus about half of the old one.
+    const int mid = stepSamples + SampleVoice::fadeSamples / 2;
+    CHECK (std::abs (at (mid) - (a (mid - stepSamples) + 0.5f * a (mid))) < 0.01f);
+    // After the fade only the new hit sounds.
+    const int after = stepSamples + SampleVoice::fadeSamples + 10;
+    CHECK (std::abs (at (after) - a (after - stepSamples)) < 1e-5f);
+}
+
+TEST_CASE ("a drum track whose sample isn't loaded plays its built-in sound", "[clips][samples]")
+{
+    Rig withSample, builtIn;
+    withSample.publish (sampleSong ({ 0, 8 }, "samples/missing.wav"));
+    builtIn.publish (sampleSong ({ 0, 8 }, ""));
+    withSample.play();
+    builtIn.play();
+    const auto a = withSample.render (barSamples);
+    const auto b = builtIn.render (barSamples);
+    CHECK (firstSound (a.left) == 0);
+    CHECK (a.left == b.left);
+}
+
+TEST_CASE ("drum samples swapped and retriggered while playing: real-time safe", "[clips][samples][realtime]")
+{
+    const auto a = ramp (9000, true), b = ramp (500);
+    Rig rig;
+    rig.publish (sampleSong ({ 0, 1, 2, 3, 5, 7, 8, 9, 10, 11, 13, 15 }, "a.wav"));
+    rig.play();
+    test::resetRealtimeViolations();
+    int n = 0;
+    rig.render (48000 * 6, 128, [&] (int start) {
+        if (start % 6400 != 0)
+            return;
+        ++n;
+        if (n % 3 == 0)
+            rig.publish (bankWith ({ { "a.wav", a }, { "b.wav", b } }));
+        rig.publish (sampleSong ({ 0, 2, 4, 6, 8, 10, 12, 14 }, n % 4 == 0 ? "" : n % 2 == 0 ? "a.wav" : "b.wav"));
+    });
+    CHECK_FALSE (test::realtimeViolations().any());
+}
