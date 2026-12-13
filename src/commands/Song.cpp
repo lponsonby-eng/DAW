@@ -577,6 +577,7 @@ Song apply (Song song, const Command& command)
             song.order = c.order;  // conform drops unknown ids
             song.orderLoops = c.loops;
         },
+        [&] (const ReplaceSong& c) { song = c.song; },
     }, command);
     conform (song);
     return song;

@@ -47,9 +47,11 @@ struct MoveSection { std::string id; int position = 0; };
 struct RemoveSection { std::string id; };
 /** The song order: section ids in turn (unknown ids are dropped), and what happens at its end. */
 struct SetOrder { std::vector<std::string> order; bool loops = false; };
+/** The whole song at once: a song rebuilt from an analysis (docs/phase14-recreate.md), as one undo. */
+struct ReplaceSong { Song song; };
 
 using Command = std::variant<SetTempo, SetMetronome, SetMasterVolume, UpdateTrack, ToggleStep, SetSteps, SetClips, AddTrack, RemoveTrack,
-                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample>;
+                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample, ReplaceSong>;
 
 /** The song after one command. Pure. Values are clamped to their ranges; tempo is rounded to
     0.01 BPM; clips are tidied (see tidyClips); commands naming a missing track, or adding a
