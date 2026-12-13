@@ -18,5 +18,6 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase11-gig-safety.md](phase11-gig-safety.md) | Master limiter, unplugging the interface mid-song, recovery after a crash, the no-PANIC warning, staying awake |
 | [phase12-song-sections.md](phase12-song-sections.md) | Song sections: launching on the beat from the screen, keys and MPK pads, editing ahead, longer drum patterns, the song order, old songs |
 | [phase13-samples.md](phase13-samples.md) | Samples: indexing your sample folders, search and preview, samples on drum tracks in time, Claude finding and using samples |
+| [phase14-recreate.md](phase14-recreate.md) | Recreate: taking real songs apart, judging the drums and bass by ear, building a song with and without the original as audio, Claude building from the analysis |
 
 Scripts for phases 4–11 use `songs/one-loop.json`, the single-loop example from before sections; `songs/example.json` now has an intro, verse and chorus.

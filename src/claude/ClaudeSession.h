@@ -2,6 +2,7 @@
 
 #include "claude/SidecarClient.h"
 #include "commands/Command.h"
+#include "commands/Tools.h"
 
 #include <nlohmann/json.hpp>
 
@@ -47,6 +48,13 @@ public:
         sample from the library into the song's folder and give its song path. Returns "" or why
         the call can't go ahead (sent to Claude as an error). The input may be malformed: leave
         that to the tool's own checks. */
+    /** A tool only the app can plan (build_from_analysis): an edit (applied as usual) or an error.
+        The input is valid. */
+    virtual commands::ToolOutcome planWithHost (const std::string& name, const nlohmann::json& input)
+    {
+        (void) input;
+        return { commands::ToolOutcome::Kind::error, {}, {}, "The app can't do " + name + "." };
+    }
     virtual std::string prepareInput (const std::string& name, nlohmann::json& input)
     {
         (void) name;

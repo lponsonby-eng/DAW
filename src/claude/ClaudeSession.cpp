@@ -131,6 +131,12 @@ json ClaudeSession::runTool (const json& call)
         outcome = { commands::ToolOutcome::Kind::error, {}, {}, problem };
     else
         outcome = commands::planToolCall (name, input, host.projectedSong(), host.editedSection());
+    if (outcome.kind == commands::ToolOutcome::Kind::host)
+    {
+        outcome = host.planWithHost (name, input);
+        if (outcome.kind == commands::ToolOutcome::Kind::host || outcome.kind == commands::ToolOutcome::Kind::query)
+            outcome = { commands::ToolOutcome::Kind::error, {}, {}, "The app couldn't plan " + name + "." };  // a host can't hand back these
+    }
     std::string note, shown;  // what Claude gets, and what the panel shows if different
     std::string label = name;
     bool ok = true;
@@ -143,8 +149,11 @@ json ClaudeSession::runTool (const json& call)
             const auto results = json::parse (note, nullptr, false);
             if (results.is_array())
                 shown = results.empty() ? std::string ("Nothing found.") : std::to_string (results.size()) + " found.";
+            else if (const auto line = note.find ('\n'); line != std::string::npos)
+                shown = note.substr (0, line);  // a long answer: its first line
             break;
         }
+        case commands::ToolOutcome::Kind::host:  // turned into one of the others above
         case commands::ToolOutcome::Kind::error:
             note = outcome.message;
             ok = false;

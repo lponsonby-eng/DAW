@@ -1683,14 +1683,43 @@ void MainComponent::finishRecreate (const SoundMatcher::Reply& reply)
 
 std::string MainComponent::buildFromAnalysis (const recreate::BuildOptions& chosen)
 {
+    std::string error;
+    const auto built = songFromAnalysis (chosen, error);
+    if (! built)
+        return error;
+    edit (commands::ReplaceSong { *built }, "Recreate " + juce::String::fromUTF8 (songAnalysis->source.c_str()));
+    return {};
+}
+
+commands::ToolOutcome MainComponent::planWithHost (const std::string& name, const nlohmann::json& input)
+{
+    if (name != "build_from_analysis")
+        return SessionHost::planWithHost (name, input);
+    recreate::BuildOptions options;
+    options.drums = input.value ("drums", true);
+    const auto synth = input.value ("synth", std::string ("automatic"));
+    options.synth = synth == "bass" ? recreate::SynthPart::bass : synth == "riff" ? recreate::SynthPart::riff
+                  : synth == "none" ? recreate::SynthPart::none : recreate::SynthPart::automatic;
+    const auto audio = input.value ("audio", std::string ("none"));
+    options.audio = audio == "original" ? recreate::AudioParts::original : audio == "stems" ? recreate::AudioParts::stems : recreate::AudioParts::none;
+    std::string error;
+    const auto built = songFromAnalysis (options, error);
+    if (! built)
+        return { commands::ToolOutcome::Kind::error, {}, {}, error };
+    return { commands::ToolOutcome::Kind::edit, { commands::ReplaceSong { *built } }, "Recreate " + songAnalysis->source, {} };
+}
+
+std::optional<commands::Song> MainComponent::songFromAnalysis (const recreate::BuildOptions& chosen, std::string& error)
+{
+    const auto fail = [&error] (std::string why) { error = std::move (why); return std::optional<commands::Song> {}; };
     if (! songAnalysis)
-        return "No song has been taken apart yet: the musician chooses one in Recreate...";
+        return fail ("No song has been taken apart yet: the musician chooses one in Recreate...");
     auto options = chosen;
     const auto slices = recreate::slicesUsed (*songAnalysis, options);
     if (! slices.empty())
     {
         if (songFile == juce::File())
-            return "The audio tracks are copied next to the song file, so the song has to be saved first (Save As), or build without audio.";
+            return fail ("The audio tracks are copied next to the song file, so the song has to be saved first (Save As), or build without audio.");
         // Copy the slices into the song's folder: recreate/<analysis folder name>/.
         options.audioFolder = "recreate/" + analysisFolder.getFileName().toStdString();
         const auto target = songFolder().getChildFile (juce::String::fromUTF8 (options.audioFolder.c_str()));
@@ -1700,16 +1729,17 @@ std::string MainComponent::buildFromAnalysis (const recreate::BuildOptions& chos
             const auto from = analysisFolder.getChildFile (juce::String::fromUTF8 (slice.c_str()));
             const auto to = target.getChildFile (from.getFileName());
             if (! to.existsAsFile() && ! from.copyFileTo (to))
-                return "Couldn't copy " + from.getFullPathName().toStdString() + " into the song's folder.";
+                return fail ("Couldn't copy " + from.getFullPathName().toStdString() + " into the song's folder.");
         }
     }
-    const auto built = recreate::buildSong (*songAnalysis, options, store.projected());
-    edit (commands::ReplaceSong { built }, "Recreate " + juce::String::fromUTF8 (songAnalysis->source.c_str()));
-    return {};
+    return recreate::buildSong (*songAnalysis, options, store.projected());
 }
 
 std::string MainComponent::answerQuery (const std::string& name, const nlohmann::json& input)
 {
+    if (name == "get_song_analysis")
+        return songAnalysis ? recreate::describe (*songAnalysis)
+                            : std::string ("No song has been taken apart yet: the musician chooses one with Recreate... (an audio file they own).");
     if (name != "search_samples")
         return SessionHost::answerQuery (name, input);
     if (! sampleIndex)
@@ -2112,7 +2142,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 13: samples",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 14: recreate",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     g.setColour (panel);

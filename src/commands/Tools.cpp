@@ -100,6 +100,17 @@ const std::vector<ToolDefinition>& toolDefinitions()
             { "bpm", Type::number, false, 40, 250, {}, "Prefer loops near this tempo" },
             { "key", Type::string, false, 0, 20, {}, "Prefer this key, e.g. A minor" },
             { "limit", Type::integer, false, 1, 20, {}, "How many results (default 8)" } } },
+        { "get_song_analysis",
+          "Read what Recreate found when the musician took a song apart: its tempo, key, sections in order with their chords, and per "
+          "section the drum pattern, bass line and riff it heard, with how sure it is. Changes nothing.",
+          {} },
+        { "build_from_analysis",
+          "Replace the song with one built from the song analysis (see get_song_analysis): a section per part, the original's order and "
+          "tempo, drum patterns on kick, snare and hat tracks, and the bass line or riff on the synth track. One undo takes it back. "
+          "Afterwards, refine it with the other tools (samples, synth preset, patterns).",
+          { { "drums", Type::boolean, false, 0, 0, {}, "Include the drum patterns (default true)" },
+            { "synth", Type::choice, false, 0, 0, { "automatic", "bass", "riff", "none" }, "What the synth track plays; automatic: the bass line, else the riff" },
+            { "audio", Type::choice, false, 0, 0, { "none", "original", "stems" }, "Audio tracks of the recording per section (needs a saved song); default none" } } },
         { "set_drum_sample",
           "Make a drum track play a sample file instead of its built-in sound, or go back to the built-in sound. Use a path from search_samples; "
           "the file is copied into the song's folder. Leave out file for the built-in sound.",
@@ -512,6 +523,20 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         const auto q = input.contains ("query") ? input["query"].get<std::string>() : std::string();
         const auto role = input.contains ("role") ? input["role"].get<std::string>() : std::string();
         o.message = "Search samples" + (q.empty() ? std::string() : ": " + q) + (role.empty() ? std::string() : " (" + role + ")");
+        return o;
+    }
+    if (name == "get_song_analysis")
+    {
+        ToolOutcome o;
+        o.kind = ToolOutcome::Kind::query;
+        o.message = "Read the song analysis";
+        return o;
+    }
+    if (name == "build_from_analysis")
+    {
+        ToolOutcome o;
+        o.kind = ToolOutcome::Kind::host;
+        o.message = "Build from the song analysis";
         return o;
     }
     if (name == "set_drum_sample")

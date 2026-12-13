@@ -41,7 +41,10 @@ nlohmann::json toolsForApi();
 
 struct ToolOutcome
 {
-    enum class Kind { edit, undo, query, error };  // query: valid, answered by the app, changes nothing
+    /** query: valid, answered by the app, changes nothing. host: valid, but only the app can plan it
+        (it needs what only the app has, such as the song analysis): the app turns it into an edit
+        or an error. */
+    enum class Kind { edit, undo, query, host, error };
     Kind kind = Kind::error;
     std::vector<Command> commands;  // edit
     std::string label;              // edit: what the change is called in undo history and the UI

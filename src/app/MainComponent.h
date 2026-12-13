@@ -264,6 +264,10 @@ private:
     /** Builds the song from the analysis and puts it in as one edit. Returns "" or why it can't
         (for the window and for Claude). */
     std::string buildFromAnalysis (const recreate::BuildOptions&);
+    /** The song built from the analysis (copying any audio slices it uses into the song's folder),
+        or nothing with error set. */
+    std::optional<commands::Song> songFromAnalysis (const recreate::BuildOptions&, std::string& error);
+    commands::ToolOutcome planWithHost (const std::string& name, const nlohmann::json& input) override;
     // Autosave and crash recovery (phase 11). Ticks are held while the recover question is open.
     std::unique_ptr<commands::Autosave> autosave;
     bool recoveryQuestionOpen = false;

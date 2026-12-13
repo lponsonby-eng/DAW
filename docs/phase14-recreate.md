@@ -61,3 +61,15 @@ Results go to a folder in the app's settings (`analyses/<name>-<hash>/`): `analy
 2. Reading the analysis and building songs in C++; `ReplaceSong`.
 3. The Recreate window in the app.
 4. Claude's tools, the manual script, docs and version line.
+
+## As built
+
+Built as designed, with these differences:
+
+- **Bar 1** is chosen from three cues: kicks (low-band hits) on beats 1 and 3, snares on 2 and 4, and where the sound changes most (new sections start on bar lines). The beat tracker's times are straightened into a steady grid when the tempo is steady, and the grid is nudged and stretched (by at most 0.3%) to where the onsets line up best; a drifting live tempo keeps its own beat times.
+- **Tempo range:** half and double time are moved into 78–165 BPM. A 70 BPM ballad comes out at 140; halve it by hand if needed.
+- **Drums from the mix** use spectral flux in three bands (kick 30–100 Hz, snare 1.5–5 kHz, hat 7–16 kHz). A hit only counts on a clear rise (so a falling 808's tail isn't a second kick), and the snare and hat need a clearer hit where the sound below them also hits.
+- **Bass from the mix** is pitch-tracked on the harmonic part below 250 Hz; a held note played again is found from a dip in its level, so a kick on top doesn't split it.
+- **Parts of different lengths aren't grouped**: a 4-bar first chorus and the 8-bar later ones become two sections. Sections are grouped only when their lengths match.
+- **Stems** come from `pip install -r analysis/requirements-stems.txt` rather than a setup script flag, since the Windows setup doesn't run bash.
+- **Claude's build** (`build_from_analysis`) is planned by the app, the only place the analysis lives, and still goes through the command schema as one `ReplaceSong` edit.

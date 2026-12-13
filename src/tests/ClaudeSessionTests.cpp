@@ -535,3 +535,79 @@ TEST_CASE ("bad search input is an error, and no query reaches the app", "[claud
     CHECK (host.queries.empty());
     CHECK (claude.seen[1].back()["content"][0]["is_error"] == true);
 }
+
+// --- Tools the app plans itself (phase 14) ---------------------------------------------------------
+
+namespace
+{
+struct RecreateHost final : SessionHost
+{
+    commands::CommandStore store { commands::defaultSong(), [] { return 0.0; } };
+    json lastBuild;
+    bool analysed = true;
+    std::string songState() override { return describeSong (store.projected(), {}); }
+    commands::Song projectedSong() override { return store.projected(); }
+    std::string applyEdit (const std::vector<commands::Command>& cmds, const std::string& label) override
+    {
+        return store.commit (cmds, label) ? "Applied." : "No change.";
+    }
+    std::string undoLatest() override { return store.undo() ? "Undone." : "Nothing to undo."; }
+    std::string answerQuery (const std::string& name, const json&) override
+    {
+        return name == "get_song_analysis" ? "Song.wav: 124 BPM, A minor, 32 bars.\nSong order: Intro Verse" : "?";
+    }
+    commands::ToolOutcome planWithHost (const std::string& name, const json& input) override
+    {
+        lastBuild = input;
+        if (! analysed)
+            return { commands::ToolOutcome::Kind::error, {}, {}, "No song has been taken apart yet." };
+        auto song = commands::defaultSong();
+        song.title = "Song (recreated)";
+        song.bpm = 124.0;
+        return { commands::ToolOutcome::Kind::edit, { commands::ReplaceSong { song } }, "Recreate Song.wav", {} };
+    }
+};
+}
+
+TEST_CASE ("Claude reads the song analysis and builds from it, as one undo", "[claude-session][recreate]")
+{
+    ScriptedClaude claude;
+    RecreateHost host;
+    ClaudeSession session { claude, host };
+    const auto before = host.store.present();
+    claude.replies = {
+        reply ({ toolUse ("r1", "get_song_analysis", json::object()) }, "tool_use"),
+        reply ({ toolUse ("r2", "build_from_analysis", { { "synth", "bass" }, { "audio", "none" } }) }, "tool_use"),
+        reply ({ text ("Built it at 124 BPM.") }, "end_turn"),
+    };
+    REQUIRE (session.send ("recreate that song"));
+    claude.pump (session);
+
+    CHECK_THAT (claude.seen[1].back()["content"][0]["content"].get<std::string>(), ContainsSubstring ("Song order: Intro Verse"));
+    CHECK (session.transcript()[1].note == "Song.wav: 124 BPM, A minor, 32 bars.");  // the panel shows the first line
+    CHECK (host.lastBuild["synth"] == "bass");
+    CHECK (host.store.present().title == "Song (recreated)");
+    CHECK (host.store.present().bpm == 124.0);
+    REQUIRE (host.store.undo());
+    CHECK (host.store.present() == before);
+}
+
+TEST_CASE ("building with no analysis, or with bad choices, is an error for Claude", "[claude-session][recreate]")
+{
+    ScriptedClaude claude;
+    RecreateHost host;
+    host.analysed = false;
+    ClaudeSession session { claude, host };
+    claude.replies = {
+        reply ({ toolUse ("r1", "build_from_analysis", json::object()), toolUse ("r2", "build_from_analysis", { { "audio", "vinyl" } }) }, "tool_use"),
+        reply ({ text ("Take a song apart first.") }, "end_turn"),
+    };
+    REQUIRE (session.send ("recreate it"));
+    claude.pump (session);
+    const auto& results = claude.seen[1].back()["content"];
+    CHECK (results[0]["is_error"] == true);
+    CHECK_THAT (results[0]["content"].get<std::string>(), ContainsSubstring ("taken apart"));
+    CHECK (results[1]["is_error"] == true);  // checked before the app sees it
+    CHECK (host.lastBuild.empty());
+    CHECK (host.store.present() == commands::defaultSong());
+}
