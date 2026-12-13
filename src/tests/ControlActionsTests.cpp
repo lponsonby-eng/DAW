@@ -144,3 +144,29 @@ TEST_CASE ("section buttons launch a section by number, or the next one", "[acti
     CHECK (r.kind == Kind::launchSection);
     CHECK (r.section == -1);
 }
+
+TEST_CASE ("the filter knob sets the master filter, open in the middle, without touching the song", "[actions]")
+{
+    ControlActions actions;
+    const auto song = defaultSong();
+    auto r = actions.apply (knob (Action::filter, 0, 0), song);
+    CHECK (r.kind == Kind::filter);
+    CHECK (r.filter == Approx (-1.0f).margin (0.02));
+    CHECK_FALSE (r.command.has_value());
+    CHECK_THAT (r.note, ContainsSubstring ("low-pass"));
+
+    r = actions.apply (knob (Action::filter, 0, 64), song);
+    CHECK (r.filter == 0.0f);
+    CHECK (r.note == "filter open");
+    r = actions.apply (knob (Action::filter, 0, 65), song);  // just off the middle still opens it
+    CHECK (r.filter == 0.0f);
+    r = actions.apply (knob (Action::filter, 0, 127), song);
+    CHECK (r.filter == Approx (1.0f));
+    CHECK_THAT (r.note, ContainsSubstring ("high-pass 100%"));
+
+    // A relative knob moves on from where the filter is.
+    r = actions.apply (knob (Action::filter, 0, 5, 1, true), song, 0.5f);
+    CHECK (r.filter == Approx (0.6f));
+    r = actions.apply (knob (Action::filter, 0, -100, 1, true), song, 0.5f);
+    CHECK (r.filter == Approx (-1.0f));
+}

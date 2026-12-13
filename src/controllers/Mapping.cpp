@@ -13,7 +13,7 @@ using json::Json;
 
 namespace
 {
-    constexpr std::array<std::pair<Action, std::string_view>, 17> actionNames { {
+    constexpr std::array<std::pair<Action, std::string_view>, 18> actionNames { {
         { Action::panic, "panic" },
         { Action::play, "play" },
         { Action::stop, "stop" },
@@ -31,6 +31,7 @@ namespace
         { Action::tempo, "tempo" },
         { Action::launchSection, "launch-section" },
         { Action::nextSection, "next-section" },
+        { Action::filter, "filter" },
     } };
 
     constexpr std::array<std::pair<Mmc, std::string_view>, 6> mmcNames { {
@@ -265,7 +266,7 @@ bool hasPanic (const Mapping& m) noexcept
 
 bool isKnob (Action a) noexcept
 {
-    return a == Action::trackVolume || a == Action::trackPan || a == Action::masterVolume || a == Action::tempo;
+    return a == Action::trackVolume || a == Action::trackPan || a == Action::masterVolume || a == Action::tempo || a == Action::filter;
 }
 
 bool isTrackAction (Action a) noexcept

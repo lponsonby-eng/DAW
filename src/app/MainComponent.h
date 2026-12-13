@@ -8,6 +8,7 @@
 #include "app/KeepAwake.h"
 #include "app/SectionStrip.h"
 #include "app/SongOrder.h"
+#include "app/EffectsWindow.h"
 #include "app/SampleBrowser.h"
 #include "app/RecreateWindow.h"
 #include "recreate/Recreate.h"
@@ -156,6 +157,10 @@ private:
     juce::Label songTitleLabel;
     juce::TextButton addAudioButton { "Add audio track..." };
     juce::TextButton addSynthButton { "Add synth track" };
+    juce::TextButton effectsButton { "Effects..." };
+    std::unique_ptr<EffectsWindow> effectsWindow;
+    juce::Slider filterKnob;  // the master filter (phase 16): a performance control, not saved
+    juce::Label filterLabel;
     juce::TextButton recordButton { "Record  (R)" };
     // The audio interface dropping out (phase 11).
     DeviceWatch deviceWatch;

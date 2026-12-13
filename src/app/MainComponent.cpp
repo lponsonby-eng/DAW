@@ -205,6 +205,34 @@ MainComponent::MainComponent()
     addAndMakeVisible (addSynthButton);
     addSynthButton.setTooltip ("A track of notes that play the synth plugin in time with the drums (one per song)");
     addSynthButton.onClick = [this] { addSynthTrack(); };
+    addAndMakeVisible (effectsButton);
+    effectsButton.setTooltip ("The song's reverb, delay and duck settings (each track's sends: right-click its name)");
+    effectsButton.setWantsKeyboardFocus (false);
+    effectsButton.onClick = [this] {
+        if (effectsWindow == nullptr)
+            effectsWindow = std::make_unique<EffectsWindow> (
+                [this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) { edit (c, label, key); });
+        effectsWindow->editor().show (store.projected());
+        effectsWindow->setVisible (true);
+        effectsWindow->toFront (true);
+    };
+    addAndMakeVisible (filterKnob);
+    filterKnob.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    filterKnob.setTextBoxStyle (juce::Slider::TextBoxRight, true, 90, 20);
+    filterKnob.setRange (-1.0, 1.0, 0.01);
+    filterKnob.setValue (0.0, juce::dontSendNotification);
+    filterKnob.setDoubleClickReturnValue (true, 0.0);
+    filterKnob.setWantsKeyboardFocus (false);
+    filterKnob.textFromValueFunction = [] (double v) {
+        const int p = juce::roundToInt (std::abs (v) * 100);
+        return p == 0 ? juce::String ("open") : (v < 0 ? "low-pass " : "high-pass ") + juce::String (p) + "%";
+    };
+    filterKnob.updateText();
+    filterKnob.setTooltip ("Master filter: turn left to cut the highs, right to cut the lows. Double-click to open it again. Not saved with the song.");
+    filterKnob.onValueChange = [this] { engine.setFilter (static_cast<float> (filterKnob.getValue())); };
+    addAndMakeVisible (filterLabel);
+    filterLabel.setText ("Filter", juce::dontSendNotification);
+    filterLabel.setColour (juce::Label::textColourId, juce::Colours::white);
     addAndMakeVisible (songTitleLabel);
     songTitleLabel.setColour (juce::Label::textColourId, juce::Colours::white);
     songTitleLabel.setFont (juce::FontOptions (18.0f, juce::Font::bold));
@@ -427,6 +455,7 @@ void MainComponent::showLearnMenu()
     item ("Next section", Action::nextSection);
     item ("Tempo (knob)", Action::tempo);
     item ("Master volume (knob)", Action::masterVolume);
+    item ("Filter (knob)", Action::filter);
     menu.addSeparator();
     const auto song = store.projected();
     {
@@ -485,7 +514,7 @@ void MainComponent::handleControl (const ControllerHub::Event& ev)
     }
     else
     {
-        const auto r = controllerHub.actions().apply (ev.event, store.projected());
+        const auto r = controllerHub.actions().apply (ev.event, store.projected(), engine.filter());
         switch (r.kind)
         {
             case controllers::ActionResult::Kind::edit:         edit (*r.command, juce::String (r.label), r.coalesceKey); break;
@@ -501,6 +530,10 @@ void MainComponent::handleControl (const ControllerHub::Event& ev)
                     launchSection (r.section);
                     showSection (r.section);
                 }
+                break;
+            case controllers::ActionResult::Kind::filter:
+                engine.setFilter (r.filter);
+                filterKnob.setValue (r.filter, juce::dontSendNotification);
                 break;
             case controllers::ActionResult::Kind::none:         break;
         }
@@ -1375,6 +1408,8 @@ void MainComponent::refreshSectionStrip()
     sectionStrip.show (s);
     if (orderWindow != nullptr && orderWindow->isVisible())
         orderWindow->editor().show (song, s.isPlaying && followToggle.getToggleState() ? engine.orderPosition() : -1);
+    if (effectsWindow != nullptr && effectsWindow->isVisible())
+        effectsWindow->editor().show (song);
 }
 
 void MainComponent::setViewBar (int bar)
@@ -2272,6 +2307,11 @@ void MainComponent::resized()
     addAudioButton.setBounds (bottomRow.removeFromLeft (180).reduced (0, 4));
     bottomRow.removeFromLeft (8);
     addSynthButton.setBounds (bottomRow.removeFromLeft (140).reduced (0, 4));
+    bottomRow.removeFromLeft (8);
+    effectsButton.setBounds (bottomRow.removeFromLeft (90).reduced (0, 4));
+    bottomRow.removeFromLeft (16);
+    filterLabel.setBounds (bottomRow.removeFromLeft (44));
+    filterKnob.setBounds (bottomRow.removeFromLeft (150));
     otherDeviceButton.setBounds (getLocalBounds().removeFromBottom (44).removeFromLeft (240).reduced (8, 6));
     bottomRow.removeFromLeft (16);
     learnButton.setBounds (bottomRow.removeFromLeft (160).reduced (0, 4));

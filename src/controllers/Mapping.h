@@ -23,7 +23,8 @@ enum class Action
     panic, play, stop, playStop, undo, redo, cancelQueued, metronome, record,  // buttons
     trackMute, trackSolo,                                               // buttons on a track
     trackVolume, trackPan, masterVolume, tempo,                         // knobs
-    launchSection, nextSection                                          // buttons: song sections (phase 12)
+    launchSection, nextSection,                                         // buttons: song sections (phase 12)
+    filter                                                              // knob: the master filter (phase 16)
 };
 
 /** How a knob's CC value is read. */

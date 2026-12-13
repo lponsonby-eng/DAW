@@ -52,6 +52,8 @@ bool CommandStore::dispatch (const Command& command, const std::string& label, c
     const bool merge = key && coalesceKey == key && t - coalesceAt < coalesceMs && ! past.empty();
     if (! merge)
         pushHistory (label);
+    else
+        past.back().label = label;  // a drag is named by where it ended
     coalesceKey = key;
     coalesceAt = t;
     setPresent (std::move (next));

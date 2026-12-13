@@ -67,7 +67,7 @@ public:
 
     void resized() override;
     void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override;  // right-click on the name: pattern length
+    void mouseDown (const juce::MouseEvent&) override;  // right-click on the name: the track menu
 
     static constexpr int height = 34;
 
@@ -87,6 +87,8 @@ private:
     juce::String sampleName;  // drum tracks playing a sample: its file name, else empty
     commands::Instrument instrument = commands::Instrument::kick;
     void showLengthMenu();
+    void addEffectsMenu (juce::PopupMenu&);
+    float reverbSend = 0.0f, delaySend = 0.0f, duckAmount = 0.0f;
     int viewBar = 0;        // drum tracks: which bar of the pattern the step buttons show, from 0
     juce::String name;
     bool audio = false, synth = false;

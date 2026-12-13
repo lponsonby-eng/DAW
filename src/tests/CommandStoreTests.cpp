@@ -48,9 +48,10 @@ TEST_CASE ("a quick run of edits with the same key is one undo step", "[store]")
     Rig rig;
     for (float v : { 0.5f, 0.4f, 0.3f })
     {
-        rig.store.dispatch (kickVolume (v), "Kick volume", "vol:kick");
+        rig.store.dispatch (kickVolume (v), "Kick volume " + std::to_string (static_cast<int> (v * 10)), "vol:kick");
         rig.t += 100;
     }
+    CHECK (rig.store.undoLabel() == std::optional<std::string> ("Kick volume 3"));  // named by where the drag ended
     rig.store.undo();
     CHECK (rig.store.present().tracks[0].volume == 0.9f);
 }

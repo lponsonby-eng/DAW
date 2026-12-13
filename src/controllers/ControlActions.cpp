@@ -23,7 +23,7 @@ namespace
     };
 }
 
-ActionResult ControlActions::apply (const ControlEvent& e, const commands::Song& song)
+ActionResult ControlActions::apply (const ControlEvent& e, const commands::Song& song, float filterNow)
 {
     ActionResult r;
     if (e.kind == ControlEvent::Kind::ignored)
@@ -90,6 +90,16 @@ ActionResult ControlActions::apply (const ControlEvent& e, const commands::Song&
         case Action::masterVolume:
         case Action::tempo:
             break;
+        case Action::filter:
+        {
+            // No pickup: the filter isn't part of the song, and the engine smooths any jump.
+            const double v = e.kind == ControlEvent::Kind::delta ? std::clamp (filterNow + e.value * 0.02, -1.0, 1.0)
+                                                                 : std::clamp ((e.value - 64) / 63.0, -1.0, 1.0);
+            r.kind = ActionResult::Kind::filter;
+            r.filter = static_cast<float> (std::abs (v) < 0.02 ? 0.0 : v);  // the middle of the knob is fully open
+            r.note = r.filter == 0.0f ? "filter open" : (r.filter < 0 ? "filter low-pass " : "filter high-pass ") + fixed (std::abs (r.filter) * 100.0, 0) + "%";
+            return r;
+        }
     }
 
     // Knobs.

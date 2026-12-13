@@ -161,6 +161,9 @@ void TrackRow::show (const commands::Track& track, const std::string& section, i
     patternBars = std::max (1, part.bars);
     viewBar = wantedBar % patternBars;
     instrument = track.instrument;
+    reverbSend = track.reverb;
+    delaySend = track.delay;
+    duckAmount = track.duck;
     {
         const auto newSample = track.sample.empty() ? juce::String() : juce::String::fromUTF8 (track.sample.c_str()).fromLastOccurrenceOf ("/", false, false);
         if (newSample != sampleName)
@@ -175,7 +178,12 @@ void TrackRow::show (const commands::Track& track, const std::string& section, i
                           + (audio ? juce::String ("audio")
                              : synth ? juce::String ("synth, ") + juce::String (patternBars) + (patternBars == 1 ? " bar" : " bars")
                                      : juce::String (std::string (commands::toString (track.instrument))) + ", " + juce::String (patternBars)
-                                           + (patternBars == 1 ? " bar" : " bars") + " (right-click to change)"));
+                                           + (patternBars == 1 ? " bar" : " bars"))
+                          + (track.reverb > 0 || track.delay > 0 || track.duck > 0
+                                 ? ", effects: " + juce::String (track.reverb > 0 ? "reverb " : "") + (track.delay > 0 ? "delay " : "") + (track.duck > 0 ? "duck " : "")
+                                 : juce::String())
+                          + " (right-click for the track menu)");
+    nameLabel.setColour (juce::Label::textColourId, track.reverb > 0 || track.delay > 0 || track.duck > 0 ? juce::Colour (0xff9fd8ff) : juce::Colours::white);
     noteStrip.setVisible (synth);
     if (synth)
         noteStrip.show (part);
@@ -347,7 +355,7 @@ void TrackRow::resized()
 
 void TrackRow::mouseDown (const juce::MouseEvent& e)
 {
-    if (e.eventComponent == &nameLabel && e.mods.isPopupMenu() && ! audio && ! synth)
+    if (e.eventComponent == &nameLabel && e.mods.isPopupMenu())
         showLengthMenu();
 }
 
@@ -355,6 +363,13 @@ void TrackRow::showLengthMenu()
 {
     juce::PopupMenu menu;
     menu.addSectionHeader (name + (sampleName.isEmpty() ? juce::String() : ": " + sampleName));
+    addEffectsMenu (menu);
+    if (audio || synth)
+    {
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameLabel));
+        return;
+    }
+    menu.addSeparator();
     juce::PopupMenu length;
     for (int bars : { 1, 2, 4 })
         length.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), true, bars == patternBars, [this, bars] {
@@ -370,5 +385,33 @@ void TrackRow::showLengthMenu()
         edit (commands::SetDrumSample { id, {} }, name + ": built-in " + juce::String (std::string (commands::toString (instrument))), std::nullopt);
     });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameLabel));
+}
+
+void TrackRow::addEffectsMenu (juce::PopupMenu& menu)
+{
+    // Each effect at a few fixed levels: quick to reach on stage, and each choice is one undo.
+    const auto levels = [this] (const juce::String& what, float current, auto apply) {
+        juce::PopupMenu sub;
+        static constexpr int stops[] = { 0, 10, 25, 50, 75, 100 };
+        for (int percent : stops)
+        {
+            const float v = static_cast<float> (percent) / 100.0f;
+            sub.addItem (percent == 0 ? juce::String ("Off") : juce::String (percent) + "%", true, std::abs (current - v) < 0.005f, [this, what, v, percent, apply] {
+                commands::TrackChanges c;
+                apply (c, v);
+                edit (commands::UpdateTrack { id, c }, name + " " + what.toLowerCase() + " " + (percent == 0 ? juce::String ("off") : juce::String (percent) + "%"), std::nullopt);
+            });
+        }
+        const bool custom = current > 0.0f && std::none_of (std::begin (stops), std::end (stops), [current] (int p) { return std::abs (current - static_cast<float> (p) / 100.0f) < 0.005f; });
+        if (custom)
+            sub.addItem (juce::String (current * 100.0f, 1) + "% (set by Claude)", false, true, nullptr);
+        return sub;
+    };
+    menu.addSubMenu ("Reverb send" + juce::String (reverbSend > 0 ? " (" + juce::String (juce::roundToInt (reverbSend * 100)) + "%)" : ""),
+                     levels ("Reverb", reverbSend, [] (commands::TrackChanges& c, float v) { c.reverb = v; }));
+    menu.addSubMenu ("Delay send" + juce::String (delaySend > 0 ? " (" + juce::String (juce::roundToInt (delaySend * 100)) + "%)" : ""),
+                     levels ("Delay", delaySend, [] (commands::TrackChanges& c, float v) { c.delay = v; }));
+    menu.addSubMenu ("Duck on kick" + juce::String (duckAmount > 0 ? " (" + juce::String (juce::roundToInt (duckAmount * 100)) + "%)" : ""),
+                     levels ("Duck", duckAmount, [] (commands::TrackChanges& c, float v) { c.duck = v; }));
 }
 }

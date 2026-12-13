@@ -82,6 +82,7 @@ TEST_CASE ("every kind of binding survives save and load", "[mapping]")
         { ControlKind::cc, 118, 0, Action::record, 0, KnobMode::absolute, std::nullopt },
         { ControlKind::program, 3, 0, Action::launchSection, 4, KnobMode::absolute, std::nullopt },
         { ControlKind::cc, 115, 0, Action::nextSection, 0, KnobMode::absolute, Action::panic },
+        { ControlKind::cc, 74, 0, Action::filter, 0, KnobMode::relative, std::nullopt },
     };
     const auto text = mappingToJson (m);
     const auto back = mappingFromJson (text);
