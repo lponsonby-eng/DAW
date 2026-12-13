@@ -199,9 +199,9 @@ namespace
         if (sectioned != nullptr)
         {
             if (t.type == TrackType::drum)
-                onlyKeys (j, where, { "id", "name", "type", "instrument", "sample", "volume", "pan", "mute", "solo", "parts" });
+                onlyKeys (j, where, { "id", "name", "type", "instrument", "sample", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "parts" });
             else
-                onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "parts" });
+                onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "parts" });
         }
         else if (t.type == TrackType::drum)
             onlyKeys (j, where, { "id", "name", "type", "instrument", "volume", "pan", "mute", "solo", "steps" });
@@ -215,6 +215,12 @@ namespace
         t.pan = static_cast<float> (readNumber (j, where, "pan", -1, 1, 0));
         t.mute = readBool (j, where, "mute", false);
         t.solo = readBool (j, where, "solo", false);
+        if (sectioned != nullptr)
+        {
+            t.reverb = static_cast<float> (readNumber (j, where, "reverb", 0, 1, 0));
+            t.delay = static_cast<float> (readNumber (j, where, "delay", 0, 1, 0));
+            t.duck = static_cast<float> (readNumber (j, where, "duck", 0, 1, 0));
+        }
         if (t.type == TrackType::drum)
         {
             const auto instrument = instrumentFromString (readString (j, where, "instrument", {}, true));
@@ -313,7 +319,7 @@ namespace
             fail ("the song", "must be a JSON object");
         const bool sectioned = j.contains ("version") && j["version"].is_number_integer() && j["version"].get<int>() >= 3;
         if (sectioned)
-            onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "sections", "order", "orderLoops", "tracks" });
+            onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "sections", "order", "orderLoops", "effects", "tracks" });
         else
             onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "tracks" });
         if (! j.contains ("format") || ! j["format"].is_string() || j["format"].get<std::string>() != songFormat)
@@ -341,6 +347,16 @@ namespace
 
         if (sectioned)
         {
+            if (const auto* fx = field (j, "", "effects", false))
+            {
+                if (! fx->is_object())
+                    fail ("effects", "must be an object");
+                onlyKeys (*fx, "effects", { "reverbSize", "delaySteps", "delayFeedback", "duckSteps" });
+                s.effects.reverbSize = static_cast<float> (readNumber (*fx, "effects", "reverbSize", 0, 1, 0.5));
+                s.effects.delaySteps = readInt (*fx, "effects", "delaySteps", 1, maxDelaySteps, 3);
+                s.effects.delayFeedback = static_cast<float> (readNumber (*fx, "effects", "delayFeedback", 0, maxDelayFeedback, 0.35));
+                s.effects.duckSteps = readInt (*fx, "effects", "duckSteps", 1, maxDuckSteps, 2);
+            }
             s.sections = readSections (j);
             if (const auto* order = field (j, "", "order", false))
             {
@@ -384,8 +400,11 @@ bool fitsLegacyFormat (const Song& song)
     const auto& sec = song.sections.front();
     if (sec.id != "a" || sec.name != "A" || sec.bars != legacySectionBars (song))
         return false;
+    if (song.effects != Effects {})
+        return false;
     return std::all_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) {
-        return t.type != TrackType::drum || ((t.parts.empty() || t.parts.front().bars == 1) && t.sample.empty());
+        return t.reverb == 0.0f && t.delay == 0.0f && t.duck == 0.0f
+            && (t.type != TrackType::drum || ((t.parts.empty() || t.parts.front().bars == 1) && t.sample.empty()));
     });
 }
 
@@ -434,7 +453,9 @@ std::string songToJson (const Song& unconformed)
     Json j;
     j["format"] = songFormat;
     const bool samples = std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) { return ! t.sample.empty(); });
-    j["version"] = ! legacy ? (samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
+    const bool effects = song.effects != Effects {}
+                      || std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) { return t.reverb != 0.0f || t.delay != 0.0f || t.duck != 0.0f; });
+    j["version"] = ! legacy ? (effects ? 5 : samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
     j["title"] = song.title;
     j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
@@ -453,6 +474,9 @@ std::string songToJson (const Song& unconformed)
                 j["order"].push_back (id);
             j["orderLoops"] = song.orderLoops;
         }
+        if (song.effects != Effects {})
+            j["effects"] = Json { { "reverbSize", json::number (song.effects.reverbSize) }, { "delaySteps", song.effects.delaySteps },
+                                  { "delayFeedback", json::number (song.effects.delayFeedback) }, { "duckSteps", song.effects.duckSteps } };
     }
     j["tracks"] = Json::array();
     for (const auto& t : song.tracks)
@@ -469,6 +493,9 @@ std::string songToJson (const Song& unconformed)
         track["pan"] = json::number (t.pan);
         track["mute"] = t.mute;
         track["solo"] = t.solo;
+        for (const auto& [key, value] : { std::pair { "reverb", t.reverb }, std::pair { "delay", t.delay }, std::pair { "duck", t.duck } })
+            if (value != 0.0f)
+                track[key] = json::number (value);
         if (legacy)
         {
             const Part empty;

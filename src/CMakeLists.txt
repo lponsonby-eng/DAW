@@ -187,6 +187,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SampleTests.cpp
         tests/SampleIndexTests.cpp
         tests/RecreateTests.cpp
+        tests/EffectsModelTests.cpp
         tests/RecordingEngineTests.cpp
         tests/LimiterTests.cpp
         tests/DeviceWatchTests.cpp

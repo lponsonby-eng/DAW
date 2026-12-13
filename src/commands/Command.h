@@ -20,6 +20,7 @@ struct TrackChanges
     std::optional<std::string> name;
     std::optional<float> volume, pan;
     std::optional<bool> mute, solo;
+    std::optional<float> reverb, delay, duck;  // 0 to 1 (phase 16)
 };
 struct UpdateTrack { std::string id; TrackChanges changes; };
 /* Content edits name a section by id; "" means the first. */
@@ -47,11 +48,17 @@ struct MoveSection { std::string id; int position = 0; };
 struct RemoveSection { std::string id; };
 /** The song order: section ids in turn (unknown ids are dropped), and what happens at its end. */
 struct SetOrder { std::vector<std::string> order; bool loops = false; };
+/** The song's shared effect settings; fields left out keep their values. */
+struct SetEffects
+{
+    std::optional<float> reverbSize, delayFeedback;
+    std::optional<int> delaySteps, duckSteps;
+};
 /** The whole song at once: a song rebuilt from an analysis (docs/phase14-recreate.md), as one undo. */
 struct ReplaceSong { Song song; };
 
 using Command = std::variant<SetTempo, SetMetronome, SetMasterVolume, UpdateTrack, ToggleStep, SetSteps, SetClips, AddTrack, RemoveTrack,
-                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample, ReplaceSong>;
+                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample, ReplaceSong, SetEffects>;
 
 /** The song after one command. Pure. Values are clamped to their ranges; tempo is rounded to
     0.01 BPM; clips are tidied (see tidyClips); commands naming a missing track, or adding a

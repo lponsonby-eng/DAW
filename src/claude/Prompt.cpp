@@ -1,6 +1,7 @@
 #include "claude/Prompt.h"
 
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 
 namespace livedaw::claude
@@ -19,6 +20,7 @@ How the song works:
 - The synth track (at most one per song) is a looping note pattern of 1, 2 or 4 bars that plays the synth plugin. Its steps are 16ths counted across the whole pattern from 1 (a 2-bar pattern has steps 1-32; bar 2 starts on step 17). Keys are note names; middle C is C4, so a bassline usually sits around A1 to A2. The song state lists its notes as key@step+length in 16ths, with vNN when the velocity isn't 100: "A1@1+2 C2@4+1v80". The musician can also play the synth live from the keys.
 - Recreate: the musician can take a song they own apart (tempo, key, chords, sections, drums, bass line). get_song_analysis reads what was found; build_from_analysis replaces the song with one built from it, as one undo. The transcription is approximate: after building, offer to refine it (samples, the synth sound via the musician, patterns), and mention parts it was unsure about.
 - You can't launch sections or start and stop the music (the musician does that), choose the synth's sound, load plugins, record, or design new sounds; say so if asked, and offer the closest thing you can do. The synth sound is the musician's choice (they can pick one by matching a clip).
+- Effects: every track can send to the song's reverb and tempo-synced delay (set_track_mix reverb and delay, 0 to 1), and can duck under each kick hit for the pumping sidechain sound (duck, 0 to 1). set_effects changes the reverb size, delay time and feedback, and the duck's release. The musician also has a master filter knob, which you can't move.
 - Volume and master volume are linear gain from 0 to 1. Pan runs from -1 (left) to 1 (right).
 - You cannot hear the audio. Work from the song state you are given.
 
@@ -98,6 +100,12 @@ std::string describeSong (const Song& song, const SongContext& context)
     std::string out = "Song: \"" + song.title + "\"\n";
     out += "Transport: " + transport + ", " + bpmText (song.bpm) + " BPM, metronome " + (song.metronome ? "on" : "off")
          + ", master volume " + fixed (song.masterVolume, 2) + "\n";
+    if (song.effects != Effects {} || std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) { return t.reverb > 0 || t.delay > 0 || t.duck > 0; }))
+    {
+        const auto& fx = song.effects;
+        out += "Effects: reverb size " + fixed (fx.reverbSize, 2) + ", delay " + std::to_string (fx.delaySteps) + "/16 with feedback "
+             + fixed (fx.delayFeedback, 2) + ", duck release " + std::to_string (fx.duckSteps) + "/16 (tracks send to them; see flags)\n";
+    }
     if (! song.synthPreset.empty())
         out += "Synth sound: " + presetName (song.synthPreset) + " (" + song.synthPreset + "), chosen by the musician\n";
     if (song.sections.size() > 1)
@@ -127,6 +135,9 @@ std::string describeSong (const Song& song, const SongContext& context)
         std::string flags;
         if (t.mute) flags += "muted";
         if (t.solo) flags += std::string (flags.empty() ? "" : " ") + "soloed";
+        for (const auto& [label, value] : { std::pair { "reverb", t.reverb }, std::pair { "delay", t.delay }, std::pair { "duck", t.duck } })
+            if (value != 0.0f)
+                flags += std::string (flags.empty() ? "" : " ") + label + " " + fixed (value, 2);
         if (flags.empty()) flags = "-";
         out += "- " + t.id + ": \"" + t.name + "\", ";
         out += t.type == TrackType::drum ? "drum " + std::string (toString (t.instrument)) + (t.sample.empty() ? std::string() : " playing sample " + t.sample)

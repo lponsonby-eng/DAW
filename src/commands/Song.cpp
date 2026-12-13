@@ -133,6 +133,18 @@ namespace
 
 void conform (Song& song)
 {
+    auto& fx = song.effects;
+    const auto unit = [] (float v, float hi, float fallback) { return std::isfinite (v) ? std::clamp (v, 0.0f, hi) : fallback; };
+    fx.reverbSize = unit (fx.reverbSize, 1.0f, 0.5f);
+    fx.delayFeedback = unit (fx.delayFeedback, maxDelayFeedback, 0.35f);
+    fx.delaySteps = std::clamp (fx.delaySteps, 1, maxDelaySteps);
+    fx.duckSteps = std::clamp (fx.duckSteps, 1, maxDuckSteps);
+    for (auto& t : song.tracks)
+    {
+        t.reverb = unit (t.reverb, 1.0f, 0.0f);
+        t.delay = unit (t.delay, 1.0f, 0.0f);
+        t.duck = unit (t.duck, 1.0f, 0.0f);
+    }
     if (song.sections.empty())
         song.sections.push_back ({ "a", "A", 1 });
     if (song.sections.size() > static_cast<std::size_t> (maxSections))
@@ -442,6 +454,9 @@ Song apply (Song song, const Command& command)
                 if (c.changes.pan && std::isfinite (*c.changes.pan)) t.pan = std::clamp (*c.changes.pan, -1.0f, 1.0f);
                 if (c.changes.mute) t.mute = *c.changes.mute;
                 if (c.changes.solo) t.solo = *c.changes.solo;
+                if (c.changes.reverb && std::isfinite (*c.changes.reverb)) t.reverb = clampUnit (*c.changes.reverb, 0.0f, 1.0f);
+                if (c.changes.delay && std::isfinite (*c.changes.delay)) t.delay = clampUnit (*c.changes.delay, 0.0f, 1.0f);
+                if (c.changes.duck && std::isfinite (*c.changes.duck)) t.duck = clampUnit (*c.changes.duck, 0.0f, 1.0f);
             });
         },
         [&] (const ToggleStep& c) {
@@ -578,6 +593,13 @@ Song apply (Song song, const Command& command)
             song.orderLoops = c.loops;
         },
         [&] (const ReplaceSong& c) { song = c.song; },
+        [&] (const SetEffects& c) {
+            auto& e = song.effects;
+            if (c.reverbSize && std::isfinite (*c.reverbSize)) e.reverbSize = *c.reverbSize;
+            if (c.delayFeedback && std::isfinite (*c.delayFeedback)) e.delayFeedback = *c.delayFeedback;
+            if (c.delaySteps) e.delaySteps = *c.delaySteps;
+            if (c.duckSteps) e.duckSteps = *c.duckSteps;
+        },
     }, command);
     conform (song);
     return song;

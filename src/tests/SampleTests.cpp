@@ -59,7 +59,7 @@ TEST_CASE ("bad sample paths in a song file are refused", "[samples][songfile]")
     const auto at = text.find ("samples/kick.wav");
     text.replace (at, 16, "../../kick.wav");
     CHECK_THAT (songFromJson (text).error, ContainsSubstring ("sample must be a path inside the song's folder"));
-    CHECK_THAT (songFromJson (R"({"format": "livedaw-song", "version": 5, "bpm": 120, "tracks": []})").error, ContainsSubstring ("newer Live DAW"));
+    CHECK_THAT (songFromJson (R"({"format": "livedaw-song", "version": 6, "bpm": 120, "tracks": []})").error, ContainsSubstring ("newer Live DAW"));
 }
 
 TEST_CASE ("the set_drum_sample tool", "[samples][tools]")

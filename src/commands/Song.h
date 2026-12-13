@@ -126,12 +126,31 @@ struct Track
     float pan = 0.0f;     // -1 left .. 1 right
     bool mute = false;
     bool solo = false;
+    // Effects (docs/phase16-effects.md), each 0 to 1: sends to the song's reverb and delay, and how
+    // far each kick ducks the track.
+    float reverb = 0.0f;
+    float delay = 0.0f;
+    float duck = 0.0f;
     /** The track's content in each section: parts[i] is for the song's sections[i]. conform()
         keeps the two the same length. */
     std::vector<Part> parts { Part {} };
 
     bool operator== (const Track&) const = default;
 };
+
+/** The song's shared effects (docs/phase16-effects.md). */
+struct Effects
+{
+    float reverbSize = 0.5f;     // 0 (small room) to 1 (hall)
+    int delaySteps = 3;          // delay time in 16ths, 1 to maxDelaySteps (3: a dotted 8th)
+    float delayFeedback = 0.35f; // 0 to maxDelayFeedback
+    int duckSteps = 2;           // how long a duck takes to recover, in 16ths, 1 to maxDuckSteps
+
+    bool operator== (const Effects&) const = default;
+};
+inline constexpr int maxDelaySteps = 16;
+inline constexpr float maxDelayFeedback = 0.9f;
+inline constexpr int maxDuckSteps = 8;
 
 /** A song as plain values. The message thread edits copies; the audio thread reads immutable snapshots. */
 struct Song
@@ -149,6 +168,7 @@ struct Song
     /** The song order: section ids to follow in turn, if the performer chooses to. May repeat ids. */
     std::vector<std::string> order;
     bool orderLoops = false;  // at the order's end: back to its start (true) or stop
+    Effects effects;
 
     bool operator== (const Song&) const = default;
     const Track* findTrack (std::string_view id) const noexcept;

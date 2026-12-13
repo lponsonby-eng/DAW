@@ -1,11 +1,13 @@
 // What Claude is told: the system prompt and the song state sent with every message.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "claude/Prompt.h"
 
 using namespace livedaw;
 using namespace livedaw::claude;
+using Catch::Matchers::ContainsSubstring;
 
 TEST_CASE ("the default song, stopped", "[prompt]")
 {
@@ -18,6 +20,18 @@ TEST_CASE ("the default song, stopped", "[prompt]")
            "- snare: \"Snare\", drum snare, vol 0.70, pan 0.10, -, steps 5 13\n"
            "- hat: \"Hi-hat\", drum hat, vol 0.50, pan -0.30, -, steps 1 3 5 7 9 11 13 15\n"
            "Audio files in the song's folder: none");
+}
+
+TEST_CASE ("effects are described once a song uses them", "[prompt]")
+{
+    auto song = commands::defaultSong();
+    song.tracks[0].duck = 0.6f;
+    song.tracks[2].reverb = 0.25f;
+    song.effects.delaySteps = 4;
+    const auto text = describeSong (song, {});
+    CHECK_THAT (text, ContainsSubstring ("Effects: reverb size 0.50, delay 4/16 with feedback 0.35, duck release 2/16"));
+    CHECK_THAT (text, ContainsSubstring ("vol 0.90, pan 0.00, duck 0.60, steps"));
+    CHECK_THAT (text, ContainsSubstring ("pan -0.30, reverb 0.25, steps"));
 }
 
 TEST_CASE ("playing, with an audio track, flags and files", "[prompt]")

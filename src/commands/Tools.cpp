@@ -78,12 +78,20 @@ const std::vector<ToolDefinition>& toolDefinitions()
               "replace: exactly these steps sound; add: also turn these on; remove: turn these off" },
             drumBarsField(),
             sectionField() } },
-        { "set_track_mix", "Change a track's volume, pan, mute or solo. Leave out what should stay the same.",
+        { "set_track_mix", "Change a track's volume, pan, mute, solo, effect sends or duck. Leave out what should stay the same.",
           { { "track_id", Type::string, true, 1, 64, {}, "" },
             { "volume", Type::number, false, 0, 1, {}, "Linear gain 0-1" },
             { "pan", Type::number, false, -1, 1, {}, "-1 hard left, 0 centre, 1 hard right" },
             { "mute", Type::boolean, false, 0, 0, {}, "" },
-            { "solo", Type::boolean, false, 0, 0, {}, "" } } },
+            { "solo", Type::boolean, false, 0, 0, {}, "" },
+            { "reverb", Type::number, false, 0, 1, {}, "Send to the song's reverb, 0 (none) to 1; 0.2-0.4 is a typical amount" },
+            { "delay", Type::number, false, 0, 1, {}, "Send to the song's tempo-synced delay, 0 to 1" },
+            { "duck", Type::number, false, 0, 1, {}, "How far each kick pushes this track down (sidechain pump), 0 to 1; 0.5-0.8 for a pumping bass or pad" } } },
+        { "set_effects", "Change the song's shared effects: the reverb's size, the delay's time and feedback, and how long a duck takes to recover.",
+          { { "reverb_size", Type::number, false, 0, 1, {}, "0 a small room, 1 a hall" },
+            { "delay_steps", Type::integer, false, 1, maxDelaySteps, {}, "Delay time in 16ths: 2 an 8th, 3 a dotted 8th, 4 a quarter" },
+            { "delay_feedback", Type::number, false, 0, maxDelayFeedback, {}, "How much of each repeat comes back, 0 to 0.9" },
+            { "duck_steps", Type::integer, false, 1, maxDuckSteps, {}, "How long a duck takes to recover, in 16ths" } } },
         { "add_track", "Add a new drum track using one of the built-in instruments, optionally with a pattern in one section.",
           { { "name", Type::string, true, 1, 40, {}, "" },
             { "instrument", Type::choice, true, 0, 0, { "kick", "snare", "hat" }, "" },
@@ -512,9 +520,25 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         if (input.contains ("pan"))    { changes.pan = input["pan"].get<float>();       add ("pan " + number (*changes.pan, 2)); }
         if (input.contains ("mute"))   { changes.mute = input["mute"].get<bool>();      add (std::string ("mute ") + (*changes.mute ? "on" : "off")); }
         if (input.contains ("solo"))   { changes.solo = input["solo"].get<bool>();      add (std::string ("solo ") + (*changes.solo ? "on" : "off")); }
+        if (input.contains ("reverb")) { changes.reverb = input["reverb"].get<float>(); add ("reverb " + number (*changes.reverb, 2)); }
+        if (input.contains ("delay"))  { changes.delay = input["delay"].get<float>();   add ("delay " + number (*changes.delay, 2)); }
+        if (input.contains ("duck"))   { changes.duck = input["duck"].get<float>();     add ("duck " + number (*changes.duck, 2)); }
         if (parts.empty())
-            return error ("Nothing to change: give volume, pan, mute or solo.");
+            return error ("Nothing to change: give volume, pan, mute, solo, reverb, delay or duck.");
         return edit (UpdateTrack { id, changes }, track->name + " " + parts);
+    }
+    if (name == "set_effects")
+    {
+        SetEffects fx;
+        std::string parts;
+        const auto add = [&parts] (const std::string& p) { parts += (parts.empty() ? "" : ", ") + p; };
+        if (input.contains ("reverb_size"))    { fx.reverbSize = input["reverb_size"].get<float>(); add ("reverb size " + number (*fx.reverbSize, 2)); }
+        if (input.contains ("delay_steps"))    { fx.delaySteps = input["delay_steps"].get<int>(); add ("delay " + std::to_string (*fx.delaySteps) + "/16"); }
+        if (input.contains ("delay_feedback")) { fx.delayFeedback = input["delay_feedback"].get<float>(); add ("feedback " + number (*fx.delayFeedback, 2)); }
+        if (input.contains ("duck_steps"))     { fx.duckSteps = input["duck_steps"].get<int>(); add ("duck release " + std::to_string (*fx.duckSteps) + "/16"); }
+        if (parts.empty())
+            return error ("Nothing to change: give reverb_size, delay_steps, delay_feedback or duck_steps.");
+        return edit (fx, "Effects: " + parts);
     }
     if (name == "search_samples")
     {
