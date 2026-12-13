@@ -9,6 +9,8 @@
 #include "app/SectionStrip.h"
 #include "app/SongOrder.h"
 #include "app/SampleBrowser.h"
+#include "app/RecreateWindow.h"
+#include "recreate/Recreate.h"
 #include "samples/SampleIndex.h"
 #include "commands/Autosave.h"
 #include "app/ClaudePanel.h"
@@ -245,6 +247,23 @@ private:
     /** Copies a file into the song's folder (subfolder audio/ or samples/) unless it's already in
         it; returns its path relative to the song, or "" with error set. */
     std::string importInto (const juce::File& file, const juce::String& subfolder, juce::String& error);
+    // Recreate (phase 14): take a song apart and build a playable one from it.
+    juce::TextButton recreateButton { "Recreate..." };
+    std::unique_ptr<RecreateWindow> recreateWindow;
+    std::optional<recreate::Analysis> songAnalysis;
+    juce::File analysisFolder;  // where songAnalysis and its slices are
+    int analysisGeneration = 0;
+    juce::String recreateStatus;
+    bool analysing = false;
+    bool stemsMissing = false;
+    double analysisStarted = 0.0;  // ms counter
+    void openRecreate();
+    void refreshRecreate();
+    void startRecreate (const juce::File& song, bool stems);
+    void finishRecreate (const SoundMatcher::Reply&);
+    /** Builds the song from the analysis and puts it in as one edit. Returns "" or why it can't
+        (for the window and for Claude). */
+    std::string buildFromAnalysis (const recreate::BuildOptions&);
     // Autosave and crash recovery (phase 11). Ticks are held while the recover question is open.
     std::unique_ptr<commands::Autosave> autosave;
     bool recoveryQuestionOpen = false;

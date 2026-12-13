@@ -29,10 +29,15 @@ public:
         comes from poll() with scan set. Returns false (with problem() set) if it can't start. */
     bool scan (const juce::StringArray& folders, const juce::File& index);
 
+    /** Starts taking a song apart into a folder (docs/phase14-recreate.md); the analysis comes
+        from poll() with recreate set. Returns false (with problem() set) if it can't start. */
+    bool recreate (const juce::File& song, const juce::File& folder, bool stems);
+
     struct Reply
     {
         bool scan = false;                               // a scan's reply (summary or error)
-        nlohmann::json summary;                          // scan: samples, skipped, missingFolders
+        bool recreate = false;                           // a song analysis (in summary) or error
+        nlohmann::json summary;                          // scan: samples, skipped, missingFolders; recreate: the analysis
         juce::File file;
         std::optional<soundmatch::MatchResult> result;  // set on success
         juce::String error;                              // otherwise, why
@@ -49,7 +54,8 @@ public:
 private:
     std::unique_ptr<claude::SidecarClient> client;
     std::map<int, juce::File> pending;
-    std::map<int, bool> scans;  // pending ids that are scans
+    enum class Op { scan, recreate };
+    std::map<int, Op> ops;  // pending ids that aren't matches
     juce::String setupProblem;
 };
 }

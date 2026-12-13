@@ -137,6 +137,9 @@ MainComponent::MainComponent()
     addAndMakeVisible (samplesButton);
     samplesButton.setTooltip ("Index your sample folders, search them, hear a sample and put it on a drum track");
     samplesButton.onClick = [this] { openSampleBrowser ({}); };
+    addAndMakeVisible (recreateButton);
+    recreateButton.setTooltip ("Take a song you own apart (tempo, key, sections, drums, bass) and build a playable song from it");
+    recreateButton.onClick = [this] { openRecreate(); };
     loadSampleIndex();
     addAndMakeVisible (learnButton);
     learnButton.setTooltip ("Bind a knob, pad or button on your controller: choose what it should do, then move or press it");
@@ -746,6 +749,8 @@ void MainComponent::refreshSongControls()
     refreshSectionStrip();
     if (sampleWindow != nullptr && sampleWindow->isVisible())
         refreshSampleBrowser();  // drum tracks added, removed or renamed
+    if (recreateWindow != nullptr && recreateWindow->isVisible())
+        refreshRecreate();  // the song may have been saved
     addSynthButton.setEnabled (projected.synthTrack() == nullptr);
     refreshNoteEditor (projected);
 
@@ -1594,6 +1599,115 @@ void MainComponent::useSample (const juce::File& file, const std::string& trackI
     edit (commands::SetDrumSample { trackId, relative }, juce::String (track->name) + ": sample " + file.getFileName());
 }
 
+// --- Recreate (phase 14) ------------------------------------------------------------------------
+
+void MainComponent::openRecreate()
+{
+    if (recreateWindow == nullptr)
+    {
+        recreateWindow = std::make_unique<RecreateWindow>();
+        auto& p = recreateWindow->panel();
+        p.onChooseSong = [this] (bool stems) {
+            chooser = std::make_unique<juce::FileChooser> ("Choose a song to take apart", juce::File::getSpecialLocation (juce::File::userMusicDirectory),
+                                                           "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, stems] (const juce::FileChooser& fc) {
+                if (const auto file = fc.getResult(); file.existsAsFile())
+                    startRecreate (file, stems);
+            });
+        };
+        p.onBuild = [this] (const recreate::BuildOptions& options) {
+            if (const auto problem = buildFromAnalysis (options); ! problem.empty())
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Can't build the song yet", juce::String::fromUTF8 (problem.c_str()));
+        };
+    }
+    refreshRecreate();
+    recreateWindow->setVisible (true);
+    recreateWindow->toFront (true);
+}
+
+void MainComponent::refreshRecreate()
+{
+    if (recreateWindow == nullptr)
+        return;
+    RecreatePanel::State s;
+    s.analysis = songAnalysis ? &*songAnalysis : nullptr;
+    s.generation = analysisGeneration;
+    s.busy = analysing;
+    s.songSaved = songFile != juce::File();
+    s.stemsInstalled = ! stemsMissing;
+    if (analysing)
+        s.status = "Taking the song apart... " + juce::String (static_cast<int> ((juce::Time::getMillisecondCounterHiRes() - analysisStarted) / 1000.0)) + " s";
+    else if (soundMatcher->problem().isNotEmpty())
+        s.status = "Can't take songs apart: " + soundMatcher->problem();
+    else
+        s.status = recreateStatus;
+    recreateWindow->panel().show (s);
+}
+
+void MainComponent::startRecreate (const juce::File& song, bool stems)
+{
+    if (analysing)
+        return;
+    // One folder per file version, so the same song isn't analysed twice.
+    const auto key = song.getFullPathName() + "|" + juce::String (song.getSize()) + "|" + juce::String (song.getLastModificationTime().toMilliseconds());
+    const auto name = juce::File::createLegalFileName (song.getFileNameWithoutExtension()).replaceCharacter (' ', '-').toLowerCase().substring (0, 40);
+    analysisFolder = settings->getFile().getParentDirectory().getChildFile ("analyses")
+                         .getChildFile (name + "-" + juce::String::toHexString (key.hashCode64()).substring (0, 8));
+    analysing = soundMatcher->recreate (song, analysisFolder, stems);
+    analysisStarted = juce::Time::getMillisecondCounterHiRes();
+    recreateStatus = analysing ? juce::String() : "Can't take songs apart: " + soundMatcher->problem();
+    refreshRecreate();
+}
+
+void MainComponent::finishRecreate (const SoundMatcher::Reply& reply)
+{
+    analysing = false;
+    if (reply.error.isNotEmpty())
+        recreateStatus = "Couldn't take " + reply.file.getFileName() + " apart: " + reply.error;
+    else
+    {
+        auto parsed = recreate::parseAnalysis (reply.summary);
+        if (! parsed.analysis)
+            recreateStatus = juce::String::fromUTF8 (parsed.error.c_str());
+        else
+        {
+            songAnalysis = std::move (parsed.analysis);
+            ++analysisGeneration;
+            stemsMissing = std::any_of (songAnalysis->notes.begin(), songAnalysis->notes.end(),
+                                        [] (const std::string& n) { return n.find ("Demucs isn't installed") != std::string::npos; });
+            recreateStatus = "Took " + reply.file.getFileName() + " apart in " + juce::String (static_cast<int> ((juce::Time::getMillisecondCounterHiRes() - analysisStarted) / 1000.0)) + " s";
+        }
+    }
+    refreshRecreate();
+}
+
+std::string MainComponent::buildFromAnalysis (const recreate::BuildOptions& chosen)
+{
+    if (! songAnalysis)
+        return "No song has been taken apart yet: the musician chooses one in Recreate...";
+    auto options = chosen;
+    const auto slices = recreate::slicesUsed (*songAnalysis, options);
+    if (! slices.empty())
+    {
+        if (songFile == juce::File())
+            return "The audio tracks are copied next to the song file, so the song has to be saved first (Save As), or build without audio.";
+        // Copy the slices into the song's folder: recreate/<analysis folder name>/.
+        options.audioFolder = "recreate/" + analysisFolder.getFileName().toStdString();
+        const auto target = songFolder().getChildFile (juce::String::fromUTF8 (options.audioFolder.c_str()));
+        target.createDirectory();
+        for (const auto& slice : slices)
+        {
+            const auto from = analysisFolder.getChildFile (juce::String::fromUTF8 (slice.c_str()));
+            const auto to = target.getChildFile (from.getFileName());
+            if (! to.existsAsFile() && ! from.copyFileTo (to))
+                return "Couldn't copy " + from.getFullPathName().toStdString() + " into the song's folder.";
+        }
+    }
+    const auto built = recreate::buildSong (*songAnalysis, options, store.projected());
+    edit (commands::ReplaceSong { built }, "Recreate " + juce::String::fromUTF8 (songAnalysis->source.c_str()));
+    return {};
+}
+
 std::string MainComponent::answerQuery (const std::string& name, const nlohmann::json& input)
 {
     if (name != "search_samples")
@@ -1868,6 +1982,8 @@ void MainComponent::timerCallback()
             }
             refreshSampleBrowser();
         }
+        else if (reply.recreate)
+            finishRecreate (reply);
         else
             showMatches (reply);
     }
@@ -1880,6 +1996,8 @@ void MainComponent::timerCallback()
     if (--refreshCountdown <= 0)
     {
         refreshCountdown = 30;  // about once a second: devices plugged in or out
+        if (analysing)
+            refreshRecreate();  // the elapsed time
         controllerHub.refresh();
     }
     syncSong();
@@ -2129,6 +2247,8 @@ void MainComponent::resized()
     learnButton.setBounds (bottomRow.removeFromLeft (160).reduced (0, 4));
     bottomRow.removeFromLeft (8);
     samplesButton.setBounds (bottomRow.removeFromLeft (120).reduced (0, 4));
+    bottomRow.removeFromLeft (8);
+    recreateButton.setBounds (bottomRow.removeFromLeft (120).reduced (0, 4));
     trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
     for (std::size_t i = 0; i < trackRows.size(); ++i)
         trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);
