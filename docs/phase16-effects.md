@@ -49,3 +49,16 @@ Per track: the voice → the track's volume and pan → the duck → the main mi
 2. The engine: reverb, delay, duck and the master filter.
 3. The app: FX menu, Effects window, Filter knob, the controller action.
 4. The manual script, docs and version line.
+
+## As built
+
+All four steps, as designed, with these differences:
+
+- **Track effects are a menu, not sliders.** Right-click any track's name (drum, audio or synth): **Reverb send**, **Delay send** and **Duck on kick**, each at Off, 10, 25, 50, 75 or 100%. Each choice is one undo and quick to reach on stage. A value Claude set between those shows as a ticked, greyed "(set by Claude)" line. A track using any effect shows its name in blue, and its tooltip lists them.
+- **The duck's attack is 2 ms**, not instant: a duck that drops in one sample clicks. So the deepest point is 2 ms after the kick, which the tests check.
+- **The effects' tail:** after the last send is turned off, the reverb and delay keep running until their tails are under -80 dB (at least 8 seconds, at most 60), then stop using any CPU.
+- **The Filter knob's middle is wide:** within 2% of centre, a controller knob opens the filter fully, so a knob that doesn't sit exactly at 64 doesn't leave a faint filter on.
+- **Undo names a drag by where it ended.** Before, a drag of any slider (tempo, a level) was named in the undo history by its first value; now by its last. This applies to every slider, not just the effects.
+- **The example song** uses effects: a little reverb on the snare, delay and reverb on the synth riff, and the bass ducking on the kick. It's now saved as version 5.
+- Checked in the app in a virtual display: the track menu, the Effects window (a drag is one undo) and the Filter knob. Not heard: there's no audio device in the build machine, so the manual script is the listening test.
+

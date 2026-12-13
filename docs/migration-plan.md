@@ -131,6 +131,13 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - The analysis sidecar finds the tempo and bar 1, key and chords, sections (grouped and named), and per part a drum pattern and bass line (a riff with optional Demucs stems); the Recreate window builds a playable song from it as one undo, optionally with the original's slices or stems as audio tracks; Claude reads the analysis and builds from it.
 - Tests: synthesized songs analysed end to end at several tempos (Python), reading analyses and building songs, the command, scripted Claude conversations; manual script with real songs.
 
+**Phase 15: find sounds online** — deferred. It needs a Freesound API key of your own, and freesound.org can't be reached from the build machine, so it couldn't be built and tested properly without you. It's next in line once you have a key (free, at freesound.org/apiv2/apply); everything else works without it.
+
+**Phase 16: effects** — built; design `docs/phase16-effects.md`; manual script `docs/tests/phase16-effects.md` to run on Windows.
+- Reverb and delay sends and a duck on the kick for every track (right-click a track's name), the song's effect settings (Effects... window), a master Filter knob on screen and on a controller knob; Claude sets all of them. Effects run only when used; PANIC clears their tails.
+- Tests: the model and file format, engine renders (echo timing to the sample, reverb tail, duck depth and recovery, filter, PANIC, bit-identical output with no sends) and the real-time harness, controller actions; manual script by ear.
+- Phase 16b, more than one synth track, comes later.
+
 **Phases 13–20** — planned in `docs/roadmap.md`: samples and drum kits, taking a song apart to recreate it, finding sounds online, a fuller sound (more synths, effects, sidechain), the stage (setlist, cue output, recording), clips per track, Claude on stage in a safe show mode, and getting ready for real use.
 
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.

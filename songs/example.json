@@ -1,6 +1,6 @@
 {
   "format": "livedaw-song",
-  "version": 3,
+  "version": 5,
   "title": "Example: intro, verse, chorus",
   "bpm": 124,
   "metronome": false,
@@ -43,6 +43,7 @@
       "pan": 0.1,
       "mute": false,
       "solo": false,
+      "reverb": 0.25,
       "parts": {
         "verse": {
           "steps": [5, 13]
@@ -97,6 +98,7 @@
       "pan": 0,
       "mute": false,
       "solo": false,
+      "duck": 0.6,
       "parts": {
         "verse": {
           "clips": [
@@ -118,6 +120,8 @@
       "pan": 0,
       "mute": false,
       "solo": false,
+      "reverb": 0.2,
+      "delay": 0.3,
       "parts": {
         "intro": {
           "bars": 2,

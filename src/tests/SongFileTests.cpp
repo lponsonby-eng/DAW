@@ -74,6 +74,8 @@ TEST_CASE ("the example song has an intro, verse and chorus, and round-trips byt
     CHECK (song.tracks[1].parts[2].bars == 2);         // the chorus snare has a fill in its second bar
     CHECK (song.tracks[4].parts[0].clips.empty());     // no bass in the intro
     CHECK (song.tracks[5].parts[0].notes.size() == 12);  // the synth riff plays in the intro
+    CHECK (song.tracks[5].delay == 0.3f);              // effects (phase 16): delay on the riff,
+    CHECK (song.tracks[4].duck == 0.6f);               // the bass pumping on the kick
     CHECK (songToJson (song) == text);
 }
 
