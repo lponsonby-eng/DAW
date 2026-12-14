@@ -2952,7 +2952,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 17c: clock and macros",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 18: session grid",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     g.setColour (panel);

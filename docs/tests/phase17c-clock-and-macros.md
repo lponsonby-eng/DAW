@@ -22,7 +22,7 @@ Expect **All tests passed**.
 
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
-| 1 | Start `Live DAW.exe`, open `songs/example.json`. | The version line says "phase 17c: clock and macros". Under the tracks: a row of song buttons ending in **Samples...** and **Recreate...**, then the performance row: **Filter**, **Repeat 1/8**, **Throw**, **Clock: off**. | |
+| 1 | Start `Live DAW.exe`, open `songs/example.json`. | Under the tracks: a row of song buttons ending in **Samples...** and **Recreate...**, then the performance row: **Filter**, **Repeat 1/8**, **Throw**, **Clock: off**. | |
 | 2 | Launch **Chorus**, press **Play**, then hold **Repeat 1/8** for two beats and let go. | On the next 1/8 line the last 1/8 note stutters in time; no clicks. The button is orange while held. When you let go, the song is back exactly where it would have been (it kept going underneath). | |
 | 3 | Right-click **Repeat** and choose **1/16**, then **1/32**; hold it each time. | Faster stutters; the button reads "Repeat 1/16", "Repeat 1/32". Back to **1/8** after. | |
 | 4 | Hold **Throw** for one beat on a snare, then let go. | The mix echoes in time with the song's delay and dies away by itself, even on tracks with no delay send. | |

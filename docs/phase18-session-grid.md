@@ -46,3 +46,9 @@ Until now a song plays one section at a time: every track plays its part of that
 2. The engine playing each track's cell.
 3. The session grid window.
 4. The manual script, docs and version line.
+
+## As built
+
+- As designed. The grid is `src/app/SessionGrid`; the engine takes cell requests through a queue next to section launches, moves every track's cell on at each bar line (in the transport and in the synth lookahead alike), and publishes each column's state, while stopped too.
+- Audio clips follow their cell (a stopped track fades its clip out), but the automated tests cover drums and synth notes only; clips are checked by the manual script.
+- Launch messages in the monitor say when the launch lands: at the next bar, when its section starts over, or from Play.

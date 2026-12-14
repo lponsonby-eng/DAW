@@ -154,6 +154,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - A performance row: Filter, Repeat (held beat repeat, 1/4 to 1/32), Throw (held echo throw), Clock (MIDI clock out with Start and Stop, delayed by the output latency). Repeat and Throw are also held controller actions, acting on the MIDI thread. PANIC ends both. The song buttons were re-laid out so Samples... and Recreate... are on screen again.
 - Tests: clock timing exact to the sample (playing, stopped, after a count-in), the sender's order and timing, beat repeat (on the grid, the exact slice, the song unchanged after, no jumps at seams), echo throw, PANIC, held actions in the router, the real-time harness.
 
+**Phase 18: the session grid** — built; design `docs/phase18-session-grid.md`; manual script `docs/tests/phase18-session-grid.md` to run on Windows.
+- Grid... opens tracks across, sections down: each track can be launched into any section's part, stopped, or put back on the song, while the others carry on. A section launch, Stop or PANIC puts every track back on the song.
+- Tests: the cells' rules (when launches land, looping at the cell's own section length, resets, removed sections), the engine (pinned synth notes on the exact sample at several buffer sizes, drums from another section, stop and back to the song, Stop resetting), the real-time harness.
+
 **Phases 13–20** — planned in `docs/roadmap.md`: samples and drum kits, taking a song apart to recreate it, finding sounds online, a fuller sound (more synths, effects, sidechain), the stage (setlist, cue output, recording), clips per track, Claude on stage in a safe show mode, and getting ready for real use.
 
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.
