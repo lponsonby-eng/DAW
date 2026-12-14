@@ -52,3 +52,23 @@ The build is the same either way. Until you choose, the installer's licence page
 2. The setup window.
 3. The installer and its CI job.
 4. The profiling pass, the manual script, docs and version line.
+
+## As built
+
+- As designed. The session log is `src/logs/SessionLog`; the crash hook is `src/app/CrashHandler` (JUCE's crash handler, which on Windows also gets the exception for the minidump); Setup is `src/app/SetupWindow`; the installer is `installer/LiveDAW.iss`.
+- The log takes every line the MIDI monitor shows (so launches, learning and controller actions), edits by name (a knob drag is one line, not one per move), Claude's changes, Playing and Stopped, and PANIC.
+- A deliberate crash key (Ctrl+Alt+Shift+F12) works only with `testCrashKey` set in the settings file, so it can't be hit by accident on stage.
+- The profiling benchmark is `src/tests/ProfileTests.cpp`, hidden behind the `[.profile]` tag; it doesn't run in CI, where the shared machines make timings meaningless.
+
+### Profiling results (Linux container, 4 cores, 2026-12-14)
+
+The engine alone, no plugin and no audio files loaded; 30 s of playing each:
+
+| Song | Block | Mean | 99th percentile | Budget |
+| --- | --- | --- | --- | --- |
+| `example.json` (7 tracks, 3 sections, song order) | 64 samples | 9–15 µs (about 1%) | 27–50 µs | 1,333 µs |
+| `example.json` | 128 samples | 21–29 µs (about 1%) | 52–80 µs | 2,667 µs |
+| every track sending to reverb and delay, ducking | 64 samples | 9–14 µs (about 1%) | 22–42 µs | 1,333 µs |
+| same | 32 samples | 7–8 µs (about 1%) | 18–36 µs | 667 µs |
+
+The worst single blocks varied from 100 µs to 3 ms between runs, and landed at different places each time (not on bar lines or section changes). Measured on the thread's own CPU time they stayed under 0.5 ms, so the rest was this shared machine pausing the thread, not engine work. No change to the engine was needed. The real test is manual step 14: the plugin host (Surge) costs far more than the engine, and only the Windows machine with ASIO at 64 samples can show it.

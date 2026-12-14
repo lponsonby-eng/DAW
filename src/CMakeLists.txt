@@ -216,6 +216,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/ClaudeSessionTests.cpp
         tests/ShowModeTests.cpp
         tests/SessionLogTests.cpp
+        tests/ProfileTests.cpp
         tests/ClapRendererTests.cpp
         tests/PresetsTests.cpp
         tests/PromptTests.cpp

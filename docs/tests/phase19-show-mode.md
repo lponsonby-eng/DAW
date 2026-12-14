@@ -28,7 +28,7 @@ The scripted replies come in order, whatever you type, so do the steps in order.
 
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
-| 1 | Start the app and open `songs/example.json`. | The version line says "phase 19: show mode". The Claude panel has a **Show mode** tick box next to **New conversation**. | |
+| 1 | Start the app and open `songs/example.json`. | The Claude panel has a **Show mode** tick box next to **New conversation**. | |
 | 2 | Tick **Show mode**. | The panel's status adds "Show mode: Claude only prepares new sections." The MIDI monitor says "Show mode on". | |
 | 3 | Press **Play**. Type `make a breakdown from the chorus, and speed it up`, press **Enter**. | A red line: **set_tempo** refused, "Show mode is on...". Then green lines: Breakdown made from Chorus, kick and snare patterns emptied in it. The tempo stays 124. The music doesn't change at all. | |
 | 4 | Look at the section strip. | A 4th section, **Breakdown**, darker with a dashed purple outline and a "Claude" tag. | |

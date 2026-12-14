@@ -162,6 +162,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - A Show mode switch in the Claude panel. With it on, the app refuses any tool call the audience could hear, and undo; Claude prepares variations as new sections, greyed in the strip until launched. Voice requests are left for later.
 - Tests: every command allowed or refused, sections Claude made and launched, the session turning a refusal into an error for Claude, the song state telling Claude.
 
+**Phase 20: ready for real use** — built; design `docs/phase20-ready-for-real-use.md`; manual script `docs/tests/phase20-ready-for-real-use.md` to run on Windows. The JUCE licence is the owner's decision (in the design doc).
+- A Windows installer (Inno Setup) built by CI as the live-daw-setup artifact; first-run Setup (audio, controllers and PANIC, sample folders, Python and a plugin); a session log and crash reports with a stack and the last 200 log lines (and a minidump on Windows), offered at the next start; a 64-sample profiling benchmark.
+- Tests: the session log (timed lines, cap, previous session), crash report text, finding new reports. The installer is built on every Windows CI run.
+
 **Phases 13–20** — planned in `docs/roadmap.md`: samples and drum kits, taking a song apart to recreate it, finding sounds online, a fuller sound (more synths, effects, sidechain), the stage (setlist, cue output, recording), clips per track, Claude on stage in a safe show mode, and getting ready for real use.
 
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.

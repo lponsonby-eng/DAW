@@ -28,7 +28,7 @@ Two halves, kept apart on purpose. **The workshop** is where songs get made: you
 
 **19. Claude on stage, safely.** A **show mode** switch. In show mode Claude can't touch the playing song: it prepares variations as new sections ("an 8-bar breakdown from the chorus with the drums out") that appear in the strip greyed until you launch them, and answers questions. Rehearsal mode stays as now. Optional push-to-talk voice requests, transcribed on the machine. *Show mode built 2026-12-14 (`docs/phase19-show-mode.md`); voice left for later.*
 
-**20. Ready for real use.** An installer, a first-run setup (audio device, controllers, sample folders, plugin scan), crash logs written somewhere you can send, a profiling pass at 64 samples, and the JUCE licence decision.
+**20. Ready for real use.** An installer, a first-run setup (audio device, controllers, sample folders, plugin scan), crash logs written somewhere you can send, a profiling pass at 64 samples, and the JUCE licence decision. *Built 2026-12-14 (`docs/phase20-ready-for-real-use.md`); the licence is yours to decide.*
 
 ## How the work goes
 
