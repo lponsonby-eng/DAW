@@ -36,6 +36,7 @@ add_library(livedaw_core STATIC
     plugins/TestSynth.cpp
     plugins/ipc/SharedMemory.cpp
     samples/SampleIndex.cpp
+    samples/OnlineSounds.cpp
     recreate/Recreate.cpp
     record/ShowRecorder.cpp
     setlist/Setlist.cpp
@@ -106,6 +107,7 @@ if(LIVEDAW_BUILD_APP)
         app/EffectsWindow.cpp
         app/SetlistWindow.cpp
         app/SampleBrowser.cpp
+        app/OnlineBrowser.cpp
         app/RecreateWindow.cpp
         app/MainComponent.cpp
         app/NoteEditor.cpp
@@ -206,6 +208,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SectionTests.cpp
         tests/SampleTests.cpp
         tests/SampleIndexTests.cpp
+        tests/OnlineSoundsTests.cpp
         tests/RecreateTests.cpp
         tests/EffectsModelTests.cpp
         tests/RecordingEngineTests.cpp

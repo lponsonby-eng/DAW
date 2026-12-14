@@ -149,6 +149,8 @@ private:
     std::string undoLatest() override;
     std::string answerQuery (const std::string& name, const nlohmann::json& input) override;
     std::string prepareInput (const std::string& name, nlohmann::json& input) override;
+    bool startLater (int ticket, const std::string& name, const nlohmann::json& input) override;
+    void cancelLater (int ticket) override;
     std::vector<std::string> audioFilesInSongFolder() const;
 
     std::unique_ptr<juce::PropertiesFile> settings;
@@ -339,6 +341,25 @@ private:
     void pollPreview();
     void useSample (const juce::File& file, const std::string& trackId);
     void chooseSampleFile (const std::string& trackId);
+
+    // Freesound (phase 15): searches and downloads run on the analysis sidecar.
+    struct OnlineJob
+    {
+        bool claude = false;   // Claude's tool call (ticket), or the Online tab's
+        bool use = false;      // a download, or a search
+        int ticket = 0;
+        nlohmann::json input;  // use: the tool's input (track_id, bar...)
+    };
+    std::map<int, OnlineJob> onlineJobs;  // by sidecar request id
+    nlohmann::json onlineResults = nlohmann::json::array();
+    int onlineGeneration = 0;
+    juce::String onlineStatus;
+    juce::String freesoundKey() const;
+    juce::File freesoundCache() const;
+    /** Starts a search or download; 0 (with onlineStatus set) if it can't. */
+    int startOnline (const std::string& op, nlohmann::json body);
+    void finishOnline (const SoundMatcher::Reply&);
+    void refreshOnline();
     /** Copies a file into the song's folder (subfolder audio/ or samples/) unless it's already in
         it; returns its path relative to the song, or "" with error set. */
     std::string importInto (const juce::File& file, const juce::String& subfolder, juce::String& error);

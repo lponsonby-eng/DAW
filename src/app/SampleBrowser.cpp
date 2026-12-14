@@ -195,7 +195,11 @@ SampleBrowserWindow::SampleBrowserWindow()
     : juce::DocumentWindow ("Samples", juce::Colour (0xff1c1f26), juce::DocumentWindow::closeButton)
 {
     setUsingNativeTitleBar (true);
-    setContentNonOwned (&sampleBrowser, false);
+    const juce::Colour background (0xff1c1f26);
+    tabs.addTab ("Library", background, &sampleBrowser, false);
+    tabs.addTab ("Online (Freesound)", background, &onlineBrowser, false);
+    tabs.setSize (860, 600);
+    setContentNonOwned (&tabs, true);
     setResizable (true, false);
     setResizeLimits (600, 360, 2400, 1600);
     centreWithSize (860, 600);

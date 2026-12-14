@@ -24,6 +24,8 @@ public:
     void tick();
     /** PANIC: stop any request in progress, so nothing Claude was doing lands afterwards. */
     void panic();
+    /** A tool the app finished later (a Freesound search or download): see ClaudeSession::finishLater. */
+    void finishLater (int ticket, commands::ToolOutcome outcome) { session->finishLater (ticket, std::move (outcome)); }
     /** Whether the text box has the keyboard (so Space types instead of playing). */
     bool isTyping() const;
     /** Show mode (docs/phase19-show-mode.md): the switch's state, and a call when it's flipped. */

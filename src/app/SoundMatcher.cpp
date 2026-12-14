@@ -73,6 +73,16 @@ bool SoundMatcher::recreate (const juce::File& song, const juce::File& folder, b
     return true;
 }
 
+int SoundMatcher::freesound (const nlohmann::json& body)
+{
+    if (setupProblem.isNotEmpty())
+        return 0;
+    const auto id = client->send (body);
+    pending[id] = juce::File();
+    ops[id] = Op::freesound;
+    return id;
+}
+
 bool SoundMatcher::poll (Reply& reply)
 {
     claude::SidecarEvent e;
@@ -85,11 +95,14 @@ bool SoundMatcher::poll (Reply& reply)
             continue;
         reply = {};
         reply.file = it->second;
+        reply.id = e.id;
+        reply.errorKind = e.errorKind;
         pending.erase (it);
         if (const auto op = ops.find (e.id); op != ops.end())
         {
             reply.scan = op->second == Op::scan;
             reply.recreate = op->second == Op::recreate;
+            reply.freesound = op->second == Op::freesound;
             ops.erase (op);
             if (e.kind == claude::SidecarEvent::Kind::error)
                 reply.error = juce::String::fromUTF8 (e.text.c_str());

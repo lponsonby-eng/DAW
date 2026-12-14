@@ -33,8 +33,15 @@ public:
         from poll() with recreate set. Returns false (with problem() set) if it can't start. */
     bool recreate (const juce::File& song, const juce::File& folder, bool stems);
 
+    /** Starts a Freesound op ("freesound-search" or "freesound-use", docs/phase15-find-sounds-online.md);
+        the reply comes from poll() with freesound set and this id. 0 if the sidecar can't start. */
+    int freesound (const nlohmann::json& body);
+
     struct Reply
     {
+        int id = 0;
+        bool freesound = false;                          // a Freesound reply (summary) or error (errorKind)
+        std::string errorKind;
         bool scan = false;                               // a scan's reply (summary or error)
         bool recreate = false;                           // a song analysis (in summary) or error
         nlohmann::json summary;                          // scan: samples, skipped, missingFolders; recreate: the analysis
@@ -54,7 +61,7 @@ public:
 private:
     std::unique_ptr<claude::SidecarClient> client;
     std::map<int, juce::File> pending;
-    enum class Op { scan, recreate };
+    enum class Op { scan, recreate, freesound };
     std::map<int, Op> ops;  // pending ids that aren't matches
     juce::String setupProblem;
 };

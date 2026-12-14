@@ -2,6 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "app/OnlineBrowser.h"
 #include "samples/SampleIndex.h"
 
 #include <functional>
@@ -58,15 +59,19 @@ private:
     juce::TextButton useButton { "Use on track" };
 };
 
-/** A window holding the browser. Closing it only hides it. */
+/** A window holding the browser (Library tab) and Freesound (Online tab). Closing it only hides it. */
 class SampleBrowserWindow final : public juce::DocumentWindow
 {
 public:
     SampleBrowserWindow();
     SampleBrowser& browser() noexcept { return sampleBrowser; }
+    OnlineBrowser& online() noexcept { return onlineBrowser; }
+    void showOnline() { tabs.setCurrentTabIndex (1); }
     void closeButtonPressed() override { setVisible (false); }
 
 private:
     SampleBrowser sampleBrowser;
+    OnlineBrowser onlineBrowser;
+    juce::TabbedComponent tabs { juce::TabbedButtonBar::TabsAtTop };
 };
 }

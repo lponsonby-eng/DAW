@@ -10,6 +10,7 @@
 #include "common/BuildInfo.h"
 #include "app/CrashHandler.h"
 #include "app/FindPython.h"
+#include "samples/OnlineSounds.h"
 
 namespace livedaw
 {
@@ -2469,6 +2470,34 @@ void MainComponent::openSampleBrowser (const std::string& trackId)
         b.onScan = [this] { scanSamples(); };
         b.onPreview = [this] (const samples::Sample& s) { previewSample (juce::File (juce::String::fromUTF8 (s.path.c_str()))); };
         b.onUse = [this] (const samples::Sample& s, const std::string& track) { useSample (juce::File (juce::String::fromUTF8 (s.path.c_str())), track); };
+        auto& o = sampleWindow->online();
+        o.onSaveKey = [this] (const juce::String& key) {
+            settings->setValue ("freesoundKey", key);
+            settings->saveIfNeeded();
+            onlineStatus = key.isEmpty() ? juce::String ("Key removed.") : juce::String ("Key saved. Try a search.");
+            refreshOnline();
+        };
+        o.onSearch = [this] (const juce::String& query, bool nonCommercial) {
+            if (startOnline ("freesound-search", { { "query", query.toStdString() }, { "count", 12 }, { "nonCommercial", nonCommercial } }) != 0)
+                onlineStatus = "Searching Freesound and checking each preview...";
+            refreshOnline();
+        };
+        o.onPreview = [this] (const juce::File& f) { previewSample (f); };
+        o.onUse = [this] (const nlohmann::json& sound, const std::string& track) {
+            if (songFile == juce::File())
+            {
+                useSample ({}, track);  // explains: save first
+                return;
+            }
+            const auto id = startOnline ("freesound-use", { { "id", sound.value ("id", 0) } });
+            if (id != 0)
+            {
+                onlineJobs[id].use = true;
+                onlineJobs[id].input = { { "track_id", track } };
+                onlineStatus = "Downloading " + juce::String::fromUTF8 (sound.value ("name", std::string()).c_str()) + "...";
+            }
+            refreshOnline();
+        };
     }
     refreshSampleBrowser();
     sampleWindow->setVisible (true);
@@ -2491,6 +2520,7 @@ void MainComponent::refreshSampleBrowser()
             s.drumTracks.emplace_back (t.id, t.name);
     s.selectedTrack = browseForTrack;
     sampleWindow->browser().show (s);
+    refreshOnline();
 }
 
 void MainComponent::scanSamples()
@@ -2705,8 +2735,25 @@ std::string MainComponent::answerQuery (const std::string& name, const nlohmann:
     return samples::resultsForClaude (samples::search (*sampleIndex, q)).dump();
 }
 
+static std::string onlineKeyProblem (const juce::String& key, const SoundMatcher& matcher)
+{
+    if (key.isEmpty())
+        return "There's no Freesound key yet: ask the musician to add one in Samples... > Online (free, from freesound.org/apiv2/apply).";
+    if (matcher.problem().isNotEmpty())
+        return "The analysis sidecar can't run, so Freesound can't be searched: " + matcher.problem().toStdString();
+    return {};
+}
+
 std::string MainComponent::prepareInput (const std::string& name, nlohmann::json& input)
 {
+    if (name == "search_online_sounds" || name == "use_online_sound")
+    {
+        if (auto problem = onlineKeyProblem (freesoundKey(), *soundMatcher); ! problem.empty())
+            return problem;
+        if (name == "use_online_sound" && songFile == juce::File())
+            return "The song hasn't been saved yet, and the sound goes in the song's folder: ask the musician to save it first.";
+        return {};
+    }
     // set_drum_sample takes a path from search_samples: copy that sample into the song's folder
     // and give the song's path for it. Only samples in the index are taken, so Claude can't
     // reach other files on the machine.
@@ -2734,6 +2781,146 @@ std::string MainComponent::prepareInput (const std::string& name, nlohmann::json
         return error.toStdString();
     input["file"] = relative;
     return {};
+}
+
+// --- Freesound (phase 15) -----------------------------------------------------------------------
+
+juce::String MainComponent::freesoundKey() const { return settings->getValue ("freesoundKey").trim(); }
+
+juce::File MainComponent::freesoundCache() const
+{
+    return juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("LiveDAW-freesound");
+}
+
+int MainComponent::startOnline (const std::string& op, nlohmann::json body)
+{
+    if (freesoundKey().isEmpty())
+    {
+        onlineStatus = "Add your Freesound key first.";
+        return 0;
+    }
+    if (soundMatcher->problem().isNotEmpty())
+    {
+        onlineStatus = "Can't reach Freesound: " + soundMatcher->problem();
+        return 0;
+    }
+    const auto song = store.projected();
+    body["op"] = op;
+    body["key"] = freesoundKey().toStdString();
+    body["cache"] = freesoundCache().getFullPathName().toStdString();
+    body["bpm"] = song.bpm;
+    if (songAnalysis && ! songAnalysis->key.empty() && ! body.contains ("songKey"))
+        body["songKey"] = songAnalysis->key;
+    if (songFile != juce::File())
+        body["songFolder"] = songFolder().getFullPathName().toStdString();
+    const auto id = soundMatcher->freesound (body);
+    if (id == 0)
+        onlineStatus = "Can't reach Freesound: " + soundMatcher->problem();
+    else
+        onlineJobs[id] = {};
+    return id;
+}
+
+bool MainComponent::startLater (int ticket, const std::string& name, const nlohmann::json& input)
+{
+    nlohmann::json body;
+    if (name == "search_online_sounds")
+    {
+        body = { { "query", input.value ("query", std::string()) }, { "count", input.value ("count", 8) },
+                 { "nonCommercial", input.value ("non_commercial", false) } };
+        if (input.contains ("key"))
+            body["songKey"] = input["key"];
+    }
+    else if (name == "use_online_sound")
+        body = { { "id", input.value ("sound_id", 0) } };
+    else
+        return false;
+    const auto id = startOnline (name == "use_online_sound" ? "freesound-use" : "freesound-search", body);
+    if (id == 0)
+        return false;
+    onlineJobs[id] = { true, name == "use_online_sound", ticket, input };
+    refreshOnline();
+    return true;
+}
+
+void MainComponent::cancelLater (int ticket)
+{
+    // The sidecar finishes the job; its reply is then dropped. A sound already downloaded stays
+    // in the song's folder, unused.
+    std::erase_if (onlineJobs, [ticket] (const auto& j) { return j.second.claude && j.second.ticket == ticket; });
+    refreshOnline();
+}
+
+void MainComponent::finishOnline (const SoundMatcher::Reply& reply)
+{
+    const auto it = onlineJobs.find (reply.id);
+    if (it == onlineJobs.end())
+        return;  // stopped
+    const auto job = it->second;
+    onlineJobs.erase (it);
+    const bool failed = reply.error.isNotEmpty();
+    const auto problem = samples::errorText (reply.errorKind, reply.error.toStdString());
+
+    if (job.claude)
+    {
+        commands::ToolOutcome outcome;
+        if (failed)
+            outcome = { commands::ToolOutcome::Kind::error, {}, {}, problem };
+        else if (! job.use)
+        {
+            outcome.kind = commands::ToolOutcome::Kind::query;
+            outcome.message = samples::resultsForClaude (reply.summary).dump();
+            outcome.label = samples::resultsLine (reply.summary);
+            onlineResults = reply.summary.value ("results", nlohmann::json::array());  // the Online tab shows them too
+            ++onlineGeneration;
+        }
+        else
+            outcome = samples::planUse (job.input, reply.summary, store.projected(), editedSection());
+        claudePanel->finishLater (job.ticket, std::move (outcome));
+    }
+    else if (failed)
+        onlineStatus = juce::String::fromUTF8 (problem.c_str());
+    else if (! job.use)
+    {
+        onlineResults = reply.summary.value ("results", nlohmann::json::array());
+        ++onlineGeneration;
+        onlineStatus = juce::String::fromUTF8 (samples::resultsLine (reply.summary).c_str())
+                     + (onlineResults.empty() ? juce::String() : juce::String ("  Click one to hear it."));
+    }
+    else
+    {
+        auto plan = samples::planUse (job.input, reply.summary, store.projected(), editedSection());
+        if (plan.kind != commands::ToolOutcome::Kind::edit)
+            onlineStatus = juce::String::fromUTF8 (plan.message.c_str());
+        else
+        {
+            applyEdit (plan.commands, plan.label);
+            onlineStatus = "Added: " + juce::String::fromUTF8 (plan.label.c_str());
+        }
+    }
+    refreshOnline();
+}
+
+void MainComponent::refreshOnline()
+{
+    if (sampleWindow == nullptr)
+        return;
+    OnlineBrowser::State s;
+    s.hasKey = freesoundKey().isNotEmpty();
+    s.busy = std::any_of (onlineJobs.begin(), onlineJobs.end(), [] (const auto& j) { return ! j.second.claude; });
+    s.status = onlineStatus.isNotEmpty() ? onlineStatus
+             : s.hasKey ? juce::String ("Only CC0 and CC BY sounds are listed, so they're fine on stage.")
+                        : juce::String ("Get a free key: sign up at freesound.org, then apply at freesound.org/apiv2/apply.");
+    s.results = onlineResults;
+    s.resultsGeneration = onlineGeneration;
+    const auto song = store.projected();
+    for (const auto& t : song.tracks)
+        if (t.type == commands::TrackType::drum || t.type == commands::TrackType::audio)
+            s.tracks.emplace_back (t.id, t.name);
+    s.selectedTrack = browseForTrack;
+    for (const auto& c : song.credits)
+        s.credits.add (juce::String::fromUTF8 ((c.title + " by " + c.author + " (" + c.licence + ")  " + c.url + "  ->  " + c.file).c_str()));
+    sampleWindow->online().show (s);
 }
 
 void MainComponent::chooseSampleFile (const std::string& trackId)
@@ -3002,6 +3189,8 @@ void MainComponent::timerCallback()
         }
         else if (reply.recreate)
             finishRecreate (reply);
+        else if (reply.freesound)
+            finishOnline (reply);
         else
             showMatches (reply);
     }
