@@ -55,6 +55,27 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
         effectsReady = false;  // no memory for them: the song plays dry
     }
     masterFilter.prepare (sampleRate);
+    try
+    {
+        const auto historySize = static_cast<std::size_t> (std::ceil (2.0 * sampleRate)) + 1;
+        if (historyLeft.size() != historySize)
+        {
+            historyLeft.assign (historySize, 0.0f);
+            historyRight.assign (historySize, 0.0f);
+        }
+    }
+    catch (...)
+    {
+        historyLeft.clear();  // no memory: beat repeat does nothing
+        historyRight.clear();
+    }
+    historyPos = 0;
+    repeatEngaged = false;
+    repeatMix = 0.0f;
+    lastRepeatGrid = -1;
+    throwGain = 0.0f;
+    lastClockPulse = -1;
+    freeClockPhase = 0.0;
     effectsTail = 0;
     duckAge = -1;
     duckEnv = 0.0f;
@@ -75,6 +96,29 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     const auto started = std::chrono::steady_clock::now();
 
     stopAtEndNow = stopAtEnd.load (std::memory_order_relaxed);
+    clockOnNow = clockOn.load (std::memory_order_relaxed);
+    {
+        // When this block's first sample is heard, smoothed: callbacks wobble by a millisecond or
+        // two, the audio clock doesn't. Follow the wall clock slowly; jump only after a gap.
+        const auto wall = std::chrono::duration_cast<std::chrono::nanoseconds> (started.time_since_epoch()).count();
+        const auto predicted = clockAnchorNanos + static_cast<std::int64_t> (static_cast<double> (sampleClock - clockAnchorSample) * 1.0e9 / sampleRate);
+        if (clockAnchorNanos == 0 || std::abs (wall - predicted) > 5'000'000)
+        {
+            clockAnchorNanos = wall;
+            clockAnchorSample = sampleClock;
+            blockNanos = wall;
+        }
+        else
+        {
+            clockAnchorNanos += (wall - predicted) / 64;
+            blockNanos = predicted + (wall - predicted) / 64;
+        }
+    }
+    sampleInBlockNow = 0;
+    const bool repeatWanted = repeatHeld.load (std::memory_order_relaxed);
+    const bool throwWanted = throwHeld.load (std::memory_order_relaxed);
+    repeatWantedNow = repeatWanted;
+    repeatThirtySecondsNow = repeatLength.load (std::memory_order_relaxed);
     const int cueAt = cueFirst.load (std::memory_order_relaxed);
     const bool cueOn = cueAt >= 2 && cueAt + 1 < numChannels;  // the device has the pair
     const float cueSong = cueSongLevel.load (std::memory_order_relaxed);
@@ -107,6 +151,11 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         effectsTail = 0;
         duckAge = -1;
         duckEnv = 0.0f;
+        repeatHeld.store (false);  // PANIC ends the performance macros too
+        throwHeld.store (false);
+        repeatEngaged = false;
+        repeatMix = 0.0f;
+        throwGain = 0.0f;
         stopClips (false);  // the master fade below silences them within this block
     }
 
@@ -220,6 +269,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         reverb.setSize (song->effects.reverbSize);
         duckAttack = std::max (1.0, 0.002 * sampleRate);
         duckRelease = std::max (1.0, song->effects.duckSteps * samplesPerStep);
+        if (throwWanted)
+            sendsActive = true;  // an echo throw starts the delay even when no track sends
         if (sendsActive && effectsReady)
         {
             // After the last send stops: long enough for the reverb, and for the delay's repeats to fall below -80 dB.
@@ -241,8 +292,12 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         phase += increment;
         phase -= std::floor (phase);
 
+        sampleInBlockNow = i;
+        songStartedNow = false;
         if (playing)
             transportSample (song);
+        if (clockOnNow)
+            clockSample (song, i);
 
         // Song: tracks through the mixer, then the metronome, all under the song's master volume.
         songGain = songGain < songGainTarget ? std::min (songGainTarget, songGain + gainStep)
@@ -250,9 +305,29 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         float left = 0.0f, right = 0.0f;
         float sends[4] = { 0.0f, 0.0f, 0.0f, 0.0f };  // reverb L, R, delay L, R
         mixTracks (left, right, i, sends);
+        // Echo throw: the whole mix into the delay while held (ramped, so it never clicks).
+        {
+            const float throwTarget = throwWanted && effectsOn ? 1.0f : 0.0f;
+            if (throwGain != throwTarget)
+                throwGain = throwTarget > throwGain ? std::min (throwTarget, throwGain + gainStep) : std::max (throwTarget, throwGain - gainStep);
+            if (throwGain > 0.0f)
+            {
+                sends[2] += left * throwGain;
+                sends[3] += right * throwGain;
+                sendsActive = true;
+            }
+        }
         if (effectsOn)
             applyEffects (left, right, sends);
         masterFilter.process (left, right);
+        if (repeatWanted || repeatEngaged)
+            beatRepeatSample (left, right, song);
+        else if (! historyLeft.empty())
+        {
+            historyLeft[historyPos] = left;  // keep the history going, ready for the next repeat
+            historyRight[historyPos] = right;
+            historyPos = historyPos + 1 == historyLeft.size() ? 0 : historyPos + 1;
+        }
         float click = 0.0f;
         if (clickRemaining > 0)
         {
@@ -327,6 +402,7 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         }
     }
     effectsRunningNow.store (effectsOn, std::memory_order_relaxed);
+    repeatingNow.store (repeatEngaged, std::memory_order_relaxed);
 
     limiterGainBits.store (std::bit_cast<std::uint32_t> (limiter.currentGain()), std::memory_order_relaxed);
     if (lowestGain < std::bit_cast<float> (limiterLowestBits.load (std::memory_order_relaxed)))
@@ -396,6 +472,13 @@ namespace
 
 void Engine::stopTransport() noexcept
 {
+    if (clockStartSent)
+    {
+        clockStartSent = false;
+        if (clockOnNow)
+            pushClock (0xFC, sampleInBlockNow);
+    }
+    lastClockPulse = -1;
     stopAtEnd.store (false, std::memory_order_relaxed);
     stopAtEndNow = false;
     if (playing)
@@ -820,6 +903,8 @@ void Engine::transportSample (const commands::Song*& song) noexcept
         const bool starting = barStartPending;
         const int previousBar = songBar;
         songBar = barStartPending ? (countInPending ? 0 : 1) : songBar + 1;
+        if (songBar == 1 && (barStartPending || previousBar == 0))
+            songStartedNow = true;
         countInPending = false;
         currentBarNow.store (songBar, std::memory_order_relaxed);
         tick = barStartPending ? 0 : tick - barTicks;  // keep the remainder: no drift
@@ -887,6 +972,104 @@ void Engine::transportSample (const commands::Song*& song) noexcept
 
     const double bpm = song != nullptr ? song->bpm : 120.0;
     tick += std::llround (bpm * 100.0);
+}
+
+void Engine::pushClock (std::uint8_t status, int sampleInBlock) noexcept
+{
+    ClockEvent e;
+    e.status = status;
+    e.sample = sampleClock + sampleInBlock;
+    e.nanos = std::max (lastClockNanos, blockNanos + static_cast<std::int64_t> (static_cast<double> (sampleInBlock) * 1.0e9 / sampleRate));
+    lastClockNanos = e.nanos;  // never out of order, even after a jump
+    if (! clockEvents.push (e))
+        clockDroppedCount.fetch_add (1, std::memory_order_relaxed);
+}
+
+void Engine::clockSample (const commands::Song* song, int sampleInBlock) noexcept
+{
+    if (playing)
+    {
+        // Locked to the transport: a pulse on every 24th of a beat, the first on bar 1's downbeat.
+        if (songStartedNow)
+        {
+            pushClock (0xFA, sampleInBlock);  // Start, just before bar 1's first clock
+            clockStartSent = true;
+        }
+        // tick has already moved on to the next sample: this sample's is one step back.
+        const std::int64_t pulse = (tick - std::llround ((song != nullptr ? song->bpm : 120.0) * 100.0)) / (ticksPerBeat / 24);
+        if (pulse != lastClockPulse)
+        {
+            lastClockPulse = pulse;
+            pushClock (0xF8, sampleInBlock);
+            freeClockPhase = 1.0;
+        }
+        // Count down to the next pulse too, so after a stop the free-running clock carries on evenly.
+        freeClockPhase -= (song != nullptr ? song->bpm : 120.0) * 24.0 / 60.0 / sampleRate;
+        return;
+    }
+    // Stopped: keep the tempo going so connected gear stays locked.
+    const double bpm = song != nullptr ? song->bpm : 120.0;
+    if (freeClockPhase <= 0.0)
+    {
+        pushClock (0xF8, sampleInBlock);
+        freeClockPhase += 1.0;
+    }
+    freeClockPhase -= bpm * 24.0 / 60.0 / sampleRate;
+}
+
+void Engine::beatRepeatSample (float& left, float& right, const commands::Song* song) noexcept
+{
+    const std::size_t size = historyLeft.size();
+    if (size == 0)
+        return;
+    const float liveLeft = left, liveRight = right;
+    const std::int64_t tickHere = tick - std::llround ((song != nullptr ? song->bpm : 120.0) * 100.0);  // this sample's tick
+
+    // Start on the next line of the repeat's length, repeating what just played.
+    if (repeatWantedNow && ! repeatEngaged && playing && songBar >= 1)
+    {
+        const std::int64_t gridTicks = ticksPerBeat * repeatThirtySecondsNow / 8;
+        const std::int64_t grid = tickHere / gridTicks;
+        if (lastRepeatGrid >= 0 && grid != lastRepeatGrid)
+        {
+            const double bpm = song != nullptr ? song->bpm : 120.0;
+            repeatSamples = std::clamp<std::size_t> (static_cast<std::size_t> (std::llround (sampleRate * 60.0 / bpm * repeatThirtySecondsNow / 8.0)), 1, size - 1);
+            repeatStart = (historyPos + size - repeatSamples) % size;
+            repeatPos = 0;
+            repeatEngaged = true;
+        }
+        lastRepeatGrid = grid;
+    }
+    else if (! repeatEngaged)
+        lastRepeatGrid = playing ? tickHere / (ticksPerBeat * repeatThirtySecondsNow / 8) : -1;
+
+    if (repeatEngaged)
+    {
+        const bool on = repeatWantedNow && playing;
+        const float target = on ? 1.0f : 0.0f;
+        repeatMix = target > repeatMix ? std::min (target, repeatMix + gainStep) : std::max (target, repeatMix - gainStep);
+        // A short fade at each end of the slice, so the loop's seam doesn't click.
+        const auto fade = static_cast<std::size_t> (fadeSamples);
+        const std::size_t fromEnd = repeatSamples - repeatPos;
+        float seam = 1.0f;
+        if (repeatSamples > 4 * fade)
+            seam = std::min ({ 1.0f, static_cast<float> (repeatPos) / static_cast<float> (fade), static_cast<float> (fromEnd) / static_cast<float> (fade) });
+        const std::size_t at = (repeatStart + repeatPos) % size;
+        const float g = repeatMix * seam;
+        left = liveLeft * (1.0f - repeatMix) + historyLeft[at] * g;
+        right = liveRight * (1.0f - repeatMix) + historyRight[at] * g;
+        repeatPos = repeatPos + 1 == repeatSamples ? 0 : repeatPos + 1;
+        if (! on && repeatMix == 0.0f)
+        {
+            repeatEngaged = false;
+            left = liveLeft;
+            right = liveRight;
+        }
+    }
+    // The song carries on underneath: the history keeps the live mix.
+    historyLeft[historyPos] = liveLeft;
+    historyRight[historyPos] = liveRight;
+    historyPos = historyPos + 1 == size ? 0 : historyPos + 1;
 }
 
 void Engine::triggerDrum (const commands::Track& track, TrackState& t) noexcept

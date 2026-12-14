@@ -20,6 +20,7 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
+#include <vector>
 
 namespace livedaw
 {
@@ -141,6 +142,31 @@ public:
     /** Where the main outputs go to be recorded (the show recorder's ring), or null. Set it before
         audio starts and keep the ring alive while the engine runs. */
     void setRecordRing (record::RecordRing* ring) noexcept { recordRing.store (ring); }
+
+    // --- MIDI clock out and performance macros (docs/phase17c-clock-and-macros.md) -------------
+
+    /** A MIDI clock message and when it's due: 0xF8 clock, 0xFA start, 0xFC stop. */
+    struct ClockEvent
+    {
+        std::uint8_t status = 0xF8;
+        std::int64_t sample = 0;  // its sample (sampleClock time)
+        std::int64_t nanos = 0;   // its time on std::chrono::steady_clock, before output latency
+    };
+    void setClockOut (bool on) noexcept { clockOn.store (on); }
+    /** The clock sender's thread: the next clock message, in order. */
+    bool popClockEvent (ClockEvent& e) noexcept { return clockEvents.pop (e); }
+    /** Clock messages lost because nobody took them (no sender running). Any thread. */
+    std::uint64_t clockDropped() const noexcept { return clockDroppedCount.load (std::memory_order_relaxed); }
+
+    /** Beat repeat, held (any thread, including the MIDI thread). */
+    void setBeatRepeat (bool held) noexcept { repeatHeld.store (held); }
+    /** The repeat's length in 32nd notes: 8 (1/4), 4 (1/8), 2 (1/16) or 1 (1/32). */
+    void setRepeatLength (int thirtySeconds) noexcept { repeatLength.store (std::clamp (thirtySeconds, 1, 8)); }
+    int repeatLengthNow() const noexcept { return repeatLength.load(); }
+    bool beatRepeating() const noexcept { return repeatingNow.load (std::memory_order_relaxed); }
+    /** Echo throw, held: the whole mix into the delay. */
+    void setEchoThrow (bool held) noexcept { throwHeld.store (held); }
+    bool echoThrowing() const noexcept { return throwHeld.load(); }
     bool stoppingAtSectionEnd() const noexcept { return stopAtEnd.load(); }
     /** How many times the transport stopped because of stopAtSectionEnd (to tell such a stop from Stop). */
     std::uint64_t sectionEndStops() const noexcept { return sectionEndStopCount.load(); }
@@ -303,6 +329,35 @@ private:
     std::atomic<float> cueSongLevel { 0.5f }, cueClickLevel { 1.0f };
     std::atomic<bool> cueActiveNow { false };
     std::atomic<record::RecordRing*> recordRing { nullptr };
+
+    // MIDI clock (docs/phase17c-clock-and-macros.md).
+    void clockSample (const commands::Song*, int sampleInBlock) noexcept;
+    void pushClock (std::uint8_t status, int sampleInBlock) noexcept;
+    std::atomic<bool> clockOn { false };
+    SpscQueue<ClockEvent, 2048> clockEvents;
+    std::atomic<std::uint64_t> clockDroppedCount { 0 };
+    bool clockOnNow = false;
+    std::int64_t blockNanos = 0;       // this block's start, steady_clock
+    std::int64_t clockAnchorNanos = 0, clockAnchorSample = 0, lastClockNanos = 0;
+    std::int64_t lastClockPulse = -1;  // the transport's pulse index in the bar
+    double freeClockPhase = 0.0;       // pulses while stopped
+    bool songStartedNow = false;       // bar 1 began on this sample
+    bool clockStartSent = false;
+    int sampleInBlockNow = 0;
+
+    // Beat repeat and echo throw.
+    void beatRepeatSample (float& left, float& right, const commands::Song*) noexcept;
+    std::atomic<bool> repeatHeld { false }, throwHeld { false }, repeatingNow { false };
+    std::atomic<int> repeatLength { 4 };
+    std::vector<float> historyLeft, historyRight;  // the mix, for repeating; sized in prepare()
+    std::size_t historyPos = 0;
+    bool repeatEngaged = false;
+    float repeatMix = 0.0f;            // 0 live .. 1 repeating, ramped
+    std::int64_t lastRepeatGrid = -1;
+    std::size_t repeatStart = 0, repeatSamples = 1, repeatPos = 0;
+    float throwGain = 0.0f;
+    bool repeatWantedNow = false;
+    int repeatThirtySecondsNow = 4;
 
     // Effects (phase 16): the song's reverb and delay, the kick's duck, the master filter.
     Reverb reverb;

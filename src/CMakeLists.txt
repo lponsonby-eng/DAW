@@ -37,12 +37,13 @@ add_library(livedaw_core STATIC
     recreate/Recreate.cpp
     record/ShowRecorder.cpp
     setlist/Setlist.cpp
+    sync/ClockSender.cpp
     soundmatch/SoundMatch.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
 target_link_libraries(livedaw_core PUBLIC Threads::Threads nlohmann_json::nlohmann_json clap ${CMAKE_DL_LIBS})
 if(WIN32)
-    target_link_libraries(livedaw_core PUBLIC ws2_32)  # the local socket to the Claude sidecar
+    target_link_libraries(livedaw_core PUBLIC ws2_32 winmm)  # the local socket to the Claude sidecar; 1 ms timers for MIDI clock
 endif()
 target_compile_definitions(livedaw_core PRIVATE
     LIVEDAW_VERSION="${PROJECT_VERSION}")
@@ -190,6 +191,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SetlistTests.cpp
         tests/RecorderTests.cpp
         tests/CueEngineTests.cpp
+        tests/MacrosEngineTests.cpp
         tests/NoteRecorderTests.cpp
         tests/AutosaveTests.cpp
         tests/SectionTests.cpp
