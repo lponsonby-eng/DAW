@@ -132,7 +132,7 @@ def test_a_preview_that_fails_still_lists_the_sound(tmp_path):
 def test_use_saves_a_wav_in_the_song_folder_with_its_credit(tmp_path):
     fake = FakeFreesound([result(7, BY, name="Dusty/../../Vinyl: crackle!.mp3")])
     song = tmp_path / "song"
-    out = use({"key": "k", "id": 7, "songFolder": str(song), "cache": str(tmp_path / "cache")}, fake)
+    out = use({"key": "k", "soundId": 7, "songFolder": str(song), "cache": str(tmp_path / "cache")}, fake)
     assert out["file"] == "samples/freesound/7 Dusty Vinyl crackle.wav"
     info = soundfile.info(str(song / out["file"]))
     assert info.format == "WAV" and info.frames > 0
@@ -142,12 +142,12 @@ def test_use_saves_a_wav_in_the_song_folder_with_its_credit(tmp_path):
 
 def test_use_needs_a_saved_song_and_an_allowed_licence(tmp_path):
     with pytest.raises(FreesoundError):
-        use({"key": "k", "id": 1, "songFolder": ""}, FakeFreesound([result(1)]))
+        use({"key": "k", "soundId": 1, "songFolder": ""}, FakeFreesound([result(1)]))
     with pytest.raises(FreesoundError) as e:
-        use({"key": "k", "id": 4, "songFolder": str(tmp_path)}, FakeFreesound([result(4, SAMPLING)]))
+        use({"key": "k", "soundId": 4, "songFolder": str(tmp_path)}, FakeFreesound([result(4, SAMPLING)]))
     assert e.value.kind == "licence"
     with pytest.raises(FreesoundError) as e:
-        use({"key": "k", "id": 3, "songFolder": str(tmp_path)}, FakeFreesound([result(3, BY_NC)]))
+        use({"key": "k", "soundId": 3, "songFolder": str(tmp_path)}, FakeFreesound([result(3, BY_NC)]))
     assert e.value.kind == "licence"
 
 
@@ -164,3 +164,10 @@ def test_the_sidecar_reports_freesound_problems_as_errors_of_their_own_kind(tmp_
     with pytest.raises(RequestError) as e:
         freesound_op("search")({"key": "", "query": "kick", "cache": str(tmp_path)})
     assert e.value.kind == "freesound-key"
+
+
+def test_use_reads_the_sound_from_soundId_not_the_request_id(tmp_path):
+    # The sidecar link puts its own request number in "id"; the sound must come from soundId.
+    fake = FakeFreesound([result(7)])
+    out = use({"id": 3, "key": "k", "soundId": 7, "songFolder": str(tmp_path / "song"), "cache": str(tmp_path / "cache")}, fake)
+    assert out["file"].startswith("samples/freesound/7 ")

@@ -2489,7 +2489,7 @@ void MainComponent::openSampleBrowser (const std::string& trackId)
                 useSample ({}, track);  // explains: save first
                 return;
             }
-            const auto id = startOnline ("freesound-use", { { "id", sound.value ("id", 0) } });
+            const auto id = startOnline ("freesound-use", { { "soundId", sound.value ("id", 0) } });
             if (id != 0)
             {
                 onlineJobs[id].use = true;
@@ -2832,7 +2832,7 @@ bool MainComponent::startLater (int ticket, const std::string& name, const nlohm
             body["songKey"] = input["key"];
     }
     else if (name == "use_online_sound")
-        body = { { "id", input.value ("sound_id", 0) } };
+        body = { { "soundId", input.value ("sound_id", 0) } };  // not "id": the sidecar link uses that for requests
     else
         return false;
     const auto id = startOnline (name == "use_online_sound" ? "freesound-use" : "freesound-search", body);

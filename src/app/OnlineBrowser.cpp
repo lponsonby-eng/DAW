@@ -15,8 +15,8 @@ namespace
     juce::String details (const nlohmann::json& s)
     {
         juce::StringArray parts;
-        if (s.contains ("duration") && s["duration"].is_number())
-            parts.add (juce::String (s["duration"].get<double>(), 1) + " s");
+        if (s.contains ("seconds") && s["seconds"].is_number())
+            parts.add (juce::String (s["seconds"].get<double>(), 1) + " s");
         if (const auto kind = str (s, "kind"); kind.isNotEmpty())
             parts.add (kind);
         if (s.contains ("bpm") && s["bpm"].is_number())

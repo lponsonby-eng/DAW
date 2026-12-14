@@ -17,6 +17,7 @@ from typing import Any, Callable
 API = "https://freesound.org/apiv2"
 MAX_RESULTS = 15
 MAX_SECONDS = 120.0
+ANALYSE_SECONDS = 30.0  # the fit check looks at most at this much of a preview
 FIELDS = "id,name,username,license,duration,previews,tags,url"
 
 Fetch = Callable[[str, dict[str, str]], bytes]
@@ -206,6 +207,7 @@ def describe(path: Path, song_bpm: float | None, song_key: str | None) -> dict[s
     from sample_index import sound
 
     mono, sr = read_audio(path)
+    mono = mono[: int(sr * ANALYSE_SECONDS)]  # enough to judge a long sound, and quick
     out: dict[str, Any] = {}
     if mono.size == 0:
         return out
@@ -294,16 +296,16 @@ def search(request: dict[str, Any], fetch: Fetch = http_fetch) -> dict[str, Any]
 
 
 def use(request: dict[str, Any], fetch: Fetch = http_fetch) -> dict[str, Any]:
-    """Op "freesound-use": {key, id, songFolder, cache, nonCommercial} -> {"file": path in the song's
+    """Op "freesound-use": {key, soundId, songFolder, cache, nonCommercial} -> {"file": path in the song's
     folder, "credit": {...}}. Saves the preview as a WAV under samples/freesound/."""
     client = Freesound(request.get("key", ""), fetch)
     folder = str(request.get("songFolder") or "")
     if not folder:
         raise FreesoundError("bad-request", "The song must be saved first, so the sound has a folder to go into.")
     try:
-        sound_id = int(request.get("id"))
+        sound_id = int(request.get("soundId"))
     except (TypeError, ValueError) as err:
-        raise FreesoundError("bad-request", "id must be a Freesound sound id") from err
+        raise FreesoundError("bad-request", "soundId must be a Freesound sound id") from err
     sound = client.sound(sound_id, bool(request.get("nonCommercial", False)))
     preview = client.preview(sound, Path(str(request.get("cache") or Path(folder) / ".freesound-cache")))
     relative = f"samples/freesound/{sound['id']} {safe_name(sound['name'])}.wav"
