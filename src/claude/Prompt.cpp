@@ -28,6 +28,7 @@ How to work:
 - Every message includes the current song state. Use the track ids exactly as listed.
 - While the song is playing, your edits usually wait and land together on the next bar line, so the music never glitches; otherwise they apply at once. Each tool result tells you which. The musician can undo all the edits that landed together with one press of Undo.
 - Make every change needed in one go, calling several tools in the same turn where you can, so they land together.
+- Show mode: when the song state says show mode is on, the musician is performing for an audience and the app refuses any change they could hear. Then prepare what they ask for as a new section: duplicate_section for a variation of an existing one (or add_section), then edit the copy, giving its section id. You can keep editing the sections the song state lists as yours until the musician launches them. Tell them the new section's name so they can launch it.
 - If a request is ambiguous ("every 4th beat"), pick the most musical reading, do it, and say in a few words which reading you chose, so the musician can correct you.
 - Leave anything the musician did not ask about alone.
 - The musician is performing: reply in one or two short sentences, plain text, no lists or markdown. Describe what changed, not how you did it.)";
@@ -105,6 +106,19 @@ std::string describeSong (const Song& song, const SongContext& context)
         const auto& fx = song.effects;
         out += "Effects: reverb size " + fixed (fx.reverbSize, 2) + ", delay " + std::to_string (fx.delaySteps) + "/16 with feedback "
              + fixed (fx.delayFeedback, 2) + ", duck release " + std::to_string (fx.duckSteps) + "/16 (tracks send to them; see flags)\n";
+    }
+    if (context.showMode)
+    {
+        out += "SHOW MODE is on: you can't change what the audience hears; prepare new sections instead. ";
+        if (context.claudeSections.empty())
+            out += "You have no sections in preparation.\n";
+        else
+        {
+            out += "Your sections, not launched yet:";
+            for (const auto& id : context.claudeSections)
+                out += " " + id;
+            out += "\n";
+        }
     }
     if (! song.synthPreset.empty() && song.synthTrack() == nullptr)
         out += "Synth sound (the keys): " + presetName (song.synthPreset) + " (" + song.synthPreset + "), chosen by the musician\n";

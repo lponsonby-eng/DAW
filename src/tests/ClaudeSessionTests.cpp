@@ -7,6 +7,7 @@
 #include "claude/ClaudeSession.h"
 #include "claude/Prompt.h"
 #include "commands/CommandStore.h"
+#include "commands/ShowMode.h"
 
 #include <deque>
 #include <variant>
@@ -99,17 +100,22 @@ struct Host final : SessionHost
 {
     commands::CommandStore store { commands::defaultSong(), [] { return 0.0; } };
     bool playing = false;
+    commands::ShowGuard show;
 
     std::string songState() override
     {
         SongContext c;
         c.playing = playing;
         c.bar = playing ? 3 : 0;
+        c.showMode = show.on();
+        c.claudeSections.assign (show.sections().begin(), show.sections().end());
         return describeSong (store.projected(), c);
     }
     commands::Song projectedSong() override { return store.projected(); }
+    std::string vetoTool (const commands::ToolOutcome& o) override { return show.veto (o, store.projected().sections.front().id, ""); }
     std::string applyEdit (const std::vector<commands::Command>& cmds, const std::string& label) override
     {
+        show.applied (cmds);
         if (playing)
         {
             store.enqueue (cmds, label);
@@ -610,4 +616,49 @@ TEST_CASE ("building with no analysis, or with bad choices, is an error for Clau
     CHECK (results[1]["is_error"] == true);  // checked before the app sees it
     CHECK (host.lastBuild.empty());
     CHECK (host.store.present() == commands::defaultSong());
+}
+
+// --- Show mode (phase 19) --------------------------------------------------------------------------
+
+TEST_CASE ("in show mode, a change the audience would hear goes back as an error and changes nothing", "[claude-session][show-mode]")
+{
+    Rig rig;
+    rig.host.show.setOn (true);
+    const auto before = rig.host.store.present();
+    rig.script ({ reply ({ toolUse ("t1", "set_tempo", { { "bpm", 140 } }), toolUse ("t2", "undo", json::object()) }, "tool_use"),
+                  reply ({ text ("Show mode is on, so I can't change the tempo.") }, "end_turn") });
+    rig.say ("faster");
+    CHECK (rig.host.store.present() == before);
+    const auto& results = rig.claude.seen[1].back()["content"];
+    REQUIRE (results.size() == 2);
+    CHECK (results[0]["is_error"] == true);
+    CHECK_THAT (results[0]["content"].get<std::string>(), ContainsSubstring ("Show mode"));
+    CHECK (results[1]["is_error"] == true);
+    CHECK_THAT (rig.claude.seen[0].back()["content"].dump(), ContainsSubstring ("SHOW MODE is on"));
+}
+
+TEST_CASE ("in show mode, Claude prepares a variation as a new section and fills it in", "[claude-session][show-mode]")
+{
+    Rig rig;
+    rig.host.show.setOn (true);
+    const auto playing = rig.host.store.present().sections.front().id;
+    rig.script ({ reply ({ toolUse ("t1", "duplicate_section", { { "section", playing }, { "name", "Drop" } }) }, "tool_use"),
+                  reply ({ toolUse ("t2", "set_pattern", { { "track_id", "hat" }, { "steps", json::array() }, { "mode", "replace" }, { "section", "drop" } }) },
+                         "tool_use"),
+                  reply ({ text ("Drop is ready, with the hats out.") }, "end_turn") });
+    rig.say ("make a drop with no hats");
+    const auto song = rig.host.store.present();
+    REQUIRE (song.sectionIndex ("drop") >= 0);
+    CHECK_THAT (rig.claude.seen[1].back()["content"][0]["content"].get<std::string>(), ContainsSubstring ("New section id: drop."));
+    const auto& hat = *song.findTrack ("hat");
+    CHECK (hits (hat.parts[static_cast<std::size_t> (song.sectionIndex ("drop"))].steps).empty());
+    CHECK_FALSE (hits (hat.parts[static_cast<std::size_t> (song.sectionIndex (playing))].steps).empty());  // the playing one is untouched
+    CHECK (rig.host.show.sections() == std::set<std::string> { "drop" });
+
+    // Its own section only: the playing one is refused.
+    rig.script ({ reply ({ toolUse ("t3", "set_pattern", { { "track_id", "hat" }, { "steps", json::array() }, { "mode", "replace" }, { "section", playing } }) },
+                         "tool_use"),
+                  reply ({ text ("I can't change what's playing.") }, "end_turn") });
+    rig.say ("and take the hats out now");
+    CHECK_FALSE (hits (rig.host.store.present().findTrack ("hat")->parts[static_cast<std::size_t> (song.sectionIndex (playing))].steps).empty());
 }

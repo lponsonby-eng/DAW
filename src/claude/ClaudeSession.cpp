@@ -1,5 +1,7 @@
 #include "claude/ClaudeSession.h"
 
+#include "commands/ShowMode.h"
+
 #include "commands/Tools.h"
 
 namespace livedaw::claude
@@ -137,6 +139,9 @@ json ClaudeSession::runTool (const json& call)
         if (outcome.kind == commands::ToolOutcome::Kind::host || outcome.kind == commands::ToolOutcome::Kind::query)
             outcome = { commands::ToolOutcome::Kind::error, {}, {}, "The app couldn't plan " + name + "." };  // a host can't hand back these
     }
+    if (outcome.kind == commands::ToolOutcome::Kind::edit || outcome.kind == commands::ToolOutcome::Kind::undo)
+        if (auto why = host.vetoTool (outcome); ! why.empty())
+            outcome = { commands::ToolOutcome::Kind::error, {}, {}, std::move (why) };
     std::string note, shown;  // what Claude gets, and what the panel shows if different
     std::string label = name;
     bool ok = true;
@@ -165,6 +170,8 @@ json ClaudeSession::runTool (const json& call)
         case commands::ToolOutcome::Kind::edit:
             label = outcome.label;
             note = host.applyEdit (outcome.commands, outcome.label);
+            for (const auto& made : commands::sectionsMade (outcome.commands))
+                note += " New section id: " + made + ".";  // so Claude can fill it in, in the same turn
             break;
     }
     add ({ Entry::Kind::change, label, shown.empty() ? note : shown, ok });

@@ -18,6 +18,8 @@ struct SongContext
     std::vector<std::string> audioFiles;  // usable files, relative to the song's folder
     std::string editingSection;           // section ids: the one the musician has open
     std::string playingSection;           // ...and the one playing ("" when stopped)
+    bool showMode = false;                // docs/phase19-show-mode.md
+    std::vector<std::string> claudeSections;  // show mode: the sections Claude may still edit
 };
 
 /** The song as Claude sees it, sent with every message (inside <song_state>). */

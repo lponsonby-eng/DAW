@@ -55,6 +55,13 @@ public:
         (void) input;
         return { commands::ToolOutcome::Kind::error, {}, {}, "The app can't do " + name + "." };
     }
+    /** Last word on a planned edit or undo, before it's carried out: "" to go ahead, or why not
+        (sent to Claude as an error). Show mode (docs/phase19-show-mode.md) refuses here. */
+    virtual std::string vetoTool (const commands::ToolOutcome& outcome)
+    {
+        (void) outcome;
+        return {};
+    }
     virtual std::string prepareInput (const std::string& name, nlohmann::json& input)
     {
         (void) name;

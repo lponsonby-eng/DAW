@@ -8,6 +8,7 @@ add_library(livedaw_core STATIC
     clips/ClipLoader.cpp
     commands/CommandStore.cpp
     commands/NoteRecorder.cpp
+    commands/ShowMode.cpp
     commands/Autosave.cpp
     commands/Song.cpp
     commands/SongFile.cpp
@@ -207,6 +208,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SnapshotExchangeTests.cpp
         tests/SongSyncTests.cpp
         tests/ClaudeSessionTests.cpp
+        tests/ShowModeTests.cpp
         tests/ClapRendererTests.cpp
         tests/PresetsTests.cpp
         tests/PromptTests.cpp
