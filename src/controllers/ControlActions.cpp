@@ -57,6 +57,7 @@ ActionResult ControlActions::apply (const ControlEvent& e, const commands::Song&
         case Action::nextSong:     r.kind = ActionResult::Kind::nextSong; r.note = "next song"; return r;
         case Action::beatRepeat:   r.note = "beat repeat (while held)"; return r;  // done on the MIDI thread
         case Action::echoThrow:    r.note = "echo throw (while held)"; return r;
+        case Action::none:         r.note = "(double-tap only)"; return r;
         case Action::launchSection:
             if (e.track < 1 || e.track > static_cast<int> (song.sections.size()))
             {

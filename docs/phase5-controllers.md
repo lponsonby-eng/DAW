@@ -12,6 +12,7 @@ Goal: play the set from the Akai MPK mini Plus (and a second controller, once na
 | `record` (phase 10) | button | the message thread: starts or ends a recording take, as the Record button does |
 | `track-mute`, `track-solo` | button, with `track` (1–64, position in the song) | command store |
 | `track-volume`, `track-pan`, `master-volume`, `tempo` | knob | command store, one undo step per turn |
+| `none` (phase 20) | button | nothing: it only claims the control, for a binding whose `doubleTap` is the action (PANIC on the Keystation's modulation button) |
 
 PANIC, play and stop skip the message thread. They set the same atomic flags the PANIC button and Space bar set, from the thread JUCE delivers MIDI on, so they work even if the UI is stuck (as the migration plan requires).
 

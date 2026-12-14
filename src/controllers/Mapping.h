@@ -26,7 +26,8 @@ enum class Action
     launchSection, nextSection,                                         // buttons: song sections (phase 12)
     filter,                                                             // knob: the master filter (phase 16)
     nextSong,                                                           // button: the setlist's next song (phase 17a)
-    beatRepeat, echoThrow                                               // held buttons: performance macros (phase 17c)
+    beatRepeat, echoThrow,                                              // held buttons: performance macros (phase 17c)
+    none                                                                // a button that only does its doubleTap (phase 20)
 };
 
 /** How a knob's CC value is read. */

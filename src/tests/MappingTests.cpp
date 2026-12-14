@@ -149,3 +149,21 @@ TEST_CASE ("every bundled mapping has PANIC; one without is spotted", "[mapping]
     m.bindings.back().doubleTap = Action::panic;  // PANIC on a double-tap counts
     CHECK (hasPanic (m));
 }
+
+TEST_CASE ("the Keystation Mini 32 mapping: PANIC on a double tap of the modulation button, keys to the synth", "[mapping][panic]")
+{
+    const auto file = fs::path (LIVEDAW_CONTROLLERS_DIR) / "m-audio-keystation-mini-32.json";
+    const auto text = livedaw::json::readTextFile (file);
+    REQUIRE (text.has_value());
+    const auto loaded = mappingFromJson (*text);
+    INFO (loaded.error);
+    REQUIRE (loaded.mapping.has_value());
+    const auto& m = *loaded.mapping;
+    CHECK (mappingToJson (m) == *text);
+    REQUIRE (m.bindings.size() == 1);
+    CHECK (m.bindings[0].kind == ControlKind::cc);
+    CHECK (m.bindings[0].number == 1);
+    CHECK (m.bindings[0].action == Action::none);
+    CHECK (m.bindings[0].doubleTap == Action::panic);
+    CHECK (hasPanic (m));
+}

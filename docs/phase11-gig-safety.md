@@ -62,7 +62,7 @@ All four parts are built as designed, with these differences:
 - **The missing-PANIC warning** is a line in the Controllers panel ("WARNING: no PANIC on ..."), in the panel's text colour rather than orange. It also covers a connected controller with no mapping at all.
 - **Staying awake**: on Windows the app calls `SetThreadExecutionState` directly. JUCE's own screen-saver switch only works while the app is the front window.
 - **Releasing notes on a dropout** is a new `Engine::releaseAll()`: it stops the transport and sends all-notes-off to the plugin, without the PANIC mute, so the keys still play when the sound returns.
-- **Not built yet**: the second controller's mapping. Its make and model are still needed. Until then, the warning names it, and **Learn MIDI... > PANIC** gives it one.
+- **Built 2026-12-14**: the second controller is the M-Audio Keystation Mini 32. `controllers/m-audio-keystation-mini-32.json` puts PANIC on a double-tap of its modulation button (it has no transport buttons), with a new `none` action so a single press does nothing. Manual script `docs/tests/keystation-mini-32.md`.
 
 Code: `src/engine/Limiter.h`, `src/common/DeviceWatch.*`, `src/commands/Autosave.*`, `src/app/KeepAwake.*`, `hasPanic` in `src/controllers/Mapping.*`. Tests: `LimiterTests`, `DeviceWatchTests`, `AutosaveTests`, the PANIC test in `MappingTests`, and `releaseAll` in `SynthEngineTests`.
 

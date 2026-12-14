@@ -244,3 +244,29 @@ TEST_CASE ("held macros turn on with the button and off when it comes up, on the
     CHECK (rig.send ({ 0xB0, 30, 127 }, 1.1));
     CHECK (rig.engine.echoThrowing());
 }
+
+TEST_CASE ("a none binding does nothing on one tap and its double tap on two", "[router][panic]")
+{
+    Mapping m;
+    m.name = "Keys";
+    Binding b;
+    b.kind = ControlKind::cc;
+    b.number = 1;
+    b.action = Action::none;
+    b.doubleTap = Action::panic;
+    m.bindings = { b };
+    Rig rig;
+    RouteTable table { m };
+    rig.router.setTable (&table);
+    rig.engine.setToneEnabled (true);
+    CHECK (rig.send ({ 0xB0, 1, 127 }, 5.0));  // claimed: it doesn't reach the plugin
+    CHECK_FALSE (rig.engine.isMuted());
+    rig.send ({ 0xB0, 1, 0 }, 5.1);
+    rig.send ({ 0xB0, 1, 127 }, 5.3);
+    rig.renderPeak();  // the audio thread takes the PANIC at its next block
+    CHECK (rig.engine.isMuted());
+    const auto e = rig.drain();
+    REQUIRE (e.size() == 3);
+    CHECK (e[0].action == Action::none);
+    CHECK (e[2].action == Action::panic);
+}

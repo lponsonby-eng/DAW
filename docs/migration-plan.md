@@ -88,7 +88,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Tempo, clips and patterns, mixer (volume, pan, mute, solo), loading and saving `/songs/*.json`.
 - Tests: offline render tests comparing samples; a song file round-trips unchanged.
 
-**Phase 5: controllers** — built for the MPK mini Plus; manual script `docs/tests/phase5-mpk-mini-plus.md` to run; second controller to name
+**Phase 5: controllers** — built for the MPK mini Plus; manual script `docs/tests/phase5-mpk-mini-plus.md` to run; the second controller is the M-Audio Keystation Mini 32 (mapping added 2026-12-14, `docs/tests/keystation-mini-32.md`)
 - Load mappings for your two controllers; PANIC on both; transport and mixer controls.
 - Tests: mapping unit tests; manual script per controller.
 
@@ -114,7 +114,7 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Record (button, R key, MPK Rec) overdubs what you play on the keys into the synth pattern, quantised to 16ths and corrected for output latency; one take is one undo; a one-bar count-in when started from stop.
 - Tests: the pure NoteRecorder, takes in the command store, engine stamps and count-in, the real-time harness, the controller action; manual script with the MPK on Windows.
 
-**Phase 11: gig safety** — built, except the second controller's mapping (waiting for its model); design `docs/phase11-gig-safety.md`; manual script `docs/tests/phase11-gig-safety.md` to run
+**Phase 11: gig safety** — built (the second controller's mapping added 2026-12-14: the Keystation Mini 32, PANIC on a double-tap of its modulation button); design `docs/phase11-gig-safety.md`; manual script `docs/tests/phase11-gig-safety.md` to run
 - An always-on master limiter (-1 dBFS, no added latency) and a guard against bad numbers from plugins; recovery when the audio interface drops out; autosave and crash recovery; PANIC on the second controller and a warning for any controller without PANIC; Windows kept awake.
 - Tests: limiter and guard (with the real-time harness), the device watch with a fake clock, autosave and recovery, controller checks; manual script on Windows.
 

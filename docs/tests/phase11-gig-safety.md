@@ -47,7 +47,7 @@ Expect **All tests passed**.
 | 15 | Click **Save**, then close and reopen the app. | No question: saving cleared the autosave. | |
 | 16 | Click a step (so `*`), wait 3 s, close the app normally with the X, and reopen it. | It asks "Live DAW was closed without saving. Recover...". Click **Discard**: the song opens as it was last saved. | |
 | 17 | Look at the **Controllers** part of the right-hand panel with the MPK connected. | The MPK shows its mapping and there's **no** "WARNING: no PANIC" line. | |
-| 18 | Connect another MIDI controller (any keyboard or pad controller), enable it in **Audio settings**. | Unless it's mapped with a PANIC control, a line reads "WARNING: no PANIC on *its name* - Learn MIDI... > PANIC". Use **Learn MIDI... > PANIC** and press a button on it: the warning goes. Tell me its make and model, so it gets a proper mapping. | |
+| 18 | Connect another MIDI controller (any keyboard or pad controller), enable it in **Audio settings**. | Unless it's mapped with a PANIC control, a line reads "WARNING: no PANIC on *its name* - Learn MIDI... > PANIC". Use **Learn MIDI... > PANIC** and press a button on it: the warning goes. (The Keystation Mini 32 has its own mapping and shows no warning: see `docs/tests/keystation-mini-32.md`.) | |
 | 19 | Set Windows to turn the screen off after 1 minute (Settings > System > Power). Leave the app running, idle, with another window (e.g. a browser) in front, for 2 minutes. | The screen stays on. Close the app: after a minute the screen goes off as set. Put the setting back. | |
 
 ## What to send back

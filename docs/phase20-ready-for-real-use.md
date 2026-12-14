@@ -26,6 +26,8 @@ JUCE 8 is dual-licensed: AGPLv3, or JUCE's own licence with tiers by revenue (St
 
 The build is the same either way. Until you choose, the installer's licence page says the app is a personal build, not for redistribution.
 
+**Decided 2026-12-14:** the app is only for the owner's own use and performances, and won't be shared. So nothing needs choosing: JUCE's licence only matters when the app or its source goes to someone else. If that ever changes, the options above still apply. The installer's licence page says the same.
+
 ## Choices
 
 - **Inno Setup** for the installer: free, scriptable, already on GitHub's Windows runners. No code signing (it needs a paid certificate): Windows SmartScreen will warn on first run; "More info → Run anyway".

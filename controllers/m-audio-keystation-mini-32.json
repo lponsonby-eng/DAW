@@ -1,0 +1,9 @@
+{
+  "format": "livedaw-controller",
+  "version": 1,
+  "name": "M-Audio Keystation Mini 32",
+  "match": ["Keystation Mini 32"],
+  "bindings": [
+    { "cc": 1, "action": "none", "doubleTap": "panic" }
+  ]
+}
