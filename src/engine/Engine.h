@@ -196,6 +196,43 @@ public:
     /** The song order entry playing (0-based), or -1. */
     int orderPosition() const noexcept { return orderPosNow.load (std::memory_order_relaxed); }
 
+    // --- The session grid (phase 18, docs/phase18-session-grid.md) ----------------------------
+    /** A track plays its part in another section (sectionId), or follows the playing section
+        again (sectionId ""), from the next bar line or when the playing section starts over.
+        Launched while stopped, it starts with Play. Message thread. */
+    void launchCell (std::string_view trackId, std::string_view sectionId, bool atNextBar) noexcept
+    {
+        cellRequests.push ({ sectionKey (trackId), sectionId.empty() ? 0 : sectionKey (sectionId), false, atNextBar });
+    }
+    /** A track stops, at the same moment a launch would. Message thread. */
+    void stopCell (std::string_view trackId, bool atNextBar) noexcept { cellRequests.push ({ sectionKey (trackId), 0, true, atNextBar }); }
+
+    /** What the grid shows for the song's track at index (as last published). */
+    struct CellView
+    {
+        std::uint64_t playing = 0;  // the section whose part plays (0: stopped, or the transport is)
+        bool stopped = false;       // the track was stopped from the grid
+        bool pinned = false;        // it plays another section's part rather than following
+        bool waiting = false;       // a launch is waiting
+        std::uint64_t waitingKey = 0;  // ... for this section (0: back to following)
+        bool waitingStop = false;      // ... to stop it
+    };
+    CellView cellView (int trackIndex) const noexcept
+    {
+        CellView v;
+        if (trackIndex < 0 || trackIndex >= maxTracks)
+            return v;
+        const auto i = static_cast<std::size_t> (trackIndex);
+        v.playing = cellPlayingNow[i].load (std::memory_order_relaxed);
+        v.waitingKey = cellWaitingNow[i].load (std::memory_order_relaxed);
+        const auto f = cellFlagsNow[i].load (std::memory_order_relaxed);
+        v.stopped = (f & 1) != 0;
+        v.pinned = (f & 2) != 0;
+        v.waiting = (f & 4) != 0;
+        v.waitingStop = (f & 8) != 0;
+        return v;
+    }
+
     /** Bar lines passed since the app started (the first bar of each play counts). */
     std::uint64_t barCount() const noexcept { return barsPassed.load(); }
     /** The bar playing now, counted from 1 at play (clip bars use the same numbers); 0 when stopped. */
@@ -263,7 +300,8 @@ private:
     void resolveClipAudio() noexcept;
     void stopClips (bool fade) noexcept;
     void scheduleSynth (const commands::Song* song, int numSamples) noexcept;
-    void triggerSynthStep (const commands::Song* song, const SectionPosition& at, std::int64_t stepInBar, int offset, std::int64_t atSample) noexcept;
+    void triggerSynthStep (const commands::Song* song, const SectionPosition& at, std::int64_t stepInBar, int offset, std::int64_t atSample,
+                           const TrackCell* cellSet) noexcept;
     /** A track's part in a section (clamped: a conformed song has one per section). */
     static const commands::Part& partIn (const commands::Track& t, int section) noexcept
     {
@@ -421,6 +459,23 @@ private:
     std::array<TrackState, maxTracks> trackStates {};
     void triggerDrum (const commands::Track&, TrackState&) noexcept;
     std::array<int, maxTracks> trackSlot {};  // song track index -> trackStates index
+    // The session grid: each track's cell and the launch waiting for it, by trackStates index.
+    struct CellRequest
+    {
+        std::uint64_t track = 0;
+        std::uint64_t key = 0;
+        bool stop = false;
+        bool atNextBar = false;
+    };
+    SpscQueue<CellRequest, 256> cellRequests;
+    std::array<TrackCell, maxTracks> cells {};
+    std::array<CellLaunch, maxTracks> cellLaunches {};
+    std::array<std::atomic<std::uint64_t>, maxTracks> cellPlayingNow {}, cellWaitingNow {};
+    std::array<std::atomic<std::uint8_t>, maxTracks> cellFlagsNow {};
+    void takeCellRequests() noexcept;
+    void publishCells (const commands::Song*) noexcept;
+    int slotOf (std::uint64_t idHash) const noexcept;
+    CellPlay trackPlay (const commands::Song&, const commands::Track&, int slot, const SectionPosition&, const TrackCell* cellSet) const noexcept;
     int mappedTracks = 0;
     const commands::Song* mappedSong = nullptr;
     const ClipBank* mappedBank = nullptr;

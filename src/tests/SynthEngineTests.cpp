@@ -607,3 +607,119 @@ TEST_CASE ("stopping at the section's end can be called off, and Stop clears it"
     CHECK_FALSE (rig.engine.stoppingAtSectionEnd());
     CHECK (rig.engine.sectionEndStops() == 0);  // a plain Stop doesn't count
 }
+
+// --- The session grid (phase 18) -------------------------------------------------------------------
+
+TEST_CASE ("a track launched into another section's part plays it in time, then stops and follows again", "[engine][cells]")
+{
+    const int blockSize = GENERATE (64, 113, 128);
+    CAPTURE (blockSize);
+    SynthRig rig (blockSize);
+    rig.publishNow (sectionSong (1));
+    rig.engine.play();
+    rig.runUntil (barSamples / 2);
+    rig.engine.launchCell ("bass", "c", false);  // waits for a's next start: bar 2
+    rig.runUntil (barSamples / 2 + 1024);
+    CHECK (rig.engine.cellView (0).waiting);
+    CHECK (rig.engine.cellView (0).waitingKey == sectionKey ("c"));
+    rig.runUntil (3 * barSamples - 2000);
+    CHECK (keysAtBars (rig.plugin, 3) == std::vector<int> { 40, 60, 60 });
+    CHECK (rig.plugin.times (0x90, 60).front() == barSamples);  // on the exact sample
+    CHECK (rig.engine.playingSectionKey() == sectionKey ("a"));  // the song didn't move
+    const auto pinned = rig.engine.cellView (0);
+    CHECK (pinned.pinned);
+    CHECK_FALSE (pinned.waiting);
+    CHECK (pinned.playing == sectionKey ("c"));
+
+    rig.engine.stopCell ("bass", true);
+    rig.runUntil (4 * barSamples - 2000);
+    CHECK (keysAtBars (rig.plugin, 4)[3] == 0);  // stopped: silent
+    CHECK (rig.engine.cellView (0).stopped);
+    CHECK (rig.engine.cellView (0).playing == 0);
+
+    rig.engine.launch ("b", true);  // a section launch puts every track back on the song
+    rig.runUntil (5 * barSamples - 2000);
+    CHECK (keysAtBars (rig.plugin, 5)[4] == 50);
+    CHECK_FALSE (rig.engine.cellView (0).pinned);
+    CHECK_FALSE (rig.engine.cellView (0).stopped);
+}
+
+TEST_CASE ("back to the song from the grid, and Stop forgets the grid", "[engine][cells]")
+{
+    SynthRig rig;
+    rig.publishNow (sectionSong (1));
+    rig.engine.play();
+    rig.runUntil (barSamples / 2);
+    rig.engine.launchCell ("bass", "b", true);
+    rig.runUntil (2 * barSamples - 2000);
+    rig.engine.launchCell ("bass", "", true);  // follow the song again
+    rig.runUntil (3 * barSamples - 2000);
+    CHECK (keysAtBars (rig.plugin, 3) == std::vector<int> { 40, 50, 40 });
+
+    rig.engine.launchCell ("bass", "c", true);
+    rig.runUntil (4 * barSamples - 2000);
+    rig.engine.stop();
+    rig.runUntil (4 * barSamples + 1024);
+    rig.plugin.events.clear();
+    const auto restart = rig.played;
+    rig.engine.play();
+    rig.runUntil (restart + barSamples / 2);
+    bool heard40 = false;
+    for (const auto& e : rig.plugin.notes (0x90))
+        heard40 = heard40 || e.key == 40;
+    CHECK (heard40);
+    CHECK_FALSE (rig.engine.cellView (0).pinned);
+}
+
+TEST_CASE ("launching cells allocates nothing on the audio thread", "[engine][cells][realtime]")
+{
+    SynthRig rig;
+    rig.publishNow (sectionSong (1));
+    rig.engine.play();
+    rig.runUntil (barSamples / 2);
+    test::resetRealtimeViolations();
+    rig.engine.launchCell ("bass", "c", true);
+    rig.runUntil (2 * barSamples);
+    rig.engine.stopCell ("bass", false);
+    rig.runUntil (4 * barSamples);
+    rig.engine.launchCell ("bass", "", true);
+    rig.runUntil (5 * barSamples);
+    CHECK_FALSE (test::realtimeViolations().any());
+}
+
+TEST_CASE ("a drum track launched into another section plays that section's steps", "[engine][cells]")
+{
+    for (const bool launched : { false, true })
+    {
+        CAPTURE (launched);
+        SynthRig rig;
+        Song s = songWith ({});
+        Track kick;
+        kick.id = "kick";
+        kick.name = "Kick";
+        kick.instrument = Instrument::kick;
+        kick.volume = 0.8f;
+        s.tracks = { kick };
+        s.sections = { { "a", "A", 1 }, { "b", "B", 1 } };
+        conform (s);
+        s.tracks[0].parts[0].steps = {};
+        s.tracks[0].parts[1].steps = patternFromSteps ({ 0 });  // only B has a kick
+        rig.publishNow (s);
+        if (launched)
+            rig.engine.launchCell ("kick", "b", false);  // while stopped: from bar 1
+        rig.engine.play();
+        // The test plugin outputs a steady level; a kick shows as movement around it.
+        float low = 1.0e9f, high = -1.0e9f;
+        rig.runUntil (2048);
+        while (rig.played < barSamples / 4)
+        {
+            rig.block();
+            for (const float v : rig.left)
+            {
+                low = std::min (low, v);
+                high = std::max (high, v);
+            }
+        }
+        CHECK ((high - low > 0.05f) == launched);
+    }
+}
