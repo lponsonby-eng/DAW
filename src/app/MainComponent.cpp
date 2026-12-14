@@ -8,6 +8,7 @@
 #include "claude/Prompt.h"
 #include "commands/SongFile.h"
 #include "common/BuildInfo.h"
+#include "app/CrashHandler.h"
 
 namespace livedaw
 {
@@ -363,7 +364,7 @@ MainComponent::MainComponent()
     showGuard.setOn (claudePanel->showMode());
     claudePanel->onShowMode = [this] (bool on) {
         showGuard.setOn (on);
-        monitorLines.add (on ? "Show mode on: Claude can only prepare new sections" : "Show mode off");
+        note (on ? "Show mode on: Claude can only prepare new sections" : "Show mode off");
     };
     soundMatcher = std::make_unique<SoundMatcher> (*settings);
     addAndMakeVisible (*claudePanel);
@@ -389,6 +390,8 @@ MainComponent::MainComponent()
             setlistPos = pos;
         refreshSetlistControls();
     }
+
+    startLogging();
 
     // Unsaved changes from last time (a crash, or quitting without saving)?
     autosave = std::make_unique<commands::Autosave> (
@@ -585,7 +588,7 @@ void MainComponent::handleControl (const ControllerHub::Event& ev)
                           && ((ev.event.bytes[0] & 0xF0) == 0x80 || ev.event.bytes[2] == 0);
         if (! noteOff)
         {
-            monitorLines.add (ev.device + ":  " + controllerHub.learn (ev.device, ev.event, learning->action, learning->track));
+            note (ev.device + ":  " + controllerHub.learn (ev.device, ev.event, learning->action, learning->track));
             learning.reset();
             while (monitorLines.size() > 8)
                 monitorLines.remove (0);
@@ -631,7 +634,7 @@ void MainComponent::handleControl (const ControllerHub::Event& ev)
     if (! monitorLines.isEmpty() && ev.event.control == controllers::ControlKind::cc && prefix != line && monitorLines[monitorLines.size() - 1].startsWith (prefix))
         monitorLines.set (monitorLines.size() - 1, line);
     else
-        monitorLines.add (line);
+        note (line);
     while (monitorLines.size() > 8)
         monitorLines.remove (0);
 }
@@ -905,6 +908,8 @@ juce::String MainComponent::pluginStatusText()
 
 void MainComponent::edit (const commands::Command& command, const juce::String& label, const std::optional<std::string>& coalesceKey)
 {
+    if (! coalesceKey)  // (a knob drag is one line in the monitor already)
+        logLine ("Edit: " + label);
     if (waitForBarToggle.getToggleState() && engine.isPlaying())
         store.enqueue ({ command }, label.toStdString());
     else
@@ -1003,6 +1008,60 @@ juce::File MainComponent::songFolder() const
     return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory);
 }
 
+// --- The session log and crash reports (docs/phase20-ready-for-real-use.md) ----------------------
+
+void MainComponent::startLogging()
+{
+    logFolder = std::filesystem::path (settings->getFile().getParentDirectory().getChildFile ("logs").getFullPathName().toStdString());
+    // Reports written since the last start mean it crashed.
+    const auto lastStart = settings->getValue ("lastStartFileTime");
+    std::vector<std::filesystem::path> reports;
+    if (lastStart.isNotEmpty())
+        reports = logs::crashReportsSince (logFolder, std::filesystem::file_time_type (std::filesystem::file_time_type::duration (lastStart.getLargeIntValue())));
+    const juce::String version { std::string (buildVersion()) };
+    sessionLog.open (logFolder, ("Live DAW " + version + " started on " + juce::SystemStats::getOperatingSystemName()).toStdString(),
+                     logs::timeText (std::time (nullptr)));
+    installCrashHandler (sessionLog, logFolder, version.toStdString());
+    std::error_code ec;
+    const auto now = std::filesystem::last_write_time (sessionLog.file(), ec);
+    if (! ec)
+        settings->setValue ("lastStartFileTime", juce::String (static_cast<juce::int64> (now.time_since_epoch().count())));
+    settings->saveIfNeeded();
+    if (! reports.empty())
+    {
+        logLine ("The last session crashed: " + juce::String (reports.front().filename().string()));
+        juce::Timer::callAfterDelay (600, [safe = juce::Component::SafePointer<MainComponent> (this), report = reports.front()] {
+            if (safe != nullptr)
+                safe->offerCrashReport (report);
+        });
+    }
+}
+
+void MainComponent::offerCrashReport (const std::filesystem::path& report)
+{
+    juce::AlertWindow::showAsync (
+        juce::MessageBoxOptions()
+            .withIconType (juce::MessageBoxIconType::WarningIcon)
+            .withTitle ("Live DAW crashed last time")
+            .withMessage ("A crash report was saved:\n" + juce::String (report.string())
+                          + "\n\nIt says what crashed and what led up to it. Attach it if you ask for help; nothing is sent anywhere.")
+            .withButton ("Show the report", 1)
+            .withButton ("OK", 0)
+            .withAssociatedComponent (this),
+        [report] (int result) {
+            if (result == 1)
+                juce::File (report.string()).revealToUser();
+        });
+}
+
+void MainComponent::logLine (const juce::String& line) { sessionLog.add (line.toStdString(), logs::timeText (std::time (nullptr))); }
+
+void MainComponent::note (const juce::String& line)
+{
+    monitorLines.add (line);
+    logLine (line);
+}
+
 void MainComponent::offerRecovery (commands::Autosave::Recovery recovery)
 {
     const juce::String title (recovery.song.title);
@@ -1035,7 +1094,7 @@ void MainComponent::offerRecovery (commands::Autosave::Recovery recovery)
             const juce::File source (juce::String (shared->sourceFile));
             self.songFile = shared->sourceFile.empty() || ! juce::File::isAbsolutePath (juce::String (shared->sourceFile)) ? juce::File() : source;
             self.savedVersion = std::numeric_limits<std::uint64_t>::max();  // unsaved
-            self.monitorLines.add ("Recovered unsaved changes to \"" + juce::String (shared->song.title) + "\"");
+            self.note ("Recovered unsaved changes to \"" + juce::String (shared->song.title) + "\"");
             self.syncSong();
             self.refreshSongControls();
         });
@@ -1878,7 +1937,7 @@ void MainComponent::watchAudioDevice()
     {
         endTake (false);  // a recording take ends with what it has
         engine.releaseAll();
-        monitorLines.add ("Audio interface lost: stopped, reconnecting");
+        note ("Audio interface lost: stopped, reconnecting");
     }
     if (actions.tryReopen)
         reopenAudioDevice();
@@ -1894,7 +1953,7 @@ void MainComponent::watchAudioDevice()
     {
         if (state == DeviceWatch::State::back && deviceStateShown == DeviceWatch::State::lost)
         {
-            monitorLines.add ("Audio back after " + juce::String (deviceWatch.lastOutageMs() / 1000.0, 1) + " s");
+            note ("Audio back after " + juce::String (deviceWatch.lastOutageMs() / 1000.0, 1) + " s");
             refreshStatus();
         }
         deviceStateShown = state;
@@ -2045,7 +2104,7 @@ void MainComponent::pollTake()
         engine.setRecording (false);
         store.endTake();
         take.reset();
-        monitorLines.add ("Take ended: another section started");
+        note ("Take ended: another section started");
         syncSong();
         return;
     }
@@ -2074,7 +2133,7 @@ void MainComponent::launchSection (int index)
     const bool nextBar = switchAtBox.getSelectedId() == 2;
     engine.launch (sec.id, nextBar);
     showGuard.release (sec.id);  // launched: the musician's now
-    monitorLines.add ("Launch " + juce::String (sec.name) + (engine.isPlaying() ? (nextBar ? " at the next bar" : " at the section end") : " (Play starts there)"));
+    note ("Launch " + juce::String (sec.name) + (engine.isPlaying() ? (nextBar ? " at the next bar" : " at the section end") : " (Play starts there)"));
 }
 
 void MainComponent::launchNextSection()
@@ -2137,7 +2196,7 @@ void MainComponent::showGrid()
             const auto& sec = song.sections[static_cast<std::size_t> (section)];
             engine.launchCell (t.id, sec.id, nextBar());
             showGuard.release (sec.id);
-            monitorLines.add (juce::String (t.name) + ": launch " + juce::String (sec.name) + "'s part"
+            note (juce::String (t.name) + ": launch " + juce::String (sec.name) + "'s part"
                               + (engine.isPlaying() ? (nextBar() ? " at the next bar" : " when its section starts over") : " (from Play)"));
         };
         grid.onStop = [this, nextBar] (int track) {
@@ -2146,7 +2205,7 @@ void MainComponent::showGrid()
                 return;
             const auto& t = song.tracks[static_cast<std::size_t> (track)];
             engine.stopCell (t.id, nextBar());
-            monitorLines.add (juce::String (t.name) + ": stop");
+            note (juce::String (t.name) + ": stop");
         };
         grid.onFollow = [this, nextBar] (int track) {
             const auto song = store.projected();
@@ -2154,7 +2213,7 @@ void MainComponent::showGrid()
                 return;
             const auto& t = song.tracks[static_cast<std::size_t> (track)];
             engine.launchCell (t.id, {}, nextBar());
-            monitorLines.add (juce::String (t.name) + ": back to the song");
+            note (juce::String (t.name) + ": back to the song");
         };
     }
     refreshGrid (store.projected());
@@ -2669,6 +2728,7 @@ std::string MainComponent::vetoTool (const commands::ToolOutcome& outcome)
 std::string MainComponent::applyEdit (const std::vector<commands::Command>& commands, const std::string& label)
 {
     showGuard.applied (commands);
+    logLine ("Claude: " + juce::String (label));
     std::string note;
     if (waitForBarToggle.getToggleState() && engine.isPlaying())
     {
@@ -2696,6 +2756,7 @@ std::string MainComponent::undoLatest()
 
 void MainComponent::panic()
 {
+    logLine ("PANIC");
     engine.panic();
     while (store.cancelLastPending()) {}  // nothing queued lands after a PANIC
     if (claudePanel != nullptr)
@@ -2715,6 +2776,13 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     {
         togglePlay();
         return true;
+    }
+    // The manual script's deliberate crash, only when the settings file allows it.
+    if (key == juce::KeyPress (juce::KeyPress::F12Key, juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::shiftModifier | juce::ModifierKeys::altModifier, 0)
+        && settings->getBoolValue ("testCrashKey", false))
+    {
+        logLine ("Test crash (Ctrl+Alt+Shift+F12)");
+        crashForTesting();
     }
     // 1-9 launch sections.
     if (const auto c = key.getKeyCode(); c >= '1' && c <= '9' && ! key.getModifiers().isAnyModifierKeyDown())
@@ -2809,6 +2877,11 @@ void MainComponent::timerCallback()
         else
             pollTake();
     }
+    if (engine.isPlaying() != playingLogged)
+    {
+        playingLogged = engine.isPlaying();
+        logLine (playingLogged ? "Playing" : "Stopped");
+    }
     watchAudioDevice();
     tickSetlist();
     tickShowRecording();
@@ -2845,7 +2918,7 @@ void MainComponent::timerCallback()
     pollPreview();
     if (learning && juce::Time::getMillisecondCounterHiRes() > learning->until)
     {
-        monitorLines.add ("Learning " + learning->what + ": timed out");
+        note ("Learning " + learning->what + ": timed out");
         learning.reset();
     }
     if (--refreshCountdown <= 0)

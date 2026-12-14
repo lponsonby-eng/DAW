@@ -28,6 +28,7 @@
 #include "clips/ClipLoader.h"
 #include "commands/CommandStore.h"
 #include "commands/ShowMode.h"
+#include "logs/SessionLog.h"
 #include "commands/NoteRecorder.h"
 #include "commands/SongSync.h"
 #include "engine/Engine.h"
@@ -173,6 +174,14 @@ private:
     juce::AudioDeviceManager deviceManager;
     ControllerHub controllerHub { deviceManager, engine };
     juce::StringArray monitorLines;
+    // The session log and crash reports (phase 20).
+    logs::SessionLog sessionLog;
+    std::filesystem::path logFolder;
+    void note (const juce::String& line);  // to the MIDI monitor and the session log
+    void logLine (const juce::String& line);
+    void startLogging();
+    void offerCrashReport (const std::filesystem::path& report);
+    bool playingLogged = false;
     juce::StringArray mappingProblems;
     int refreshCountdown = 0;
     std::unique_ptr<juce::FileChooser> chooser;

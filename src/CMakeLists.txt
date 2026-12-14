@@ -7,6 +7,7 @@ add_library(livedaw_core STATIC
     claude/SidecarClient.cpp
     clips/ClipLoader.cpp
     commands/CommandStore.cpp
+    logs/SessionLog.cpp
     commands/NoteRecorder.cpp
     commands/ShowMode.cpp
     commands/Autosave.cpp
@@ -97,6 +98,7 @@ if(LIVEDAW_BUILD_APP)
         app/ClaudePanel.cpp
         app/ControllerHub.cpp
         app/KeepAwake.cpp
+        app/CrashHandler.cpp
         app/SectionStrip.cpp
         app/SessionGrid.cpp
         app/SongOrder.cpp
@@ -124,6 +126,9 @@ if(LIVEDAW_BUILD_APP)
         JUCE_USE_MP3AUDIOFORMAT=1
         JUCE_DISPLAY_SPLASH_SCREEN=0)
 
+    if(WIN32)
+        target_link_libraries(LiveDAW PRIVATE dbghelp)  # crash minidumps
+    endif()
     target_link_libraries(LiveDAW
         PRIVATE
             livedaw_core
@@ -209,6 +214,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SongSyncTests.cpp
         tests/ClaudeSessionTests.cpp
         tests/ShowModeTests.cpp
+        tests/SessionLogTests.cpp
         tests/ClapRendererTests.cpp
         tests/PresetsTests.cpp
         tests/PromptTests.cpp
