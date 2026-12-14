@@ -38,6 +38,25 @@ jobs:
       - name: Test
         # A test that hangs fails after 2 minutes, by name, instead of holding the job for hours.
         run: ctest --test-dir build --build-config Release --output-on-failure --timeout 120
+      - name: Build the installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc /Q /DAppVersion=0.1.0 "/DSourceDir=$PWD\build\src\LiveDAW_artefacts\Release" installer\LiveDAW.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Keep the installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-daw-setup
+          path: installer/Output/*.exe
+          retention-days: 30
 
   analysis:
     name: Analysis sidecar (Python 3.11)

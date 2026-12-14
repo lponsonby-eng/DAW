@@ -1,0 +1,16 @@
+Live DAW - personal build
+
+This is a personal build of Live DAW for use on your own machines. It is
+not for redistribution.
+
+Live DAW is built with JUCE (https://juce.com), which is licensed under
+the AGPLv3 or the JUCE licence. Which applies to this app is the owner's
+decision, written down in docs/phase20-ready-for-real-use.md in the
+source. Until it is made, do not share this installer with others.
+
+The installer adds Live DAW to Program Files with a Start menu entry and
+an uninstaller. Your settings, logs, recordings and songs stay where they
+are when you uninstall.
+
+Nothing is sent anywhere by the app except your requests to Claude, and
+only when you use the Claude panel.
