@@ -23,5 +23,6 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase16b-synths.md](phase16b-synths.md) | Several synth tracks: each with its own Surge copy and sound, the keys and Record following the KEYS track, one copy crashing while the rest play |
 | [phase17a-setlist.md](phase17a-setlist.md) | The setlist: a show's songs in order, Next song at the end of a section, the next song's audio ready at once, unsaved changes kept |
 | [phase17b-cue-and-recording.md](phase17b-cue-and-recording.md) | The cue output: the click in the in-ears on outputs 3+4, never on the PA; recording the show to WAV across song changes, surviving a crash |
+| [phase17c-clock-and-macros.md](phase17c-clock-and-macros.md) | Beat repeat and echo throw from the screen and the MPK pads, PANIC ending them; MIDI clock out with Start and Stop driving other gear |
 
 Scripts for phases 4–11 use `songs/one-loop.json`, the single-loop example from before sections; `songs/example.json` now has an intro, verse and chorus.

@@ -150,7 +150,9 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Cue...: a second output pair for in-ear monitors carrying the click (metronome and count-in, never on the PA) and the song at its own level, through its own limiter. Record show: the main mix to a 24-bit WAV on a writer thread, playable after a crash, across song changes.
 - Tests: the ring buffer and WAV writer (exact samples, the header while recording, parts past 4 GB, errors), the engine's cue routing (bit-identical when off, click on the cue only, count-in, PANIC, too few channels), the recording equal to the main outputs, the real-time harness.
 
-**Phase 17c: MIDI clock and performance macros** — in progress; design `docs/phase17c-clock-and-macros.md`. Step 1 (engine: clock timing, beat repeat, echo throw; the clock sender) is built and tested. Next: the held controller actions, the app's performance row and Clock menu, the manual script.
+**Phase 17c: MIDI clock and performance macros** — built; design `docs/phase17c-clock-and-macros.md`; manual script `docs/tests/phase17c-clock-and-macros.md` to run on Windows.
+- A performance row: Filter, Repeat (held beat repeat, 1/4 to 1/32), Throw (held echo throw), Clock (MIDI clock out with Start and Stop, delayed by the output latency). Repeat and Throw are also held controller actions, acting on the MIDI thread. PANIC ends both. The song buttons were re-laid out so Samples... and Recreate... are on screen again.
+- Tests: clock timing exact to the sample (playing, stopped, after a count-in), the sender's order and timing, beat repeat (on the grid, the exact slice, the song unchanged after, no jumps at seams), echo throw, PANIC, held actions in the router, the real-time harness.
 
 **Phases 13–20** — planned in `docs/roadmap.md`: samples and drum kits, taking a song apart to recreate it, finding sounds online, a fuller sound (more synths, effects, sidechain), the stage (setlist, cue output, recording), clips per track, Claude on stage in a safe show mode, and getting ready for real use.
 

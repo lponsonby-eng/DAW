@@ -36,7 +36,7 @@ Expect **All tests passed**.
 | 10 | Right-click **Bass loop** → **Duck on kick** → **Off**, then **100%**. | Off: the bass is steady. 100%: the bass nearly vanishes on each kick and swells back over an 8th. | |
 | 11 | In **Effects...** drag **Duck time** to "quarter". | The swell back is slower: more pumping. Put it back to "8th". | |
 | 12 | Mute the **Kick** track. | The bass stops pumping (a muted kick doesn't duck anything). Unmute. | |
-| 13 | Turn the **Filter** knob (bottom row) slowly left. | Its box reads "low-pass" and a percentage; the whole mix gets darker and muffled, with no zipper noise. | |
+| 13 | Turn the **Filter** knob (the performance row, under the tracks) slowly left. | Its box reads "low-pass" and a percentage; the whole mix gets darker and muffled, with no zipper noise. | |
 | 14 | Turn it slowly right, past the middle. | Through "open" in the middle, then "high-pass": the kick and bass thin out until only hats and top are left. Double-click the knob: back to "open" at once, with no click. | |
 | 15 | With reverb on the snare and delay on the riff, press **PANIC**. | Instant silence: no reverb or echo tail rings on. **Unmute** and **Play**: the effects work again. | |
 | 16 | **Learn MIDI...** → **Filter (knob)**, then turn one of the MPK's knobs. | The MIDI monitor shows the knob bound to "filter". | |

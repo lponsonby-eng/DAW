@@ -50,3 +50,11 @@ The **Filter** knob moves to the same performance row, with Repeat, Throw and Cl
 2. Controllers: the held actions.
 3. The app: the performance row, the Clock menu.
 4. The manual script, docs and version line.
+
+## As built
+
+- **The performance row** sits under the song buttons: Filter, **Repeat 1/8** (the length is in its name; right-click to change, remembered in the settings), **Throw**, **Clock: off**. Both macro buttons light orange while held, from the screen or a controller.
+- **Clock timing:** the engine smooths each block's time against the audio clock (callbacks wobble, the sample count doesn't) and never sends out of order. On Windows the sender asks for 1 ms timers and a time-critical thread while it runs.
+- **Clock and output latency:** the delay is the interface's output latency plus one buffer, updated as the device changes.
+- **The song buttons' row** had grown wider than the column, which had pushed **Samples...** and **Recreate...** out of sight since phases 13 and 14; it's re-laid out to fit, with the performance row below it.
+- **Checked in the app** with a virtual JACK device: holding Repeat while playing (it lit and stuttered), and the Clock menu (this container has no MIDI outputs, so the sending is covered by the tests).

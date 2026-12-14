@@ -22,7 +22,7 @@ Expect **All tests passed**.
 
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
-| 1 | Start `Live DAW.exe`, open `songs/example.json`. | The version line says "phase 17b: cue and recording". Top right of the controls: **Cue: off**. | |
+| 1 | Start `Live DAW.exe`, open `songs/example.json`. | The version line says "phase 17b: cue and recording" (or later). Top right of the controls: **Cue: off**. | |
 | 2 | Click **Cue: off**. | A menu lists "Off", "Outputs 3+4" and further pairs; pairs your interface doesn't have are greyed out. | |
 | 3 | Choose **Outputs 3+4**. | The button reads **Cue: outputs 3+4**. The status panel says "Cue: outputs 3+4 (click on the cue only)". | |
 | 4 | Turn **Metronome** on and press **Play**. | The click is in the headphones on 3+4, with the song at half level. On outputs 1+2 you hear the song and **no click at all**. | |
