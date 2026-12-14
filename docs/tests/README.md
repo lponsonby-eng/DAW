@@ -26,6 +26,7 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase17c-clock-and-macros.md](phase17c-clock-and-macros.md) | Beat repeat and echo throw from the screen and the MPK pads, PANIC ending them; MIDI clock out with Start and Stop driving other gear |
 | [keystation-mini-32.md](keystation-mini-32.md) | The Keystation Mini 32: PANIC on a double-tap of the modulation button, the keys still playing the synth |
 | [phase20-ready-for-real-use.md](phase20-ready-for-real-use.md) | The installer from CI, first-run Setup, the session log, a deliberate crash and its report, uninstalling, and the engine's speed at 64 samples |
+| [phase15-find-sounds-online.md](phase15-find-sounds-online.md) | Freesound: the key, searching, previews, a sound on a drum and an audio track with its credit, undo, offline, and Claude searching |
 | [phase19-show-mode.md](phase19-show-mode.md) | Show mode: Claude refused anything the audience hears, preparing a new greyed section instead, which becomes the musician's once launched |
 | [phase18-session-grid.md](phase18-session-grid.md) | The session grid: a track launched into another section's part in time, stopped, put back on the song; Stop and PANIC resetting it |
 

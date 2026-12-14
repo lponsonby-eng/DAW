@@ -3326,7 +3326,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 20: ready for real use",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 15: find sounds online (all phases built)",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     g.setColour (panel);

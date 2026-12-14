@@ -41,3 +41,15 @@ Part of `docs/roadmap.md`, phase 15. Built without a go-ahead step, as agreed on
 3. Tools that answer later, and Claude's two tools.
 4. The Online tab in the app.
 5. The manual script, docs and version line.
+
+## As built (2026-12-14)
+
+All five steps are built as designed, with these details:
+
+- **The Samples window has tabs:** Library (the phase 13 browser) and Online (Freesound). The key is pasted there and kept in the settings file only (`freesoundKey`); the box empties after saving.
+- **Claude's tools wait without blocking.** A new tool kind, *later*, hands the call to the app and the conversation waits; the panel shows **Working...** until the answer comes. Other tools in the same reply run at once, and the results go back to Claude in the order it asked. Stop or PANIC while waiting drops the answer when it arrives, and the conversation stays valid.
+- **Before anything starts,** Claude is told if there's no key, the analysis sidecar can't run, or (for a download) the song isn't saved.
+- **A sound used** on a drum track becomes its sample (in every section); on an audio track, a clip in the section being edited (or the one Claude names), on bar 1 unless another is given. The sound and its credit are one edit, with one undo.
+- **Show mode** (phase 19) applies when a download lands: a drum sample changes every section, so it's refused; a clip in a section Claude made is allowed.
+- **Previews are cached** in the temp folder (`LiveDAW-freesound`), so clicking a result again, or using it, doesn't download it twice.
+- **Checked here:** the Online tab in the app reached Freesound through the sidecar, and a refused key gave the right message. A working search and download weren't possible without your key; the sidecar's handling of Freesound's replies is covered by its tests against a fake Freesound, and the app's by `[freesound]` tests.
