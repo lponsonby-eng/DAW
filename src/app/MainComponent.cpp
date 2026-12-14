@@ -256,6 +256,35 @@ MainComponent::MainComponent()
     filterKnob.updateText();
     filterKnob.setTooltip ("Master filter: turn left to cut the highs, right to cut the lows. Double-click to open it again. Not saved with the song.");
     filterKnob.onValueChange = [this] { engine.setFilter (static_cast<float> (filterKnob.getValue())); };
+    addAndMakeVisible (repeatButton);
+    repeatButton.setTooltip ("Hold: loop the last beat slice in time (right-click: its length). Also on a controller: Learn MIDI...");
+    repeatButton.setWantsKeyboardFocus (false);
+    repeatButton.onHold = [this] (bool held) { engine.setBeatRepeat (held); };
+    repeatButton.onMenu = [this] { showRepeatMenu(); };
+    addAndMakeVisible (throwButton);
+    throwButton.setTooltip ("Hold: the whole mix into the delay; let go and the echoes ring out");
+    throwButton.setWantsKeyboardFocus (false);
+    throwButton.onHold = [this] (bool held) { engine.setEchoThrow (held); };
+    addAndMakeVisible (clockButton);
+    clockButton.setTooltip ("Send MIDI clock (and Start/Stop) to lights or other gear");
+    clockButton.setWantsKeyboardFocus (false);
+    clockButton.onClick = [this] { showClockMenu(); };
+    engine.setRepeatLength (juce::jlimit (1, 8, settings->getIntValue ("repeatLength", 4)));
+    clockSender = std::make_unique<sync::ClockSender> (
+        [this] (std::uint8_t& status, std::int64_t& nanos) {
+            Engine::ClockEvent e;
+            if (! engine.popClockEvent (e))
+                return false;
+            status = e.status;
+            nanos = e.nanos;
+            return true;
+        },
+        [this] (std::uint8_t status) {
+            if (clockOutput != nullptr)
+                clockOutput->sendMessageNow (juce::MidiMessage (static_cast<int> (status)));
+        });
+    if (const auto id = settings->getValue ("clockOutput"); id.isNotEmpty())
+        openClockOutput (id);
     addAndMakeVisible (filterLabel);
     filterLabel.setText ("Filter", juce::dontSendNotification);
     filterLabel.setColour (juce::Label::textColourId, juce::Colours::white);
@@ -371,6 +400,9 @@ MainComponent::~MainComponent()
     autosave->quitCleanly();  // unsaved changes stay in the autosave, offered at the next start
     deviceManager.removeChangeListener (this);
     deviceManager.removeAudioCallback (&audioHost);
+    engine.setClockOut (false);
+    clockSender->stop();
+    clockOutput.reset();
     showRecorder.stop();
     engine.setRecordRing (nullptr);
     for (auto& s : supervisors)
@@ -499,6 +531,8 @@ void MainComponent::showLearnMenu()
     item ("Master volume (knob)", Action::masterVolume);
     item ("Filter (knob)", Action::filter);
     item ("Next song", Action::nextSong);
+    item ("Beat repeat (hold)", Action::beatRepeat);
+    item ("Echo throw (hold)", Action::echoThrow);
     menu.addSeparator();
     const auto song = store.projected();
     {
@@ -1317,6 +1351,90 @@ void MainComponent::refreshSetlistControls()
     nextSongButton.setColour (juce::TextButton::textColourOffId, nextSongArmed ? juce::Colours::black : juce::Colours::white);
     if (setlistWindow != nullptr)
         setlistWindow->editor().show (setlist, setlistFile.getFileName(), setlistPos);
+}
+
+// --- Performance macros and MIDI clock (docs/phase17c-clock-and-macros.md) ---------------------
+
+void MainComponent::showRepeatMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Repeat length");
+    const int now = engine.repeatLengthNow();
+    for (const auto& [name, v] : { std::pair { "1/4", 8 }, { "1/8", 4 }, { "1/16", 2 }, { "1/32", 1 } })
+        menu.addItem (name, true, now == v, [this, v = v] {
+            engine.setRepeatLength (v);
+            settings->setValue ("repeatLength", v);
+            settings->saveIfNeeded();
+        });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (repeatButton));
+}
+
+void MainComponent::showClockMenu()
+{
+    const auto current = settings->getValue ("clockOutput");
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("MIDI clock out");
+    menu.addItem ("Off", true, current.isEmpty(), [this] { openClockOutput ({}); });
+    const auto devices = juce::MidiOutput::getAvailableDevices();
+    if (devices.isEmpty())
+        menu.addItem ("(no MIDI outputs found)", false, false, [] {});
+    for (const auto& d : devices)
+        menu.addItem (d.name, true, d.identifier == current, [this, id = d.identifier] { openClockOutput (id); });
+    menu.addSeparator();
+    menu.addItem ("24 clocks a beat at the song's tempo, Start on bar 1, Stop on stop; delayed to match what's heard.", false, false, [] {});
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (clockButton));
+}
+
+void MainComponent::openClockOutput (const juce::String& identifier)
+{
+    engine.setClockOut (false);
+    clockSender->stop();
+    clockOutput.reset();
+    {
+        Engine::ClockEvent stale;
+        while (engine.popClockEvent (stale)) {}
+    }
+    settings->setValue ("clockOutput", identifier);
+    settings->saveIfNeeded();
+    if (identifier.isEmpty())
+    {
+        clockButton.setButtonText ("Clock: off");
+        return;
+    }
+    juce::String name = identifier;
+    for (const auto& d : juce::MidiOutput::getAvailableDevices())
+        if (d.identifier == identifier)
+            name = d.name;
+    clockOutput = juce::MidiOutput::openDevice (identifier);
+    if (clockOutput == nullptr)
+    {
+        clockButton.setButtonText ("Clock: " + name + " (not found)");
+        return;
+    }
+    clockSender->start();
+    engine.setClockOut (true);
+    clockButton.setButtonText ("Clock: " + name);
+}
+
+void MainComponent::tickMacros()
+{
+    repeatButton.setButtonText ([this] {
+        switch (engine.repeatLengthNow())
+        {
+            case 8: return "Repeat 1/4";
+            case 2: return "Repeat 1/16";
+            case 1: return "Repeat 1/32";
+            default: return "Repeat 1/8";
+        }
+    }());
+    repeatButton.showOn (engine.beatRepeatHeld());
+    throwButton.showOn (engine.echoThrowing());
+    // The clock goes out when the audience hears its beat: after the interface's output latency.
+    if (auto* device = deviceManager.getCurrentAudioDevice(); device != nullptr && device->getCurrentSampleRate() > 0.0)
+    {
+        const double samples = device->getOutputLatencyInSamples() + device->getCurrentBufferSizeSamples();
+        clockSender->setDelayNanos (static_cast<std::int64_t> (samples / device->getCurrentSampleRate() * 1.0e9));
+    }
 }
 
 // --- The cue output and recording the show (docs/phase17b-cue-and-recording.md) -----------------
@@ -2605,6 +2723,7 @@ void MainComponent::timerCallback()
     watchAudioDevice();
     tickSetlist();
     tickShowRecording();
+    tickMacros();
     refreshSectionStrip();
     sectionStrip.tick();
     if (! recoveryQuestionOpen)
@@ -2897,24 +3016,26 @@ void MainComponent::resized()
         sectionStrip.setBounds (sectionsRow.reduced (0, 2));
         area.removeFromTop (6);
     }
-    trackViewport.setBounds (area.removeFromTop (std::min (area.getHeight() - 48, 8 * TrackRow::height + 4)));
+    trackViewport.setBounds (area.removeFromTop (std::min (area.getHeight() - 88, 8 * TrackRow::height + 4)));
     area.removeFromTop (8);
+    // Two rows under the tracks: the song's buttons, then the performance row.
     auto bottomRow = area.removeFromTop (40);
-    addAudioButton.setBounds (bottomRow.removeFromLeft (180).reduced (0, 4));
-    bottomRow.removeFromLeft (8);
-    addSynthButton.setBounds (bottomRow.removeFromLeft (140).reduced (0, 4));
-    bottomRow.removeFromLeft (8);
-    effectsButton.setBounds (bottomRow.removeFromLeft (90).reduced (0, 4));
-    bottomRow.removeFromLeft (16);
-    filterLabel.setBounds (bottomRow.removeFromLeft (44));
-    filterKnob.setBounds (bottomRow.removeFromLeft (150));
+    for (auto [button, width] : { std::pair<juce::Component*, int> { &addAudioButton, 160 }, { &addSynthButton, 130 }, { &effectsButton, 86 },
+                                  { &learnButton, 120 }, { &samplesButton, 110 }, { &recreateButton, 110 } })
+    {
+        button->setBounds (bottomRow.removeFromLeft (std::min (width, bottomRow.getWidth())).reduced (0, 4));
+        bottomRow.removeFromLeft (std::min (8, bottomRow.getWidth()));
+    }
+    auto perfRow = area.removeFromTop (40);
+    filterLabel.setBounds (perfRow.removeFromLeft (44));
+    filterKnob.setBounds (perfRow.removeFromLeft (150));
+    perfRow.removeFromLeft (16);
+    repeatButton.setBounds (perfRow.removeFromLeft (110).reduced (0, 4));
+    perfRow.removeFromLeft (8);
+    throwButton.setBounds (perfRow.removeFromLeft (90).reduced (0, 4));
+    perfRow.removeFromLeft (16);
+    clockButton.setBounds (perfRow.removeFromLeft (std::min (260, perfRow.getWidth())).reduced (0, 4));
     otherDeviceButton.setBounds (getLocalBounds().removeFromBottom (44).removeFromLeft (240).reduced (8, 6));
-    bottomRow.removeFromLeft (16);
-    learnButton.setBounds (bottomRow.removeFromLeft (160).reduced (0, 4));
-    bottomRow.removeFromLeft (8);
-    samplesButton.setBounds (bottomRow.removeFromLeft (120).reduced (0, 4));
-    bottomRow.removeFromLeft (8);
-    recreateButton.setBounds (bottomRow.removeFromLeft (120).reduced (0, 4));
     trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
     for (std::size_t i = 0; i < trackRows.size(); ++i)
         trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);

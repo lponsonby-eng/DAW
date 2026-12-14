@@ -10,6 +10,8 @@
 #include "app/SongOrder.h"
 #include "app/EffectsWindow.h"
 #include "app/SetlistWindow.h"
+#include "app/HoldButton.h"
+#include "sync/ClockSender.h"
 #include "record/ShowRecorder.h"
 #include "app/SampleBrowser.h"
 #include "app/RecreateWindow.h"
@@ -215,6 +217,15 @@ private:
     bool askingAboutUnsaved = false;
     juce::Slider filterKnob;  // the master filter (phase 16): a performance control, not saved
     juce::Label filterLabel;
+    // Performance macros and MIDI clock (docs/phase17c-clock-and-macros.md).
+    HoldButton repeatButton { "Repeat 1/8" }, throwButton { "Throw" };
+    juce::TextButton clockButton { "Clock: off" };
+    std::unique_ptr<juce::MidiOutput> clockOutput;
+    std::unique_ptr<sync::ClockSender> clockSender;
+    void showRepeatMenu();
+    void showClockMenu();
+    void openClockOutput (const juce::String& identifier);
+    void tickMacros();
     juce::TextButton recordButton { "Record  (R)" };
     // The audio interface dropping out (phase 11).
     DeviceWatch deviceWatch;
