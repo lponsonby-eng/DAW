@@ -54,11 +54,13 @@ struct SetEffects
     std::optional<float> reverbSize, delayFeedback;
     std::optional<int> delaySteps, duckSteps;
 };
+/** Notes where a sound came from (phase 15). A credit for the same file replaces the old one. */
+struct AddCredit { Credit credit; };
 /** The whole song at once: a song rebuilt from an analysis (docs/phase14-recreate.md), as one undo. */
 struct ReplaceSong { Song song; };
 
 using Command = std::variant<SetTempo, SetMetronome, SetMasterVolume, UpdateTrack, ToggleStep, SetSteps, SetClips, AddTrack, RemoveTrack,
-                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample, ReplaceSong, SetEffects>;
+                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample, ReplaceSong, SetEffects, AddCredit>;
 
 /** The song after one command. Pure. Values are clamped to their ranges; tempo is rounded to
     0.01 BPM; clips are tidied (see tidyClips); commands naming a missing track, or adding a

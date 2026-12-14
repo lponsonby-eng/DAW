@@ -655,6 +655,12 @@ Song apply (Song song, const Command& command)
             song.orderLoops = c.loops;
         },
         [&] (const ReplaceSong& c) { song = c.song; },
+        [&] (const AddCredit& c) {
+            if (c.credit.file.empty() || c.credit.title.empty())
+                return;
+            std::erase_if (song.credits, [&c] (const Credit& old) { return old.file == c.credit.file; });
+            song.credits.push_back (c.credit);
+        },
         [&] (const SetEffects& c) {
             auto& e = song.effects;
             if (c.reverbSize && std::isfinite (*c.reverbSize)) e.reverbSize = *c.reverbSize;

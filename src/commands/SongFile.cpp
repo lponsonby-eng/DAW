@@ -327,7 +327,7 @@ namespace
             fail ("the song", "must be a JSON object");
         const bool sectioned = j.contains ("version") && j["version"].is_number_integer() && j["version"].get<int>() >= 3;
         if (sectioned)
-            onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "sections", "order", "orderLoops", "effects", "tracks" });
+            onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "sections", "order", "orderLoops", "effects", "tracks", "credits" });
         else
             onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "tracks" });
         if (! j.contains ("format") || ! j["format"].is_string() || j["format"].get<std::string>() != songFormat)
@@ -396,6 +396,27 @@ namespace
                 fail ("tracks[" + std::to_string (i) + "].preset", "doesn't apply to the first synth track: its sound is \"synth\": {\"preset\": ...}");
             s.tracks.push_back (std::move (t));
         }
+        if (sectioned)
+            if (const auto* credits = field (j, "", "credits", false))
+            {
+                if (! credits->is_array())
+                    fail ("credits", "must be a list");
+                for (std::size_t i = 0; i < credits->size(); ++i)
+                {
+                    const auto where = "credits[" + std::to_string (i) + "]";
+                    const auto& c = (*credits)[i];
+                    if (! c.is_object())
+                        fail (where, "must be an object");
+                    onlyKeys (c, where, { "file", "title", "author", "licence", "url" });
+                    Credit credit;
+                    credit.file = readString (c, where, "file", {}, true);
+                    credit.title = readString (c, where, "title", {}, true);
+                    credit.author = readString (c, where, "author", {});
+                    credit.licence = readString (c, where, "licence", {});
+                    credit.url = readString (c, where, "url", {});
+                    s.credits.push_back (std::move (credit));
+                }
+            }
         if (! sectioned)
             s.sections = { Section { "a", "A", legacySectionBars (s) } };  // a song made before sections
         conform (s);
@@ -410,7 +431,7 @@ bool fitsLegacyFormat (const Song& song)
     const auto& sec = song.sections.front();
     if (sec.id != "a" || sec.name != "A" || sec.bars != legacySectionBars (song))
         return false;
-    if (song.effects != Effects {} || song.synthTracks().size() > 1)
+    if (song.effects != Effects {} || song.synthTracks().size() > 1 || ! song.credits.empty())
         return false;
     return std::all_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) {
         return t.reverb == 0.0f && t.delay == 0.0f && t.duck == 0.0f
@@ -466,7 +487,7 @@ std::string songToJson (const Song& unconformed)
     const bool effects = song.effects != Effects {}
                       || std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) { return t.reverb != 0.0f || t.delay != 0.0f || t.duck != 0.0f; });
     const bool synths = song.synthTracks().size() > 1;
-    j["version"] = ! legacy ? (synths ? 6 : effects ? 5 : samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
+    j["version"] = ! legacy ? (! song.credits.empty() ? 7 : synths ? 6 : effects ? 5 : samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
     j["title"] = song.title;
     j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
@@ -550,6 +571,23 @@ std::string songToJson (const Song& unconformed)
             track["parts"] = parts;
         }
         j["tracks"].push_back (track);
+    }
+    if (! song.credits.empty())
+    {
+        j["credits"] = Json::array();
+        for (const auto& c : song.credits)
+        {
+            Json cj;
+            cj["file"] = c.file;
+            cj["title"] = c.title;
+            if (! c.author.empty())
+                cj["author"] = c.author;
+            if (! c.licence.empty())
+                cj["licence"] = c.licence;
+            if (! c.url.empty())
+                cj["url"] = c.url;
+            j["credits"].push_back (cj);
+        }
     }
     return json::print (j);
 }

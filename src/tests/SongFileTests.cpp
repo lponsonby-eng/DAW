@@ -149,7 +149,7 @@ TEST_CASE ("bad song files are refused with the place and the problem", "[songfi
 {
     CHECK_THAT (errorFor ("{ not json"), ContainsSubstring ("not valid JSON"));
     CHECK_THAT (errorFor (R"({"format": "something-else", "version": 1, "bpm": 120, "tracks": []})"), ContainsSubstring ("isn't a Live DAW song"));
-    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 7, "bpm": 120, "tracks": []})"), ContainsSubstring ("newer Live DAW"));
+    CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 8, "bpm": 120, "tracks": []})"), ContainsSubstring ("newer Live DAW"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "tracks": []})"), ContainsSubstring ("bpm is missing"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 300, "tracks": []})"), ContainsSubstring ("bpm must be a number from 40 to 240"));
     CHECK_THAT (errorFor (R"({"format": "livedaw-song", "version": 1, "bpm": 120, "tempo": 1, "tracks": []})"), ContainsSubstring ("unknown key \"tempo\""));
@@ -213,4 +213,41 @@ TEST_CASE ("the synth preset is saved only when there is one", "[songfile]")
     CHECK (text.find ("\"preset\": \"Pads/Pad 1.fxp\"") != std::string::npos);
     CHECK (text.find ("\"synth\"") < text.find ("\"tracks\""));
     CHECK (songFromJson (text).song->synthPreset == "Pads/Pad 1.fxp");
+}
+
+TEST_CASE ("credits: saved only when a song has them, as version 7, and round-trip", "[songfile][credits]")
+{
+    auto song = livedaw::commands::defaultSong();
+    REQUIRE (song.credits.empty());
+    CHECK (livedaw::commands::songToJson (song).find ("credits") == std::string::npos);
+
+    using livedaw::commands::AddCredit;
+    using livedaw::commands::Credit;
+    song = livedaw::commands::apply (song, AddCredit { Credit { "samples/freesound/7 Vinyl.wav", "Vinyl crackle", "user7", "CC BY", "https://freesound.org/s/7/" } });
+    song = livedaw::commands::apply (song, AddCredit { Credit { "samples/freesound/9 Hat.wav", "Hat", "", "CC0", "" } });
+    REQUIRE (song.credits.size() == 2);
+    const auto text = livedaw::commands::songToJson (song);
+    CHECK (text.find ("\"version\": 7") != std::string::npos);
+    const auto back = livedaw::commands::songFromJson (text);
+    INFO (back.error);
+    REQUIRE (back.song.has_value());
+    CHECK (back.song->credits == song.credits);
+    CHECK (livedaw::commands::songToJson (*back.song) == text);
+
+    // The same file again replaces its credit; one without a title is ignored.
+    song = livedaw::commands::apply (song, AddCredit { Credit { "samples/freesound/7 Vinyl.wav", "Vinyl crackle 2", "user7", "CC BY", "u" } });
+    song = livedaw::commands::apply (song, AddCredit { Credit { "x.wav", "", "", "", "" } });
+    REQUIRE (song.credits.size() == 2);
+    CHECK (song.credits.back().title == "Vinyl crackle 2");
+}
+
+TEST_CASE ("bad credits are refused with the place", "[songfile][credits]")
+{
+    auto song = livedaw::commands::apply (livedaw::commands::defaultSong(),
+                                          livedaw::commands::AddCredit { { "a.wav", "A", "", "CC0", "" } });
+    auto text = livedaw::commands::songToJson (song);
+    const auto bad = text.replace (text.find ("\"title\": \"A\""), 12, "\"title\": 5");
+    const auto load = livedaw::commands::songFromJson (bad);
+    CHECK_FALSE (load.song.has_value());
+    CHECK (load.error.find ("credits[0].title") != std::string::npos);
 }

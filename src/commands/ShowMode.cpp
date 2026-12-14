@@ -38,6 +38,7 @@ std::string showModeVeto (const std::vector<Command>& commands, const ShowState&
         const auto why = std::visit (Overload {
                                          [&] (const AddSection&) { return std::string(); },
                                          [&] (const DuplicateSection&) { return std::string(); },
+                                         [&] (const AddCredit&) { return std::string(); },  // a note, nothing heard
                                          [&] (const ToggleStep& x) { return ownOrNew (x.section); },
                                          [&] (const SetSteps& x) { return ownOrNew (x.section); },
                                          [&] (const SetClips& x) { return ownOrNew (x.section); },

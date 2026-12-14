@@ -103,6 +103,18 @@ struct Part
     bool operator== (const Part&) const = default;
 };
 
+/** Where a sound in the song came from, and its licence (phase 15: Freesound). */
+struct Credit
+{
+    std::string file;     // the sound's path in the song's folder, as clips and samples give it
+    std::string title;    // the sound's name where it came from
+    std::string author;
+    std::string licence;  // "CC0", "CC BY", "CC BY-NC"
+    std::string url;      // its page
+
+    bool operator== (const Credit&) const = default;
+};
+
 /** A part of the song that loops until another is launched: intro, verse, chorus... */
 struct Section
 {
@@ -176,6 +188,7 @@ struct Song
     std::vector<std::string> order;
     bool orderLoops = false;  // at the order's end: back to its start (true) or stop
     Effects effects;
+    std::vector<Credit> credits;  // sounds from elsewhere, in the order they were added
 
     bool operator== (const Song&) const = default;
     const Track* findTrack (std::string_view id) const noexcept;
