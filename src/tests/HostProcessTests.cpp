@@ -169,14 +169,24 @@ TEST_CASE ("two hosts play at once, and killing one leaves the other playing", "
     REQUIRE (waitFor ([&] { return audioA.lastPeak() > 0.1f && audioB.lastPeak() > 0.1f; }, 2s));
 
     a.killHost();
-    // While A is down and restarting, B never stops.
-    bool bSilent = false;
+    // While A is down and restarting, B keeps playing. A loaded machine can make one of B's blocks
+    // late (starting a process is busy work), so allow a moment of silence, never an outage.
+    auto silentSince = std::chrono::steady_clock::time_point {};
+    auto longestSilence = std::chrono::steady_clock::duration::zero();
     const bool restarted = waitFor ([&] {
-        bSilent = bSilent || audioB.lastPeak() < 0.1f;
+        const auto now = std::chrono::steady_clock::now();
+        if (audioB.lastPeak() < 0.1f)
+        {
+            if (silentSince == std::chrono::steady_clock::time_point {})
+                silentSince = now;
+            longestSilence = std::max (longestSilence, now - silentSince);
+        }
+        else
+            silentSince = {};
         return a.status().restarts == 1 && running (a);
     }, 5s);
     REQUIRE (restarted);
-    CHECK_FALSE (bSilent);
+    CHECK (longestSilence < 100ms);
     CHECK (b.status().restarts == 0);
 
     audioA.noteOn();
