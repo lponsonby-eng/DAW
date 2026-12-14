@@ -52,4 +52,46 @@ SectionPosition startPosition (const commands::Song&, PendingLaunch& launch, boo
     section loops, or, when following the song order, the next entry plays (and at the order's end
     it loops or stops). A launched section that's in the order carries the order on from there. */
 SectionPosition nextBar (const commands::Song&, const SectionPosition&, PendingLaunch& launch, bool followOrder) noexcept;
+
+// --- Cells: each track's part, from any section (phase 18, docs/phase18-session-grid.md) -------
+
+/** What a track plays: its part in the playing section (key 0), or in another section, or nothing. */
+struct TrackCell
+{
+    std::uint64_t key = 0;  // 0: follows the playing section; else the section's key
+    int bar = 1;            // within that section, from 1 (pinned cells only)
+    int runBar = 0;         // bars since the cell started (pinned cells only)
+    bool stopped = false;
+
+    bool operator== (const TrackCell&) const = default;
+};
+
+/** A cell launch waiting for its moment. */
+struct CellLaunch
+{
+    bool pending = false;
+    std::uint64_t key = 0;   // the section to play (0: back to following the section)
+    bool stop = false;       // stop the track instead
+    bool atNextBar = false;  // at the next bar line, rather than when the playing section starts over
+
+    bool operator== (const CellLaunch&) const = default;
+};
+
+/** At a bar line, after the section clock moved on to `now`: pinned cells move on (looping at
+    their section's length; one whose section is gone follows again), a section launch that just
+    fired (`sectionLaunched`) puts every track back to following, and cell launches that are due
+    take effect (at the next bar, or when the playing section starts over). `starting`: play
+    was pressed (every waiting launch is due). Real-time safe. */
+void cellsAtBarLine (const commands::Song&, TrackCell* cells, CellLaunch* launches, int count, const SectionPosition& now,
+                     bool sectionLaunched, bool starting) noexcept;
+
+/** Where a track plays from, given its cell and the playing position. */
+struct CellPlay
+{
+    int section = 0;
+    int bar = 1;
+    int runBar = 0;
+    bool stopped = false;
+};
+CellPlay cellPlay (const commands::Song&, const TrackCell&, const SectionPosition&) noexcept;
 }

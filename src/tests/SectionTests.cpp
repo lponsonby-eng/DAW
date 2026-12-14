@@ -6,6 +6,7 @@
 #include "commands/Command.h"
 #include "commands/SongFile.h"
 
+#include <array>
 #include <filesystem>
 
 using namespace livedaw::commands;
@@ -421,4 +422,75 @@ TEST_CASE ("a take in a section wraps where the section does", "[sections][recor
     CHECK (r.notes()[0].step == 4);
     CHECK (r.notes()[1].step == 8);
     CHECK (r.notes()[2].step == 18);
+}
+
+TEST_CASE ("cells: a track plays another section's part, from its first bar, looping at that section's length", "[sections][cells]")
+{
+    using livedaw::CellLaunch;
+    using livedaw::TrackCell;
+    const auto s = threeSections();  // intro 1 bar, verse 4, chorus 2
+    const auto chorus = livedaw::sectionKey ("chorus");
+    std::array<TrackCell, 2> cells {};
+    std::array<CellLaunch, 2> launches {};
+
+    // Playing the verse, bar 2; launch the chorus part on track 1 at the next bar.
+    livedaw::SectionPosition verse { 1, 2, 1, -1, false };
+    launches[1] = { true, chorus, false, true };
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 2, verse, false, false);
+    CHECK (cells[1] == TrackCell { chorus, 1, 0, false });
+    CHECK_FALSE (launches[1].pending);
+    CHECK (cells[0] == TrackCell {});  // the other track still follows
+    auto play = livedaw::cellPlay (s, cells[1], verse);
+    CHECK (play.section == 2);
+    CHECK (play.bar == 1);
+    CHECK (livedaw::cellPlay (s, cells[0], verse).section == 1);
+
+    // It moves on and loops at the chorus' 2 bars while the verse goes on.
+    verse.bar = 3;
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 2, verse, false, false);
+    CHECK (cells[1].bar == 2);
+    verse.bar = 4;
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 2, verse, false, false);
+    CHECK (cells[1].bar == 1);
+    CHECK (cells[1].runBar == 2);
+
+    // It stays while the song moves to another section by itself...
+    livedaw::SectionPosition intro { 0, 1, 0, -1, false };
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 2, intro, false, false);
+    CHECK (cells[1].key == chorus);
+    // ...until a section is launched: every track follows again.
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 2, intro, true, false);
+    CHECK (cells[1] == TrackCell {});
+}
+
+TEST_CASE ("cells: launches wait for the section to start over unless asked for the next bar", "[sections][cells]")
+{
+    using livedaw::CellLaunch;
+    using livedaw::TrackCell;
+    const auto s = threeSections();
+    std::array<TrackCell, 1> cells {};
+    std::array<CellLaunch, 1> launches {};
+    launches[0] = { true, livedaw::sectionKey ("intro"), false, false };
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 1, { 1, 3, 2, -1, false }, false, false);
+    CHECK (launches[0].pending);  // the verse is at bar 3: not yet
+    CHECK (cells[0] == TrackCell {});
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 1, { 1, 1, 4, -1, false }, false, false);  // it starts over
+    CHECK (cells[0].key == livedaw::sectionKey ("intro"));
+
+    // Stop, then back to the song.
+    launches[0] = { true, 0, true, true };
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 1, { 1, 2, 5, -1, false }, false, false);
+    CHECK (cells[0].stopped);
+    CHECK (livedaw::cellPlay (s, cells[0], { 1, 2, 5, -1, false }).stopped);
+    launches[0] = { true, 0, false, true };
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 1, { 1, 3, 6, -1, false }, false, false);
+    CHECK (cells[0] == TrackCell {});
+
+    // A launch waiting when play starts is due at once; a section that's gone means following.
+    launches[0] = { true, livedaw::sectionKey ("gone"), false, false };
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 1, { 0, 1, 0, -1, false }, false, true);
+    CHECK (cells[0] == TrackCell {});
+    cells[0] = { livedaw::sectionKey ("gone"), 1, 0, false };
+    livedaw::cellsAtBarLine (s, cells.data(), launches.data(), 1, { 0, 1, 1, -1, false }, false, false);
+    CHECK (cells[0] == TrackCell {});
 }

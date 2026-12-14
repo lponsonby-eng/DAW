@@ -113,4 +113,50 @@ SectionPosition nextBar (const commands::Song& song, const SectionPosition& now,
     moveTo (p.section);  // loops
     return p;
 }
+
+void cellsAtBarLine (const commands::Song& song, TrackCell* cells, CellLaunch* launches, int count, const SectionPosition& now,
+                     bool sectionLaunched, bool starting) noexcept
+{
+    for (int i = 0; i < count; ++i)
+    {
+        auto& cell = cells[i];
+        auto& launch = launches[i];
+        if (sectionLaunched || starting)
+            cell = {};
+        else if (cell.key != 0 && ! cell.stopped)
+        {
+            const int section = findSection (song, cell.key);
+            if (section < 0)
+                cell = {};  // its section was removed: back to following
+            else
+            {
+                const int bars = song.sections[static_cast<std::size_t> (section)].bars;
+                cell.bar = cell.bar >= bars ? 1 : cell.bar + 1;
+                ++cell.runBar;
+            }
+        }
+        if (! launch.pending || ! (starting || launch.atNextBar || now.bar == 1))
+            continue;
+        if (launch.stop)
+            cell = { 0, 1, 0, true };
+        else if (launch.key == 0 || findSection (song, launch.key) < 0)
+            cell = {};
+        else
+            cell = { launch.key, 1, 0, false };
+        launch = {};
+    }
+}
+
+CellPlay cellPlay (const commands::Song& song, const TrackCell& cell, const SectionPosition& at) noexcept
+{
+    CellPlay p { at.section, at.bar, at.runBar, cell.stopped };
+    if (cell.key != 0 && ! cell.stopped)
+        if (const int section = findSection (song, cell.key); section >= 0)
+        {
+            p.section = section;
+            p.bar = std::clamp (cell.bar, 1, song.sections[static_cast<std::size_t> (section)].bars);
+            p.runBar = cell.runBar;
+        }
+    return p;
+}
 }
