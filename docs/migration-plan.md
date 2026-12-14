@@ -158,6 +158,10 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Grid... opens tracks across, sections down: each track can be launched into any section's part, stopped, or put back on the song, while the others carry on. A section launch, Stop or PANIC puts every track back on the song.
 - Tests: the cells' rules (when launches land, looping at the cell's own section length, resets, removed sections), the engine (pinned synth notes on the exact sample at several buffer sizes, drums from another section, stop and back to the song, Stop resetting), the real-time harness.
 
+**Phase 19: show mode** — built; design `docs/phase19-show-mode.md`; manual script `docs/tests/phase19-show-mode.md` to run on Windows (part 1 costs nothing).
+- A Show mode switch in the Claude panel. With it on, the app refuses any tool call the audience could hear, and undo; Claude prepares variations as new sections, greyed in the strip until launched. Voice requests are left for later.
+- Tests: every command allowed or refused, sections Claude made and launched, the session turning a refusal into an error for Claude, the song state telling Claude.
+
 **Phases 13–20** — planned in `docs/roadmap.md`: samples and drum kits, taking a song apart to recreate it, finding sounds online, a fuller sound (more synths, effects, sidechain), the stage (setlist, cue output, recording), clips per track, Claude on stage in a safe show mode, and getting ready for real use.
 
 **Fixed (2026-12-08): Windows CI test hangs.** Stopping a sidecar waited ~120 s (on Windows, shutdown() doesn't wake a blocked recv()), and loading a non-DLL as a `.clap` showed a modal Bad Image box. CI now also fails any test over 2 minutes, by name.

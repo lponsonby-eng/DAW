@@ -20,7 +20,7 @@ Expect **All tests passed**.
 
 | # | Do | Expect | Pass? |
 | --- | --- | --- | --- |
-| 1 | Start `Live DAW.exe`, open `songs/example.json`. | The version line says "phase 18: session grid". Next to **Order...** there's a **Grid...** button. | |
+| 1 | Start `Live DAW.exe`, open `songs/example.json`. | Next to **Order...** there's a **Grid...** button. | |
 | 2 | Click **Grid...**. | A "Session grid" window: Intro, Verse and Chorus down the left, one column per track, Stop and Song under each column. Cells with something in them show a white dot. | |
 | 3 | Press **Play** (Intro plays). | The Intro row and its name turn green. | |
 | 4 | Click the **Kick** column's **Chorus** cell. | It flashes amber until Intro starts over (4 bars), then turns green, exactly on the bar line: the chorus kick comes in under the intro's other tracks with no flam or gap. The Kick header turns blue and its **Song** button lights. | |

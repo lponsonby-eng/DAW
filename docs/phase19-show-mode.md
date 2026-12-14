@@ -40,3 +40,10 @@ On stage, the musician needs Claude to help without any risk of it changing what
 1. The rules, the session's check, the song state, and their tests.
 2. The switch, Claude's sections and the greyed strip in the app.
 3. The manual script, docs and version line.
+
+## As built
+
+- As designed. The rules are `src/commands/ShowMode` (`showModeVeto`, and `ShowGuard` for the switch and Claude's sections); the session calls the host's `vetoTool` before each edit or undo.
+- Edit results now give Claude the ids of sections they add ("New section id: breakdown."), in rehearsal too, so it can fill in a new section in the same turn.
+- Where Play would start counts as playing, so Claude can't change it while the song is stopped either.
+- `sidecar/examples/show-mode.json` rehearses show mode with no API calls (manual script part 1).

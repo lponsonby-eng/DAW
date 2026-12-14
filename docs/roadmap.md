@@ -26,7 +26,7 @@ Two halves, kept apart on purpose. **The workshop** is where songs get made: you
 
 **18. Clips per track.** A session grid like Ableton's: sections are rows, tracks are columns, and each cell (a track's part in a section) can be launched on its own, so the chorus bass can come in under the verse drums. Launching a whole row is what launching a section is now. Stopping a single track's clip. *Built 2026-12-14 (`docs/phase18-session-grid.md`).*
 
-**19. Claude on stage, safely.** A **show mode** switch. In show mode Claude can't touch the playing song: it prepares variations as new sections ("an 8-bar breakdown from the chorus with the drums out") that appear in the strip greyed until you launch them, and answers questions. Rehearsal mode stays as now. Optional push-to-talk voice requests, transcribed on the machine.
+**19. Claude on stage, safely.** A **show mode** switch. In show mode Claude can't touch the playing song: it prepares variations as new sections ("an 8-bar breakdown from the chorus with the drums out") that appear in the strip greyed until you launch them, and answers questions. Rehearsal mode stays as now. Optional push-to-talk voice requests, transcribed on the machine. *Show mode built 2026-12-14 (`docs/phase19-show-mode.md`); voice left for later.*
 
 **20. Ready for real use.** An installer, a first-run setup (audio device, controllers, sample folders, plugin scan), crash logs written somewhere you can send, a profiling pass at 64 samples, and the JUCE licence decision.
 

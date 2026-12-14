@@ -2974,7 +2974,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
     g.setColour (muted);
     g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 18: session grid",
+    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 19: show mode",
                 area.removeFromTop (20), juce::Justification::topLeft);
 
     g.setColour (panel);
