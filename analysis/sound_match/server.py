@@ -8,7 +8,8 @@ the token, then answer requests one at a time, as newline-delimited JSON.
     us → app   {"type":"message","id":3,"message":{"query":{…},"matches":[…]}}
     us → app   {"type":"error","id":3,"kind":"bad-audio","message":"…","retryable":false}
 
-Ops: "match" (a clip against the sound library), "scan" (index sample folders) and "recreate"
+Ops: "match" (a clip against the sound library), "scan" (index sample folders), "freesound-search"
+and "freesound-use" (docs/phase15-find-sounds-online.md), and "recreate"
 (take a song apart).
 
 Error kinds: bad-audio (the clip can't be read or has no clear note), bad-request, library (the
@@ -236,6 +237,23 @@ def recreate_song(request: dict[str, Any]) -> dict[str, Any]:
         raise RequestError(INTERNAL, f"couldn't write the analysis: {err}") from err
 
 
+def freesound_op(name: str) -> Handler:
+    """Ops "freesound-search" and "freesound-use": Freesound's problems become errors of kind
+    "freesound-<kind>" (key, offline, busy, missing, licence, server, bad-request)."""
+
+    def handler(request: dict[str, Any]) -> dict[str, Any]:
+        from freesound import client
+
+        try:
+            return (client.search if name == "search" else client.use)(request)
+        except client.FreesoundError as err:
+            raise RequestError(f"freesound-{err.kind}", err.message) from err
+        except OSError as err:
+            raise RequestError(INTERNAL, f"couldn't save the sound: {err}") from err
+
+    return handler
+
+
 def read_token(path: Path) -> str:
     """The app writes the token to a private temporary file; we read it once and delete it."""
     token = path.read_text(encoding="utf-8").strip()
@@ -276,7 +294,8 @@ def main(argv: list[str]) -> int:
     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     with sock, sock.makefile("rb") as reader, sock.makefile("wb") as writer:
         try:
-            Server(reader, writer, {"match": matching, "scan": scan_samples, "recreate": recreate_song}, matching.warm_up).serve(token)
+            Server(reader, writer, {"match": matching, "scan": scan_samples, "recreate": recreate_song,
+                                     "freesound-search": freesound_op("search"), "freesound-use": freesound_op("use")}, matching.warm_up).serve(token)
         except OSError:
             pass  # connection dropped: the app is gone
     return 0
