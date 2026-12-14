@@ -23,6 +23,7 @@ public:
         int edited = 0;      // index shown in the grid
         int bar = 0;         // the playing section's bar, from 1; 0 when stopped
         bool isPlaying = false;
+        std::vector<bool> byClaude;  // show mode: prepared by Claude, not launched yet (greyed)
 
         bool operator== (const State&) const = default;
     };

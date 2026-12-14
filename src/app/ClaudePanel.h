@@ -2,6 +2,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
+
 #include "claude/ClaudeSession.h"
 #include "claude/SidecarClient.h"
 
@@ -24,6 +26,9 @@ public:
     void panic();
     /** Whether the text box has the keyboard (so Space types instead of playing). */
     bool isTyping() const;
+    /** Show mode (docs/phase19-show-mode.md): the switch's state, and a call when it's flipped. */
+    bool showMode() const { return showToggle.getToggleState(); }
+    std::function<void (bool)> onShowMode;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -48,6 +53,7 @@ private:
     juce::TextEditor input;
     juce::TextButton sendButton { "Send" };
     juce::TextButton newButton { "New conversation" };
+    juce::ToggleButton showToggle { "Show mode" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClaudePanel)
 };

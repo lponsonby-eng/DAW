@@ -57,8 +57,22 @@ void SectionStrip::paint (juce::Graphics& g)
         const auto r = buttonArea (i).toFloat().reduced (1.0f);
         const bool isPlaying = i == state.playing && state.isPlaying;
         const bool isLaunched = i == state.launched;
-        g.setColour (isLaunched && flashOn ? launchedColour : isPlaying ? playingColour : idle);
+        const bool byClaude = static_cast<std::size_t> (i) < state.byClaude.size() && state.byClaude[static_cast<std::size_t> (i)];
+        g.setColour (isLaunched && flashOn ? launchedColour : isPlaying ? playingColour : byClaude ? idle.darker (0.45f) : idle);
         g.fillRoundedRectangle (r, 5.0f);
+        if (byClaude)
+        {
+            // Prepared by Claude in show mode: dashed, with a tag, until it's launched.
+            juce::Path outlinePath;
+            outlinePath.addRoundedRectangle (r.reduced (1.5f), 4.0f);
+            juce::Path dashed;
+            const float dashes[] = { 4.0f, 3.0f };
+            juce::PathStrokeType (1.2f).createDashedStroke (dashed, outlinePath, dashes, 2);
+            g.setColour (juce::Colour (0xffc58af0));
+            g.fillPath (dashed);
+            g.setFont (juce::FontOptions (10.0f, juce::Font::bold));
+            g.drawText ("Claude", r.reduced (5.0f, 3.0f), juce::Justification::bottomRight, false);
+        }
         if (isPlaying && state.bar >= 1 && sec.bars > 1)
         {
             // Progress through the section's bars.
@@ -76,7 +90,7 @@ void SectionStrip::paint (juce::Graphics& g)
             g.setColour (outline);
             g.drawRoundedRectangle (r, 5.0f, 2.0f);
         }
-        g.setColour (juce::Colours::white);
+        g.setColour (byClaude ? juce::Colours::white.withAlpha (0.6f) : juce::Colours::white);
         auto text = r.reduced (6.0f, 2.0f);
         g.setFont (juce::FontOptions (13.0f, juce::Font::bold));
         const juce::String number = i < 9 ? juce::String (i + 1) + "  " : juce::String();

@@ -53,6 +53,17 @@ ClaudePanel::ClaudePanel (claude::SessionHost& h, juce::PropertiesFile& s) : hos
     link->client = std::make_unique<claude::SidecarClient> (std::make_unique<claude::ProcessLauncher> (command), configure, temp);
     session = std::make_unique<claude::ClaudeSession> (*link, host);
 
+    addAndMakeVisible (showToggle);
+    showToggle.setToggleState (settings.getBoolValue ("showMode", false), juce::dontSendNotification);
+    showToggle.setColour (juce::ToggleButton::textColourId, juce::Colours::white);
+    showToggle.setWantsKeyboardFocus (false);
+    showToggle.setTooltip ("On stage: Claude can't change anything the audience hears. It prepares new sections, greyed in the strip until you launch them.");
+    showToggle.onClick = [this] {
+        settings.setValue ("showMode", showToggle.getToggleState());
+        if (onShowMode)
+            onShowMode (showToggle.getToggleState());
+        refresh();
+    };
     addAndMakeVisible (title);
     title.setFont (juce::FontOptions (18.0f, juce::Font::bold));
     title.setColour (juce::Label::textColourId, juce::Colours::white);
@@ -152,7 +163,9 @@ juce::String ClaudePanel::statusText() const
             case claude::SidecarState::ready: s = "Ready."; break;
             case claude::SidecarState::failed: s = "The sidecar couldn't start; sending again retries."; break;
         }
-    if (session->inputTokens() + session->outputTokens() > 0)
+    if (showToggle.getToggleState())
+        s << "\nShow mode: Claude only prepares new sections.";
+    else if (session->inputTokens() + session->outputTokens() > 0)
         s << "   Tokens this session: " << tokensText (session->inputTokens(), session->outputTokens());
     return s;
 }
@@ -204,6 +217,8 @@ void ClaudePanel::resized()
     auto area = getLocalBounds().reduced (12);
     auto top = area.removeFromTop (28);
     newButton.setBounds (top.removeFromRight (140).reduced (0, 2));
+    top.removeFromRight (6);
+    showToggle.setBounds (top.removeFromRight (105).reduced (0, 2));
     title.setBounds (top);
     status.setBounds (area.removeFromTop (36));
     auto bottom = area.removeFromBottom (40);

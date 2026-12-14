@@ -1,0 +1,35 @@
+{
+  "replies": [
+    {
+      "content": [
+        { "type": "tool_use", "id": "toolu_s1", "name": "set_tempo", "input": { "bpm": 140 } },
+        { "type": "tool_use", "id": "toolu_s2", "name": "duplicate_section", "input": { "section": "chorus", "name": "Breakdown" } }
+      ],
+      "stop_reason": "tool_use",
+      "usage": { "input_tokens": 1200, "output_tokens": 80 }
+    },
+    {
+      "content": [
+        { "type": "tool_use", "id": "toolu_s3", "name": "set_pattern", "input": { "track_id": "kick", "steps": [], "mode": "replace", "section": "breakdown" } },
+        { "type": "tool_use", "id": "toolu_s4", "name": "set_pattern", "input": { "track_id": "clap", "steps": [], "mode": "replace", "section": "breakdown" } }
+      ],
+      "stop_reason": "tool_use",
+      "usage": { "input_tokens": 1400, "output_tokens": 70 }
+    },
+    {
+      "content": [ { "type": "text", "text": "Show mode is on, so the tempo stays. Breakdown is ready: the chorus with the kick and clap out. Launch it when you want it." } ],
+      "stop_reason": "end_turn",
+      "usage": { "input_tokens": 1500, "output_tokens": 30 }
+    },
+    {
+      "content": [ { "type": "tool_use", "id": "toolu_s5", "name": "set_pattern", "input": { "track_id": "kick", "steps": [1, 9], "mode": "replace", "section": "breakdown" } } ],
+      "stop_reason": "tool_use",
+      "usage": { "input_tokens": 1600, "output_tokens": 40 }
+    },
+    {
+      "content": [ { "type": "text", "text": "Breakdown is playing now, so I can't change it; I can make a copy to change instead." } ],
+      "stop_reason": "end_turn",
+      "usage": { "input_tokens": 1700, "output_tokens": 30 }
+    }
+  ]
+}

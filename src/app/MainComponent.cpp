@@ -360,6 +360,11 @@ MainComponent::MainComponent()
         }
 
     claudePanel = std::make_unique<ClaudePanel> (static_cast<claude::SessionHost&> (*this), *settings);
+    showGuard.setOn (claudePanel->showMode());
+    claudePanel->onShowMode = [this] (bool on) {
+        showGuard.setOn (on);
+        monitorLines.add (on ? "Show mode on: Claude can only prepare new sections" : "Show mode off");
+    };
     soundMatcher = std::make_unique<SoundMatcher> (*settings);
     addAndMakeVisible (*claudePanel);
 
@@ -2068,6 +2073,7 @@ void MainComponent::launchSection (int index)
     const auto& sec = song.sections[static_cast<std::size_t> (index)];
     const bool nextBar = switchAtBox.getSelectedId() == 2;
     engine.launch (sec.id, nextBar);
+    showGuard.release (sec.id);  // launched: the musician's now
     monitorLines.add ("Launch " + juce::String (sec.name) + (engine.isPlaying() ? (nextBar ? " at the next bar" : " at the section end") : " (Play starts there)"));
 }
 
@@ -2102,6 +2108,9 @@ void MainComponent::refreshSectionStrip()
     s.edited = editIndex (song);
     s.isPlaying = engine.isPlaying();
     s.bar = engine.sectionBar();
+    showGuard.keepOnly (song);
+    for (const auto& sec : song.sections)
+        s.byClaude.push_back (showGuard.sections().count (sec.id) != 0);
     sectionStrip.show (s);
     if (orderWindow != nullptr && orderWindow->isVisible())
         orderWindow->editor().show (song, s.isPlaying && followToggle.getToggleState() ? engine.orderPosition() : -1);
@@ -2127,6 +2136,7 @@ void MainComponent::showGrid()
             const auto& t = song.tracks[static_cast<std::size_t> (track)];
             const auto& sec = song.sections[static_cast<std::size_t> (section)];
             engine.launchCell (t.id, sec.id, nextBar());
+            showGuard.release (sec.id);
             monitorLines.add (juce::String (t.name) + ": launch " + juce::String (sec.name) + "'s part"
                               + (engine.isPlaying() ? (nextBar() ? " at the next bar" : " when its section starts over") : " (from Play)"));
         };
@@ -2642,11 +2652,23 @@ std::string MainComponent::songState()
     context.editingSection = editSectionId (projected);
     if (const int playing = playingIndex (projected); engine.isPlaying() && playing >= 0)
         context.playingSection = projected.sections[static_cast<std::size_t> (playing)].id;
+    showGuard.keepOnly (projected);
+    context.showMode = showGuard.on();
+    context.claudeSections.assign (showGuard.sections().begin(), showGuard.sections().end());
     return claude::describeSong (projected, context);
+}
+
+std::string MainComponent::vetoTool (const commands::ToolOutcome& outcome)
+{
+    // Where Play starts counts as playing too: it's what the audience hears next.
+    const auto song = store.projected();
+    const auto idAt = [&song] (int i) { return i >= 0 ? song.sections[static_cast<std::size_t> (i)].id : std::string(); };
+    return showGuard.veto (outcome, idAt (playingIndex (song)), idAt (findSection (song, engine.launchedSectionKey())));
 }
 
 std::string MainComponent::applyEdit (const std::vector<commands::Command>& commands, const std::string& label)
 {
+    showGuard.applied (commands);
     std::string note;
     if (waitForBarToggle.getToggleState() && engine.isPlaying())
     {

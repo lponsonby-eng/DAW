@@ -27,6 +27,7 @@
 #include "clips/AudioFileDecoder.h"
 #include "clips/ClipLoader.h"
 #include "commands/CommandStore.h"
+#include "commands/ShowMode.h"
 #include "commands/NoteRecorder.h"
 #include "commands/SongSync.h"
 #include "engine/Engine.h"
@@ -141,6 +142,8 @@ private:
     commands::Song projectedSong() override { return store.projected(); }
     std::string editedSection() override { return editSectionId (store.projected()); }
     std::string applyEdit (const std::vector<commands::Command>&, const std::string& label) override;
+    std::string vetoTool (const commands::ToolOutcome&) override;
+    commands::ShowGuard showGuard;  // show mode (phase 19)
     std::string undoLatest() override;
     std::string answerQuery (const std::string& name, const nlohmann::json& input) override;
     std::string prepareInput (const std::string& name, nlohmann::json& input) override;
