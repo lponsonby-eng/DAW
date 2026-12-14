@@ -97,6 +97,7 @@ if(LIVEDAW_BUILD_APP)
         app/ControllerHub.cpp
         app/KeepAwake.cpp
         app/SectionStrip.cpp
+        app/SessionGrid.cpp
         app/SongOrder.cpp
         app/EffectsWindow.cpp
         app/SetlistWindow.cpp

@@ -8,6 +8,7 @@
 #include "app/KeepAwake.h"
 #include "app/SectionStrip.h"
 #include "app/SongOrder.h"
+#include "app/SessionGrid.h"
 #include "app/EffectsWindow.h"
 #include "app/SetlistWindow.h"
 #include "app/HoldButton.h"
@@ -260,6 +261,11 @@ private:
     juce::ToggleButton followToggle { "Follow song order" };
     juce::TextButton orderButton { "Order..." };
     std::unique_ptr<SongOrderWindow> orderWindow;
+    // The session grid (phase 18).
+    juce::TextButton gridButton { "Grid..." };
+    std::unique_ptr<SessionGridWindow> gridWindow;
+    void showGrid();
+    void refreshGrid (const commands::Song&);
     void launchNextSection();
     juce::Label barViewLabel;
     std::array<juce::TextButton, commands::maxPatternBars> barViewButtons;

@@ -326,6 +326,10 @@ MainComponent::MainComponent()
         orderWindow->setVisible (true);
         orderWindow->toFront (true);
     };
+    addAndMakeVisible (gridButton);
+    gridButton.setTooltip ("The session grid: launch each track into any section's part, stop it, or put it back on the song");
+    gridButton.setWantsKeyboardFocus (false);
+    gridButton.onClick = [this] { showGrid(); };
     addAndMakeVisible (barViewLabel);
     barViewLabel.setText ("Bar", juce::dontSendNotification);
     barViewLabel.setColour (juce::Label::textColourId, juce::Colours::white);
@@ -2103,6 +2107,69 @@ void MainComponent::refreshSectionStrip()
         orderWindow->editor().show (song, s.isPlaying && followToggle.getToggleState() ? engine.orderPosition() : -1);
     if (effectsWindow != nullptr && effectsWindow->isVisible())
         effectsWindow->editor().show (song);
+    refreshGrid (song);
+}
+
+// --- The session grid (phase 18) ----------------------------------------------------------------
+
+void MainComponent::showGrid()
+{
+    if (gridWindow == nullptr)
+    {
+        gridWindow = std::make_unique<SessionGridWindow>();
+        auto& grid = gridWindow->grid();
+        const auto nextBar = [this] { return switchAtBox.getSelectedId() == 2; };
+        grid.onSection = [this] (int index) { launchSection (index); showSection (index); };
+        grid.onCell = [this, nextBar] (int track, int section) {
+            const auto song = store.projected();
+            if (track >= static_cast<int> (song.tracks.size()) || section >= static_cast<int> (song.sections.size()))
+                return;
+            const auto& t = song.tracks[static_cast<std::size_t> (track)];
+            const auto& sec = song.sections[static_cast<std::size_t> (section)];
+            engine.launchCell (t.id, sec.id, nextBar());
+            monitorLines.add (juce::String (t.name) + ": launch " + juce::String (sec.name) + "'s part"
+                              + (engine.isPlaying() ? (nextBar() ? " at the next bar" : " when its section starts over") : " (from Play)"));
+        };
+        grid.onStop = [this, nextBar] (int track) {
+            const auto song = store.projected();
+            if (track >= static_cast<int> (song.tracks.size()))
+                return;
+            const auto& t = song.tracks[static_cast<std::size_t> (track)];
+            engine.stopCell (t.id, nextBar());
+            monitorLines.add (juce::String (t.name) + ": stop");
+        };
+        grid.onFollow = [this, nextBar] (int track) {
+            const auto song = store.projected();
+            if (track >= static_cast<int> (song.tracks.size()))
+                return;
+            const auto& t = song.tracks[static_cast<std::size_t> (track)];
+            engine.launchCell (t.id, {}, nextBar());
+            monitorLines.add (juce::String (t.name) + ": back to the song");
+        };
+    }
+    refreshGrid (store.projected());
+    gridWindow->fit();
+    gridWindow->setVisible (true);
+    gridWindow->toFront (true);
+}
+
+void MainComponent::refreshGrid (const commands::Song& song)
+{
+    if (gridWindow == nullptr || ! gridWindow->isVisible())
+        return;
+    SessionGridView::State s;
+    s.song = song;
+    for (int i = 0; i < static_cast<int> (song.tracks.size()); ++i)
+    {
+        const auto v = engine.cellView (i);
+        s.columns.push_back ({ v.playing, v.stopped, v.pinned, v.waiting, v.waitingStop, v.waitingKey });
+    }
+    s.playingSection = playingIndex (song);
+    s.launchedSection = findSection (song, engine.launchedSectionKey());
+    s.isPlaying = engine.isPlaying();
+    auto& grid = gridWindow->grid();
+    grid.show (s);
+    grid.tick();
 }
 
 void MainComponent::setViewBar (int bar)
@@ -3010,6 +3077,8 @@ void MainComponent::resized()
         controls.removeFromLeft (8);
         followToggle.setBounds (controls.removeFromLeft (150).reduced (0, 3));
         orderButton.setBounds (controls.removeFromLeft (80).reduced (0, 3));
+        controls.removeFromLeft (6);
+        gridButton.setBounds (controls.removeFromLeft (70).reduced (0, 3));
         for (auto it = barViewButtons.rbegin(); it != barViewButtons.rend(); ++it)
             it->setBounds (controls.removeFromRight (30).reduced (1, 3));
         barViewLabel.setBounds (controls.removeFromRight (40));

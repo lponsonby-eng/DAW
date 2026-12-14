@@ -598,6 +598,7 @@ void Engine::publishSectionState() noexcept
         launchedKeyNow.store (0, std::memory_order_relaxed);
         sectionBarNow.store (0, std::memory_order_relaxed);
         orderPosNow.store (start.orderPos, std::memory_order_relaxed);
+        publishCells (song);
         return;
     }
     playingKeyNow.store (playingKey, std::memory_order_relaxed);
