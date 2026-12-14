@@ -44,7 +44,9 @@ struct ToolOutcome
     /** query: valid, answered by the app, changes nothing. host: valid, but only the app can plan it
         (it needs what only the app has, such as the song analysis): the app turns it into an edit
         or an error. */
-    enum class Kind { edit, undo, query, host, error };
+    /** later: valid, and the app answers it after a while (a Freesound search), without
+        blocking: the session waits for the host to finish it (phase 15). */
+    enum class Kind { edit, undo, query, host, error, later };
     Kind kind = Kind::error;
     std::vector<Command> commands;  // edit
     std::string label;              // edit: what the change is called in undo history and the UI

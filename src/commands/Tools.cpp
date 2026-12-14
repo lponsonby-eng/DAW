@@ -108,6 +108,22 @@ const std::vector<ToolDefinition>& toolDefinitions()
             { "bpm", Type::number, false, 40, 250, {}, "Prefer loops near this tempo" },
             { "key", Type::string, false, 0, 20, {}, "Prefer this key, e.g. A minor" },
             { "limit", Type::integer, false, 1, 20, {}, "How many results (default 8)" } } },
+        { "search_online_sounds",
+          "Search Freesound for sounds to use (only CC0 and CC BY licences, so they're fine on stage). Takes a few seconds: each result's "
+          "preview is checked. Returns id, name, author, licence, length, loop or one-shot, and for loops the tempo and how it fits the "
+          "song's, for tonal sounds the key. Use short descriptive words (\"vinyl crackle loop\", \"909 open hat\", \"rain ambience\"). "
+          "Needs the musician's Freesound key; if it's missing, tell them to add it in Samples... > Online.",
+          { { "query", Type::string, true, 1, 200, {}, "What to look for" },
+            { "count", Type::integer, false, 1, 15, {}, "How many results (default 8)" },
+            { "key", Type::string, false, 0, 20, {}, "The song's key, if known, e.g. A minor, to check tonal sounds against" },
+            { "non_commercial", Type::boolean, false, 0, 0, {}, "Also allow CC BY-NC sounds (not for paid gigs); only if the musician asks" } } },
+        { "use_online_sound",
+          "Download a sound found by search_online_sounds into the song's folder and use it: a drum track plays it as its sample (in "
+          "every section); an audio track gets it as a clip. The sound's credit and licence are saved in the song. The song must be saved first.",
+          { { "sound_id", Type::integer, true, 1, 2000000000, {}, "The id from search_online_sounds" },
+            { "track_id", Type::string, true, 1, 64, {}, "A drum or audio track" },
+            { "bar", Type::integer, false, 1, maxSectionBars, {}, "Audio tracks: the bar the clip starts on (default 1)" },
+            loopField(), sectionField() } },
         { "get_song_analysis",
           "Read what Recreate found when the musician took a song apart: its tempo, key, sections in order with their chords, and per "
           "section the drum pattern, bass line and riff it heard, with how sure it is. Changes nothing.",
@@ -548,6 +564,26 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         const auto q = input.contains ("query") ? input["query"].get<std::string>() : std::string();
         const auto role = input.contains ("role") ? input["role"].get<std::string>() : std::string();
         o.message = "Search samples" + (q.empty() ? std::string() : ": " + q) + (role.empty() ? std::string() : " (" + role + ")");
+        return o;
+    }
+    if (name == "search_online_sounds")
+    {
+        ToolOutcome o;
+        o.kind = ToolOutcome::Kind::later;
+        o.message = "Search Freesound: " + input["query"].get<std::string>();
+        return o;
+    }
+    if (name == "use_online_sound")
+    {
+        const auto id = input["track_id"].get<std::string>();
+        const auto* track = song.findTrack (id);
+        if (track == nullptr)
+            return unknownTrack (song, id);
+        if (track->type == TrackType::synth)
+            return error ("\"" + id + "\" is a synth track: it plays notes, not sounds. Use a drum track (as its sample) or an audio track.");
+        ToolOutcome o;
+        o.kind = ToolOutcome::Kind::later;
+        o.message = "Use Freesound sound " + std::to_string (input["sound_id"].get<std::int64_t>()) + " on " + track->name;
         return o;
     }
     if (name == "get_song_analysis")

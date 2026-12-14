@@ -4,6 +4,8 @@
 
 #include "commands/Tools.h"
 
+#include <algorithm>
+
 namespace livedaw::claude
 {
 using nlohmann::json;
@@ -101,23 +103,70 @@ void ClaudeSession::onMessage (const json& message)
     const json content = message.contains ("content") && message["content"].is_array() ? message["content"] : json::array();
     history.push_back ({ { "role", "assistant" }, { "content", content } });
 
-    json results = json::array();
+    heldResults = json::array();
     if (stop != "pause_turn")
         for (const auto& block : content)
             if (block.is_object() && block.value ("type", std::string()) == "tool_use")
-                results.push_back (runTool (block));
+            {
+                runningSlot = heldResults.size();
+                heldResults.push_back (runTool (block));
+            }
 
-    if (stop != "pause_turn" && results.empty())
+    if (stop != "pause_turn" && heldResults.empty())
         return finish();
+    if (pending.empty())
+        continueRound();
+    changed();  // else: finishLater goes on when the last one is done
+}
 
-    if (! results.empty())
+void ClaudeSession::continueRound()
+{
+    if (! heldResults.empty())
     {
         toolsRan = true;
-        history.push_back ({ { "role", "user" }, { "content", results } });
+        history.push_back ({ { "role", "user" }, { "content", heldResults } });
+        heldResults = json::array();
     }
     if (++rounds >= maxRounds)
         return fail ("Claude took too many steps on that one; stopped.");
     sendRequest();
+}
+
+void ClaudeSession::finishLater (int ticket, commands::ToolOutcome outcome)
+{
+    const auto it = std::find_if (pending.begin(), pending.end(), [ticket] (const Pending& p) { return p.ticket == ticket; });
+    if (it == pending.end())
+        return;  // a stopped turn's, or finished already
+    const auto p = *it;
+    pending.erase (it);
+    if (outcome.kind == commands::ToolOutcome::Kind::later || outcome.kind == commands::ToolOutcome::Kind::host
+        || outcome.kind == commands::ToolOutcome::Kind::undo)
+        outcome = { commands::ToolOutcome::Kind::error, {}, {}, "The app couldn't finish " + p.name + "." };
+    heldResults[p.slot] = carryOut (p.id, p.name, p.input, std::move (outcome), p.entry);
+    if (pending.empty())
+        continueRound();
+    else
+        changed();
+}
+
+void ClaudeSession::dropPending (const std::string& why)
+{
+    if (pending.empty())
+        return;
+    for (const auto& p : pending)
+    {
+        host.cancelLater (p.ticket);
+        heldResults[p.slot] = { { "type", "tool_result" }, { "tool_use_id", p.id }, { "content", why }, { "is_error", true } };
+        if (p.entry < entries.size())
+        {
+            entries[p.entry].note = why;
+            entries[p.entry].ok = false;
+        }
+    }
+    pending.clear();
+    // The assistant's tool calls need their results, or the next turn is refused.
+    history.push_back ({ { "role", "user" }, { "content", heldResults } });
+    heldResults = json::array();
 }
 
 json ClaudeSession::runTool (const json& call)
@@ -139,15 +188,40 @@ json ClaudeSession::runTool (const json& call)
         if (outcome.kind == commands::ToolOutcome::Kind::host || outcome.kind == commands::ToolOutcome::Kind::query)
             outcome = { commands::ToolOutcome::Kind::error, {}, {}, "The app couldn't plan " + name + "." };  // a host can't hand back these
     }
+    if (outcome.kind == commands::ToolOutcome::Kind::later)
+    {
+        const auto ticket = nextTicket++;
+        if (host.startLater (ticket, name, input))
+        {
+            pending.push_back ({ ticket, id, name, input, runningSlot, entries.size() });
+            add ({ Entry::Kind::change, outcome.message, "Working...", true });
+            return { { "type", "tool_result" }, { "tool_use_id", id }, { "content", "" } };  // filled in by finishLater
+        }
+        outcome = { commands::ToolOutcome::Kind::error, {}, {}, "The app can't do " + name + "." };
+    }
+    return carryOut (id, name, input, std::move (outcome), entries.size());
+}
+
+json ClaudeSession::carryOut (const std::string& id, const std::string& name, const json& input,
+                              commands::ToolOutcome outcome, std::size_t entry)
+{
     if (outcome.kind == commands::ToolOutcome::Kind::edit || outcome.kind == commands::ToolOutcome::Kind::undo)
         if (auto why = host.vetoTool (outcome); ! why.empty())
             outcome = { commands::ToolOutcome::Kind::error, {}, {}, std::move (why) };
+    const bool late = entry < entries.size();  // finishing a later tool: its line is there already
     std::string note, shown;  // what Claude gets, and what the panel shows if different
-    std::string label = name;
+    std::string label = late ? entries[entry].text : name;
     bool ok = true;
     switch (outcome.kind)
     {
         case commands::ToolOutcome::Kind::query:
+            if (late)
+            {
+                note = outcome.message;
+                shown = outcome.label;
+                break;
+            }
+            [[fallthrough]];
         {
             label = outcome.message;
             note = host.answerQuery (name, input);
@@ -158,7 +232,8 @@ json ClaudeSession::runTool (const json& call)
                 shown = note.substr (0, line);  // a long answer: its first line
             break;
         }
-        case commands::ToolOutcome::Kind::host:  // turned into one of the others above
+        case commands::ToolOutcome::Kind::host:   // turned into one of the others before here
+        case commands::ToolOutcome::Kind::later:  // likewise
         case commands::ToolOutcome::Kind::error:
             note = outcome.message;
             ok = false;
@@ -168,13 +243,20 @@ json ClaudeSession::runTool (const json& call)
             note = host.undoLatest();
             break;
         case commands::ToolOutcome::Kind::edit:
-            label = outcome.label;
+            if (! late)
+                label = outcome.label;
             note = host.applyEdit (outcome.commands, outcome.label);
             for (const auto& made : commands::sectionsMade (outcome.commands))
                 note += " New section id: " + made + ".";  // so Claude can fill it in, in the same turn
             break;
     }
-    add ({ Entry::Kind::change, label, shown.empty() ? note : shown, ok });
+    if (late)
+    {
+        entries[entry] = { Entry::Kind::change, label, shown.empty() ? note : shown, ok };
+        changed();
+    }
+    else
+        add ({ Entry::Kind::change, label, shown.empty() ? note : shown, ok });
     json result = { { "type", "tool_result" }, { "tool_use_id", id }, { "content", note } };
     if (! ok)
         result["is_error"] = true;
@@ -186,6 +268,7 @@ void ClaudeSession::cancel (const std::string& why)
     if (! busy())
         return;
     transport.cancel (requestId);
+    dropPending ("Stopped before it finished.");
     fail (why, Entry::Kind::notice);
 }
 

@@ -662,3 +662,162 @@ TEST_CASE ("in show mode, Claude prepares a variation as a new section and fills
     rig.say ("and take the hats out now");
     CHECK_FALSE (hits (rig.host.store.present().findTrack ("hat")->parts[static_cast<std::size_t> (song.sectionIndex (playing))].steps).empty());
 }
+
+namespace
+{
+/** A host that answers Freesound tools later, as the app does once the sidecar replies. */
+struct LaterHost final : SessionHost
+{
+    commands::CommandStore store { commands::defaultSong(), [] { return 0.0; } };
+    commands::ShowGuard show;
+    struct Started { int ticket; std::string name; json input; };
+    std::vector<Started> started;
+    std::vector<int> cancelled;
+    bool canStart = true;
+
+    std::string songState() override { return describeSong (store.projected(), {}); }
+    commands::Song projectedSong() override { return store.projected(); }
+    std::string vetoTool (const commands::ToolOutcome& o) override { return show.veto (o, store.projected().sections.front().id, ""); }
+    std::string applyEdit (const std::vector<commands::Command>& cmds, const std::string& label) override
+    {
+        return store.commit (cmds, label) ? "Applied." : "No change.";
+    }
+    std::string undoLatest() override { return "Nothing to undo."; }
+    bool startLater (int ticket, const std::string& name, const json& input) override
+    {
+        if (! canStart)
+            return false;
+        started.push_back ({ ticket, name, input });
+        return true;
+    }
+    void cancelLater (int ticket) override { cancelled.push_back (ticket); }
+};
+
+commands::ToolOutcome answer (const std::string& forClaude, const std::string& shown)
+{
+    commands::ToolOutcome o;
+    o.kind = commands::ToolOutcome::Kind::query;
+    o.message = forClaude;
+    o.label = shown;
+    return o;
+}
+}
+
+TEST_CASE ("an online search waits for the app, then the turn goes on", "[claude-session][freesound]")
+{
+    ScriptedClaude claude;
+    LaterHost host;
+    ClaudeSession session { claude, host };
+    claude.replies = { reply ({ toolUse ("f1", "search_online_sounds", { { "query", "vinyl crackle" } }),
+                                toolUse ("f2", "set_tempo", { { "bpm", 100 } }) },
+                              "tool_use"),
+                       reply ({ text ("Found a crackle.") }, "end_turn") };
+    REQUIRE (session.send ("find some vinyl crackle"));
+    claude.pump (session);
+
+    // Waiting: nothing has gone back to Claude yet, and the panel says it's working.
+    REQUIRE (host.started.size() == 1);
+    CHECK (host.started[0].name == "search_online_sounds");
+    CHECK (claude.seen.size() == 1);
+    CHECK (session.busy());
+    CHECK (session.waiting());
+    CHECK (session.transcript()[1].text == "Search Freesound: vinyl crackle");
+    CHECK (session.transcript()[1].note == "Working...");
+    CHECK (host.store.present().bpm == 100);  // the other tool in the round ran at once
+
+    session.finishLater (host.started[0].ticket + 99, answer ("wrong", "wrong"));  // not ours: ignored
+    CHECK (claude.seen.size() == 1);
+
+    session.finishLater (host.started[0].ticket, answer ("[{\"id\": 123}]", "1 found."));
+    CHECK_FALSE (session.waiting());
+    REQUIRE (claude.seen.size() == 2);
+    const auto& results = claude.seen[1].back()["content"];
+    REQUIRE (results.size() == 2);  // in the order Claude asked
+    CHECK (results[0]["tool_use_id"] == "f1");
+    CHECK (results[0]["content"] == "[{\"id\": 123}]");
+    CHECK (results[1]["tool_use_id"] == "f2");
+    CHECK (session.transcript()[1].note == "1 found.");
+    claude.pump (session);
+    CHECK_FALSE (session.busy());
+    CHECK (alternates (session.messages()));
+}
+
+TEST_CASE ("a downloaded sound is checked like any edit, and errors go back to Claude", "[claude-session][freesound]")
+{
+    ScriptedClaude claude;
+    LaterHost host;
+    ClaudeSession session { claude, host };
+    claude.replies = { reply ({ toolUse ("u1", "use_online_sound", { { "sound_id", 42 }, { "track_id", "kick" } }),
+                                toolUse ("u2", "use_online_sound", { { "sound_id", 43 }, { "track_id", "nope" } }) },
+                              "tool_use"),
+                       reply ({ text ("Done.") }, "end_turn") };
+    REQUIRE (session.send ("use it"));
+    claude.pump (session);
+    REQUIRE (host.started.size() == 1);  // the unknown track was refused before any download
+    CHECK (host.started[0].input["sound_id"] == 42);
+
+    auto plan = commands::planToolCall ("set_drum_sample", { { "track_id", "kick" }, { "file", "samples/freesound/42 kick.wav" } },
+                                        host.store.projected(), "");
+    REQUIRE (plan.kind == commands::ToolOutcome::Kind::edit);
+    session.finishLater (host.started[0].ticket, plan);
+    CHECK (host.store.present().findTrack ("kick")->sample == "samples/freesound/42 kick.wav");
+    const auto& results = claude.seen[1].back()["content"];
+    CHECK (results[0]["content"] == "Applied.");
+    CHECK (results[1]["is_error"] == true);
+    claude.pump (session);
+
+    // A host that can't do it: an error at once, no waiting.
+    host.canStart = false;
+    claude.replies = { reply ({ toolUse ("u3", "search_online_sounds", { { "query", "rain" } }) }, "tool_use"),
+                       reply ({ text ("No luck.") }, "end_turn") };
+    REQUIRE (session.send ("find rain"));
+    claude.pump (session);
+    CHECK_FALSE (session.busy());
+    CHECK (claude.seen[3].back()["content"][0]["is_error"] == true);
+}
+
+TEST_CASE ("PANIC while a sound downloads: nothing more reaches the song, and the conversation stays valid", "[claude-session][freesound][panic]")
+{
+    ScriptedClaude claude;
+    LaterHost host;
+    ClaudeSession session { claude, host };
+    claude.replies = { reply ({ toolUse ("t1", "set_tempo", { { "bpm", 90 } }) }, "tool_use"),
+                       reply ({ toolUse ("u1", "use_online_sound", { { "sound_id", 42 }, { "track_id", "kick" } }) }, "tool_use") };
+    REQUIRE (session.send ("slower, and use that kick"));
+    claude.pump (session);
+    REQUIRE (session.waiting());
+    const auto ticket = host.started.at (0).ticket;
+
+    session.cancel ("PANIC");
+    CHECK_FALSE (session.busy());
+    CHECK (host.cancelled == std::vector<int> { ticket });
+    auto plan = commands::planToolCall ("set_drum_sample", { { "track_id", "kick" }, { "file", "samples/x.wav" } }, host.store.projected(), "");
+    session.finishLater (ticket, plan);  // too late: ignored
+    CHECK (host.store.present().findTrack ("kick")->sample.empty());
+    CHECK (host.store.present().bpm == 90);  // what was done stays
+
+    // The tool call got a result, so the next message is a valid conversation.
+    const auto& history = session.messages();
+    CHECK (history.back()["role"] == "user");
+    CHECK (history.back()["content"][0]["tool_use_id"] == "u1");
+    claude.replies = { reply ({ text ("ok") }, "end_turn") };
+    REQUIRE (session.send ("never mind"));
+    claude.pump (session);
+    CHECK (alternates (session.messages()));
+}
+
+TEST_CASE ("in show mode, a downloaded sound for the playing section is refused when it lands", "[claude-session][freesound][show-mode]")
+{
+    ScriptedClaude claude;
+    LaterHost host;
+    host.show.setOn (true);
+    ClaudeSession session { claude, host };
+    claude.replies = { reply ({ toolUse ("u1", "use_online_sound", { { "sound_id", 42 }, { "track_id", "kick" } }) }, "tool_use"),
+                       reply ({ text ("Can't, show mode.") }, "end_turn") };
+    REQUIRE (session.send ("swap the kick"));
+    claude.pump (session);
+    auto plan = commands::planToolCall ("set_drum_sample", { { "track_id", "kick" }, { "file", "samples/x.wav" } }, host.store.projected(), "");
+    session.finishLater (host.started.at (0).ticket, plan);
+    CHECK (host.store.present().findTrack ("kick")->sample.empty());
+    CHECK (claude.seen[1].back()["content"][0]["is_error"] == true);
+}

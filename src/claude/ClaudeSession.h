@@ -62,6 +62,18 @@ public:
         (void) outcome;
         return {};
     }
+    /** A tool the app answers after a while (Kind::later: a Freesound search or download).
+        Start it and return true; call ClaudeSession::finishLater with the ticket when it's done,
+        on the message thread. False: the app can't do it (sent to Claude as an error). */
+    virtual bool startLater (int ticket, const std::string& name, const nlohmann::json& input)
+    {
+        (void) ticket;
+        (void) name;
+        (void) input;
+        return false;
+    }
+    /** The turn stopped while a later tool ran: its result is no longer wanted. */
+    virtual void cancelLater (int ticket) { (void) ticket; }
     virtual std::string prepareInput (const std::string& name, nlohmann::json& input)
     {
         (void) name;
@@ -101,6 +113,12 @@ public:
     void handle (const SidecarEvent&);
     /** Stops the turn now: nothing more from it reaches the song. Changes made stay (Undo takes them back). */
     void cancel (const std::string& why = "Stopped.");
+    /** Finishes a tool the host started with startLater: an edit (checked by vetoTool, then
+        applied), an error, or a query (message: the answer for Claude; label: the panel's line).
+        Tickets of a stopped turn are ignored. When the round's last tool is done, the turn goes on. */
+    void finishLater (int ticket, commands::ToolOutcome outcome);
+    /** Tools the host is still working on. */
+    bool waiting() const noexcept { return ! pending.empty(); }
     /** Forgets the conversation (not the song). Ignored while busy. */
     void reset();
 
@@ -118,6 +136,10 @@ private:
     void onMessage (const nlohmann::json& message);
     void onError (const SidecarEvent&);
     nlohmann::json runTool (const nlohmann::json& toolUse);
+    nlohmann::json carryOut (const std::string& id, const std::string& name, const nlohmann::json& input,
+                             commands::ToolOutcome outcome, std::size_t entry);
+    void continueRound();
+    void dropPending (const std::string& why);
     void finish();
     void fail (const std::string& why, Entry::Kind kind = Entry::Kind::error);
     void add (Entry);
@@ -137,5 +159,18 @@ private:
     std::size_t roundTextStart = 0;  // transcript size when this round's text began
     std::uint64_t changeCount = 0;
     std::uint64_t tokensIn = 0, tokensOut = 0;
+
+    struct Pending
+    {
+        int ticket = 0;
+        std::string id, name;
+        nlohmann::json input;
+        std::size_t slot = 0;   // in heldResults
+        std::size_t entry = 0;  // the transcript line that says it's working
+    };
+    std::vector<Pending> pending;
+    nlohmann::json heldResults = nlohmann::json::array();  // this round's results, while some wait
+    std::size_t runningSlot = 0;                           // runTool's slot in this round
+    int nextTicket = 1;
 };
 }
