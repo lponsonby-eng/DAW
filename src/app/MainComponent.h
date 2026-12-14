@@ -9,6 +9,7 @@
 #include "app/SectionStrip.h"
 #include "app/SongOrder.h"
 #include "app/SessionGrid.h"
+#include "app/SetupWindow.h"
 #include "app/EffectsWindow.h"
 #include "app/SetlistWindow.h"
 #include "app/HoldButton.h"
@@ -182,6 +183,12 @@ private:
     void startLogging();
     void offerCrashReport (const std::filesystem::path& report);
     bool playingLogged = false;
+    // First-run setup (phase 20).
+    juce::TextButton setupButton { "Setup..." };
+    std::unique_ptr<SetupWindow> setupWindow;
+    juce::uint32 setupRefreshedAt = 0;
+    void showSetup();
+    std::vector<SetupView::Step> setupSteps();
     juce::StringArray mappingProblems;
     int refreshCountdown = 0;
     std::unique_ptr<juce::FileChooser> chooser;

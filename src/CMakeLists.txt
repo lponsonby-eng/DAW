@@ -101,6 +101,7 @@ if(LIVEDAW_BUILD_APP)
         app/CrashHandler.cpp
         app/SectionStrip.cpp
         app/SessionGrid.cpp
+        app/SetupWindow.cpp
         app/SongOrder.cpp
         app/EffectsWindow.cpp
         app/SetlistWindow.cpp

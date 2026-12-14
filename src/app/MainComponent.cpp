@@ -9,6 +9,7 @@
 #include "commands/SongFile.h"
 #include "common/BuildInfo.h"
 #include "app/CrashHandler.h"
+#include "app/FindPython.h"
 
 namespace livedaw
 {
@@ -392,6 +393,18 @@ MainComponent::MainComponent()
     }
 
     startLogging();
+    addAndMakeVisible (setupButton);
+    setupButton.setTooltip ("Set up this computer: audio device, controllers, sample folders, Python and a plugin");
+    setupButton.setWantsKeyboardFocus (false);
+    setupButton.onClick = [this] { showSetup(); };
+    if (! settings->getBoolValue ("setupShown", false))
+    {
+        settings->setValue ("setupShown", true);
+        juce::Timer::callAfterDelay (300, [safe = juce::Component::SafePointer<MainComponent> (this)] {
+            if (safe != nullptr)
+                safe->showSetup();
+        });
+    }
 
     // Unsaved changes from last time (a crash, or quitting without saving)?
     autosave = std::make_unique<commands::Autosave> (
@@ -1052,6 +1065,78 @@ void MainComponent::offerCrashReport (const std::filesystem::path& report)
             if (result == 1)
                 juce::File (report.string()).revealToUser();
         });
+}
+
+void MainComponent::showSetup()
+{
+    if (setupWindow == nullptr)
+    {
+        setupWindow = std::make_unique<SetupWindow>();
+        setupWindow->view().steps = [this] { return setupSteps(); };
+    }
+    setupWindow->view().refresh();
+    setupWindow->setVisible (true);
+    setupWindow->toFront (true);
+}
+
+std::vector<SetupView::Step> MainComponent::setupSteps()
+{
+    std::vector<SetupView::Step> steps;
+
+    SetupView::Step audio { "Audio device", {}, false, "Audio settings...", [this] { openAudioSettings(); } };
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+    {
+        const int buffer = device->getCurrentBufferSizeSamples();
+        audio.status = device->getTypeName() + ": " + device->getName() + ", " + juce::String (buffer) + " samples at "
+                     + juce::String (device->getCurrentSampleRate() / 1000.0, 1) + " kHz.";
+#if JUCE_WINDOWS
+        const bool asio = device->getTypeName() == "ASIO";
+        if (! asio)
+            audio.status << " Use your interface's ASIO driver (or ASIO4ALL) for low latency.";
+#else
+        const bool asio = true;
+#endif
+        if (buffer > 128)
+            audio.status << " Choose 128 samples or less for playing live.";
+        audio.done = asio && buffer <= 128;
+    }
+    else
+    {
+        audio.status = "No audio device is open. Choose your interface, its ASIO driver on Windows, at 128 samples.";
+    }
+    steps.push_back (audio);
+
+    SetupView::Step midi { "Controllers", {}, false, "Learn MIDI...", [this] { showLearnMenu(); } };
+    const auto devices = controllerHub.describe();
+    const auto noPanic = controllerHub.devicesWithoutPanic();
+    if (devices.isEmpty())
+        midi.status = "No MIDI inputs are enabled. Plug in your controllers and tick them under Audio settings... > MIDI inputs.";
+    else
+    {
+        midi.status = devices.joinIntoString ("; ") + ".";
+        if (! noPanic.isEmpty())
+            midi.status << " No PANIC on " << noPanic.joinIntoString (", ") << ": Learn MIDI... > PANIC, then press the button to use.";
+        midi.done = noPanic.isEmpty();
+    }
+    steps.push_back (midi);
+
+    SetupView::Step samples { "Sample folders", {}, false, "Samples...", [this] { openSampleBrowser ({}); } };
+    const auto folders = sampleFolders();
+    samples.done = ! folders.isEmpty();
+    samples.status = folders.isEmpty() ? juce::String ("No sample folders yet. Samples... > Add folder: the browser and Claude search them for drum hits and loops.")
+                                       : juce::String (folders.size()) + (folders.size() == 1 ? " folder: " : " folders: ") + folders.joinIntoString (", ");
+    steps.push_back (samples);
+
+    SetupView::Step extras { "Python and a plugin", {}, false, "Load plugin...", [this] { choosePlugin(); } };
+    const auto python = findPython (settings->getValue ("claudePython"));
+    const auto plugin = settings->getValue ("pluginPath");
+    extras.status = python.isEmpty() ? juce::String ("Python 3.11 not found: install it from python.org (tick \"Add to PATH\") for Claude and the analysis. ")
+                                     : "Python: " + python + ". ";
+    extras.status << (plugin.isEmpty() ? juce::String ("No plugin loaded: Load plugin... and choose Surge XT (free) or another instrument.")
+                                        : "Plugin: " + juce::File (plugin).getFileNameWithoutExtension() + ".");
+    extras.done = python.isNotEmpty() && plugin.isNotEmpty();
+    steps.push_back (extras);
+    return steps;
 }
 
 void MainComponent::logLine (const juce::String& line) { sessionLog.add (line.toStdString(), logs::timeText (std::time (nullptr))); }
@@ -2877,6 +2962,11 @@ void MainComponent::timerCallback()
         else
             pollTake();
     }
+    if (setupWindow != nullptr && setupWindow->isVisible() && juce::Time::getMillisecondCounter() - setupRefreshedAt > 500)
+    {
+        setupRefreshedAt = juce::Time::getMillisecondCounter();
+        setupWindow->view().refresh();  // twice a second: it looks for Python on the PATH
+    }
     if (engine.isPlaying() != playingLogged)
     {
         playingLogged = engine.isPlaying();
@@ -3084,7 +3174,11 @@ void MainComponent::paint (juce::Graphics& g)
 void MainComponent::resized()
 {
     auto area = getLocalBounds().reduced (24);
-    area.removeFromTop (64);
+    {
+        auto top = area.removeFromTop (64);
+        top.removeFromRight (400 + 24 + 420 + 24);  // over the left column
+        setupButton.setBounds (top.removeFromRight (110).removeFromTop (34).reduced (0, 2));
+    }
 
     // Far right: the Claude panel.
     claudePanel->setBounds (area.removeFromRight (400));
