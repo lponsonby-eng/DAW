@@ -163,6 +163,7 @@ public:
     /** The repeat's length in 32nd notes: 8 (1/4), 4 (1/8), 2 (1/16) or 1 (1/32). */
     void setRepeatLength (int thirtySeconds) noexcept { repeatLength.store (std::clamp (thirtySeconds, 1, 8)); }
     int repeatLengthNow() const noexcept { return repeatLength.load(); }
+    bool beatRepeatHeld() const noexcept { return repeatHeld.load(); }
     bool beatRepeating() const noexcept { return repeatingNow.load (std::memory_order_relaxed); }
     /** Echo throw, held: the whole mix into the delay. */
     void setEchoThrow (bool held) noexcept { throwHeld.store (held); }

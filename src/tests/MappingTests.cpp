@@ -84,6 +84,8 @@ TEST_CASE ("every kind of binding survives save and load", "[mapping]")
         { ControlKind::cc, 115, 0, Action::nextSection, 0, KnobMode::absolute, Action::panic },
         { ControlKind::cc, 74, 0, Action::filter, 0, KnobMode::relative, std::nullopt },
         { ControlKind::note, 50, 10, Action::nextSong, 0, KnobMode::absolute, std::nullopt },
+        { ControlKind::note, 51, 10, Action::beatRepeat, 0, KnobMode::absolute, std::nullopt },
+        { ControlKind::cc, 31, 0, Action::echoThrow, 0, KnobMode::absolute, std::nullopt },
     };
     const auto text = mappingToJson (m);
     const auto back = mappingFromJson (text);
@@ -95,6 +97,7 @@ TEST_CASE ("every kind of binding survives save and load", "[mapping]")
 
 TEST_CASE ("bad mappings are refused with the place and the problem", "[mapping]")
 {
+    CHECK_THAT (errorFor (R"({"cc": 1, "action": "beat-repeat", "doubleTap": "panic"})"), ContainsSubstring ("doesn't apply to held actions"));
     CHECK_THAT (errorFor (R"({"action": "panic"})"), ContainsSubstring ("bindings[0] must have exactly one control"));
     CHECK_THAT (errorFor (R"({"cc": 1, "note": 2, "action": "panic"})"), ContainsSubstring ("exactly one control"));
     CHECK_THAT (errorFor (R"({"cc": 128, "action": "panic"})"), ContainsSubstring ("bindings[0].cc must be a whole number from 0 to 127"));

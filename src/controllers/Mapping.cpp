@@ -13,7 +13,7 @@ using json::Json;
 
 namespace
 {
-    constexpr std::array<std::pair<Action, std::string_view>, 19> actionNames { {
+    constexpr std::array<std::pair<Action, std::string_view>, 21> actionNames { {
         { Action::panic, "panic" },
         { Action::play, "play" },
         { Action::stop, "stop" },
@@ -33,6 +33,8 @@ namespace
         { Action::nextSection, "next-section" },
         { Action::filter, "filter" },
         { Action::nextSong, "next-song" },
+        { Action::beatRepeat, "beat-repeat" },
+        { Action::echoThrow, "echo-throw" },
     } };
 
     constexpr std::array<std::pair<Mmc, std::string_view>, 6> mmcNames { {
@@ -197,6 +199,8 @@ namespace
         {
             if (j.contains ("knob"))
                 fail (path (where, "knob"), "only applies to knob actions (track-volume, track-pan, master-volume, tempo)");
+            if (j.contains ("doubleTap") && isHeld (b.action))
+                fail (path (where, "doubleTap"), "doesn't apply to held actions (beat-repeat, echo-throw)");
             if (j.contains ("doubleTap"))
             {
                 const auto tap = actionFromString (j["doubleTap"].is_string() ? j["doubleTap"].get<std::string>() : std::string());
@@ -264,6 +268,8 @@ bool hasPanic (const Mapping& m) noexcept
         return b.action == Action::panic || b.doubleTap == Action::panic;
     });
 }
+
+bool isHeld (Action a) noexcept { return a == Action::beatRepeat || a == Action::echoThrow; }
 
 bool isKnob (Action a) noexcept
 {

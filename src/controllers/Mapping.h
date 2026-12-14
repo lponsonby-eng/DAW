@@ -25,7 +25,8 @@ enum class Action
     trackVolume, trackPan, masterVolume, tempo,                         // knobs
     launchSection, nextSection,                                         // buttons: song sections (phase 12)
     filter,                                                             // knob: the master filter (phase 16)
-    nextSong                                                            // button: the setlist's next song (phase 17a)
+    nextSong,                                                           // button: the setlist's next song (phase 17a)
+    beatRepeat, echoThrow                                               // held buttons: performance macros (phase 17c)
 };
 
 /** How a knob's CC value is read. */
@@ -57,6 +58,8 @@ struct Mapping
 };
 
 bool isKnob (Action) noexcept;
+/** Held buttons: on while the control is down, off when it comes up (beat-repeat, echo-throw). */
+bool isHeld (Action) noexcept;
 /** Whether some control of the mapping triggers PANIC (directly or on a double-tap). Every
     controller on stage must have one (CLAUDE.md). */
 bool hasPanic (const Mapping&) noexcept;

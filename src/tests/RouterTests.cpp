@@ -31,6 +31,8 @@ Mapping testMapping()
         { ControlKind::program, 3, 1, Action::playStop, 0, KnobMode::absolute, std::nullopt },
         { ControlKind::cc, 20, 0, Action::undo, 0, KnobMode::absolute, std::nullopt },
         { ControlKind::mmc, static_cast<int> (Mmc::record), 0, Action::record, 0, KnobMode::absolute, std::nullopt },
+        { ControlKind::note, 40, 10, Action::beatRepeat, 0, KnobMode::absolute, std::nullopt },
+        { ControlKind::cc, 30, 0, Action::echoThrow, 0, KnobMode::absolute, std::nullopt },
     };
     return m;
 }
@@ -214,4 +216,31 @@ TEST_CASE ("MMC Record reaches the record action, for the message thread", "[rou
     const auto e = rig.drain();
     REQUIRE (e.size() == 1);
     CHECK ((e[0].kind == ControlEvent::Kind::press && e[0].action == Action::record && ! e[0].direct));
+}
+
+TEST_CASE ("held macros turn on with the button and off when it comes up, on the MIDI thread", "[router][macros]")
+{
+    Rig rig;
+    CHECK (rig.send ({ 0x99, 40, 100 }));  // pad down
+    CHECK (rig.engine.beatRepeatHeld());
+    CHECK_FALSE (rig.engine.echoThrowing());
+    auto events = rig.drain();
+    REQUIRE (events.size() == 1);
+    CHECK (events[0].direct);
+    CHECK (events[0].kind == ControlEvent::Kind::press);
+    CHECK (rig.send ({ 0x89, 40, 0 }));  // pad up
+    CHECK_FALSE (rig.engine.beatRepeatHeld());
+    events = rig.drain();
+    REQUIRE (events.size() == 1);
+    CHECK (events[0].kind == ControlEvent::Kind::ignored);
+
+    CHECK (rig.send ({ 0xB0, 30, 127 }));
+    CHECK (rig.engine.echoThrowing());
+    CHECK (rig.send ({ 0xB0, 30, 0 }));
+    CHECK_FALSE (rig.engine.echoThrowing());
+    // Held twice quickly: still just on and off, no double tap.
+    CHECK (rig.send ({ 0xB0, 30, 127 }, 1.0));
+    CHECK (rig.send ({ 0xB0, 30, 0 }, 1.05));
+    CHECK (rig.send ({ 0xB0, 30, 127 }, 1.1));
+    CHECK (rig.engine.echoThrowing());
 }

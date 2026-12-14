@@ -164,6 +164,19 @@ bool Router::handle (const std::uint8_t* bytes, int size, double timeSeconds) no
         return true;
     }
 
+    if (isHeld (b.action))
+    {
+        // Held macros act on the MIDI thread, like PANIC: on while down, off when let go.
+        if (b.action == Action::beatRepeat)
+            engine.setBeatRepeat (press);
+        else
+            engine.setEchoThrow (press);
+        e.kind = press ? ControlEvent::Kind::press : ControlEvent::Kind::ignored;
+        e.direct = true;
+        push (e);
+        return true;
+    }
+
     if (release || ! press)
     {
         e.kind = ControlEvent::Kind::ignored;  // claimed so the plugin doesn't get it; nothing to do
