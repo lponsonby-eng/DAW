@@ -65,6 +65,30 @@ private:
     void startLearning (controllers::Action, int track, const juce::String& what);
     void loadControllerMappings();
 
+    // The three screens (docs/phase21-screens.md): Make builds songs, Play performs them, Setup
+    // holds everything technical. A component is visible only on its screens.
+    enum class Page { make, play, setup };
+    Page page = Page::make;
+    bool showModeByPlay = false;  // the Play screen turned Claude's show mode on
+    bool claudeOpenMake = true, claudeOpenPlay = false;
+    bool claudeOpen() const { return page == Page::make ? claudeOpenMake : page == Page::play && claudeOpenPlay; }
+    void setPage (Page);
+    void updatePageVisibility();
+    void layoutMake (juce::Rectangle<int>);
+    void layoutPlay (juce::Rectangle<int>);
+    void layoutSetup (juce::Rectangle<int>);
+    /** True (with a line in the monitor) if the Play screen locks this: nothing on stage edits by accident. */
+    bool lockedOnStage (const juce::String& what);
+    void showSongMenu();
+    void showAddSoundMenu();
+    void refreshHeader();
+    juce::TextButton makeTab { "Make" }, playTab { "Play" }, setupTab { "Setup" };
+    juce::TextButton songMenuButton { "Song" }, addSoundButton { "+ Add a sound" }, sectionMenuButton { "Section..." }, claudeButton { "Claude" };
+    juce::TextButton healthButton { "Audio" };  // one light: green when ready to play, else what's wrong
+    juce::Label positionLabel, stageLabel;
+    std::vector<std::unique_ptr<juce::TextButton>> stageMutes;  // the Play screen's track buttons
+    bool bannerShown = false;
+
     void openAudioSettings();
     void initialiseAudio();
     void saveAudioSettings();
@@ -186,10 +210,8 @@ private:
     void offerCrashReport (const std::filesystem::path& report);
     bool playingLogged = false;
     // First-run setup (phase 20).
-    juce::TextButton setupButton { "Setup..." };
-    std::unique_ptr<SetupWindow> setupWindow;
+    SetupView setupView;
     juce::uint32 setupRefreshedAt = 0;
-    void showSetup();
     std::vector<SetupView::Step> setupSteps();
     juce::StringArray mappingProblems;
     int refreshCountdown = 0;
@@ -199,15 +221,15 @@ private:
     juce::TextButton audioSettingsButton { "Audio settings..." };
     juce::TextButton toneButton { "Test tone" };
     juce::Slider levelSlider;
-    juce::Label levelLabel { {}, "Tone level (dB)" };
-    juce::TextButton panicButton { "PANIC  (Esc)" };
+    juce::Label levelLabel { {}, "Tone level" };
+    juce::TextButton panicButton { "PANIC" };
     juce::TextButton unmuteButton { "Unmute" };
     juce::TextButton loadPluginButton { "Load plugin..." };
     juce::TextButton testSynthButton { "Use test synth" };
-    juce::TextButton testNoteButton { "Hold: test note" };
-    juce::TextButton killHostButton { "Kill host (test)" };
+    juce::TextButton testNoteButton { "Hold: a note" };
+    juce::TextButton killHostButton { "Crash the plugin" };
     juce::TextButton matchButton { "Match a sound..." };
-    juce::TextButton playButton { "Play  (Space)" };
+    juce::TextButton playButton { "Start" };
     juce::Slider tempoSlider;
     juce::Label tempoLabel { {}, "Tempo" };
     juce::TextButton metronomeButton { "Metronome" };
@@ -248,7 +270,7 @@ private:
     void showClockMenu();
     void openClockOutput (const juce::String& identifier);
     void tickMacros();
-    juce::TextButton recordButton { "Record  (R)" };
+    juce::TextButton recordButton { "Record keys" };
     // The audio interface dropping out (phase 11).
     DeviceWatch deviceWatch;
     KeepAwake keepAwake;  // no sleep or screen saver while the app runs
@@ -278,6 +300,7 @@ private:
     juce::Viewport trackViewport;
     // Sections (phase 12).
     SectionStrip sectionStrip;
+    SectionStrip stagePads { true };
     juce::ComboBox switchAtBox;
     juce::ToggleButton followToggle { "Follow song order" };
     juce::TextButton orderButton { "Order..." };
@@ -306,7 +329,7 @@ private:
     juce::Label statsLabel;
     juce::Label pluginLabel;
     juce::Label monitorLabel;
-    juce::TextButton freezeButton { "Freeze UI 5 s (test)" };
+    juce::TextButton freezeButton { "Freeze screen 5 s" };
     juce::TextButton learnButton { "Learn MIDI..." };
     struct Learning
     {

@@ -32,7 +32,8 @@ public:
     std::function<void (int index)> onMenu;
     std::function<void()> onAdd;
 
-    SectionStrip();
+    /** pads: the Play screen's big tiles in a grid, without "+" or the edited outline. */
+    explicit SectionStrip (bool pads = false);
     void show (const State&);
     /** Called by a timer: the launched section flashes. */
     void tick();
@@ -44,6 +45,7 @@ private:
     juce::Rectangle<int> buttonArea (int index) const;
     juce::Rectangle<int> addArea() const;
     int buttonWidth() const;
+    const bool pads;
 
     State state;
     bool flashOn = true;

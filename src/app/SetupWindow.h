@@ -22,7 +22,7 @@ public:
     };
 
     std::function<std::vector<Step>()> steps;
-    std::function<void()> onClose;
+    int neededHeight() const;
 
     SetupView();
     /** Reads the steps again (the app calls this while the window is open). */
@@ -31,23 +31,11 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int rowHeight = 92;
+    static constexpr int rowHeight = 86;
 
 private:
     std::vector<Step> shown;
     std::vector<std::unique_ptr<juce::TextButton>> buttons;
     juce::Label intro;
-    juce::TextButton closeButton { "Done" };
-};
-
-class SetupWindow final : public juce::DocumentWindow
-{
-public:
-    SetupWindow();
-    SetupView& view() noexcept { return setup; }
-    void closeButtonPressed() override { setVisible (false); }
-
-private:
-    SetupView setup;
 };
 }

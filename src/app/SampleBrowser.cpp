@@ -5,7 +5,7 @@ namespace livedaw
 namespace
 {
     const char* const roles[] = { "kick", "snare", "clap", "hat", "cymbal", "perc", "drums", "bass", "chord", "lead", "vocal", "fx", "other" };
-    const juce::Colour muted (0xff8b90a0);
+    const juce::Colour muted (0xffb3a8bf);
 }
 
 SampleBrowser::SampleBrowser()
@@ -52,7 +52,7 @@ SampleBrowser::SampleBrowser()
 
     addAndMakeVisible (list);
     list.setRowHeight (24);
-    list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff20232b));
+    list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff2a2135));
     list.setTooltip ("Click a sample to hear it; double-click to put it on the chosen drum track");
 
     addAndMakeVisible (trackBox);
@@ -136,7 +136,7 @@ void SampleBrowser::paintListBoxItem (int row, juce::Graphics& g, int width, int
     if (row < 0 || row >= static_cast<int> (results.size()))
         return;
     if (selected)
-        g.fillAll (juce::Colour (0xff3a3f4d));
+        g.fillAll (juce::Colour (0xff3b3148));
     const auto& s = *results[static_cast<std::size_t> (row)];
     g.setColour (juce::Colours::white);
     g.setFont (14.0f);
@@ -189,13 +189,13 @@ void SampleBrowser::resized()
     list.setBounds (r);
 }
 
-void SampleBrowser::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1c1f26)); }
+void SampleBrowser::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1f1927)); }
 
 SampleBrowserWindow::SampleBrowserWindow()
-    : juce::DocumentWindow ("Samples", juce::Colour (0xff1c1f26), juce::DocumentWindow::closeButton)
+    : juce::DocumentWindow ("Samples", juce::Colour (0xff1f1927), juce::DocumentWindow::closeButton)
 {
     setUsingNativeTitleBar (true);
-    const juce::Colour background (0xff1c1f26);
+    const juce::Colour background (0xff1f1927);
     tabs.addTab ("Library", background, &sampleBrowser, false);
     tabs.addTab ("Online (Freesound)", background, &onlineBrowser, false);
     tabs.setSize (860, 600);

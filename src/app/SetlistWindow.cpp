@@ -9,14 +9,14 @@ SetlistEditor::SetlistEditor (Callbacks c) : callbacks (std::move (c))
     title.setFont (juce::FontOptions (17.0f, juce::Font::bold));
     addAndMakeVisible (list);
     list.setRowHeight (28);
-    list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff20232b));
+    list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff2a2135));
     for (auto* b : { &newButton, &openButton, &addButton, &removeButton, &upButton, &downButton })
     {
         addAndMakeVisible (*b);
         b->setWantsKeyboardFocus (false);
     }
     addAndMakeVisible (help);
-    help.setColour (juce::Label::textColourId, juce::Colour (0xff8b90a0));
+    help.setColour (juce::Label::textColourId, juce::Colour (0xffb3a8bf));
     help.setJustificationType (juce::Justification::topLeft);
     help.setText ("Next song (in the main window, the N key, or a controller button) opens the song marked NEXT: at once when stopped, "
                   "or when the playing section ends. Double-click a song to open it now. Changes are saved to the setlist file straight away.",
@@ -74,7 +74,7 @@ void SetlistEditor::paintListBoxItem (int row, juce::Graphics& g, int width, int
     if (row < 0 || row >= getNumRows())
         return;
     if (selected)
-        g.fillAll (juce::Colour (0xff3a4250));
+        g.fillAll (juce::Colour (0xff3b3148));
     const auto& entry = current.songs[static_cast<std::size_t> (row)];
     const bool isPlaying = row == playing;
     const bool isNext = row == playing + 1;
@@ -116,10 +116,10 @@ void SetlistEditor::resized()
     list.setBounds (r);
 }
 
-void SetlistEditor::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1c1f26)); }
+void SetlistEditor::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1f1927)); }
 
 SetlistWindow::SetlistWindow (SetlistEditor::Callbacks c)
-    : juce::DocumentWindow ("Setlist", juce::Colour (0xff1c1f26), juce::DocumentWindow::closeButton), setlistEditor (std::move (c))
+    : juce::DocumentWindow ("Setlist", juce::Colour (0xff1f1927), juce::DocumentWindow::closeButton), setlistEditor (std::move (c))
 {
     setUsingNativeTitleBar (true);
     setContentNonOwned (&setlistEditor, false);

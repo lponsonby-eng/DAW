@@ -4,8 +4,8 @@ namespace livedaw
 {
 namespace
 {
-    const juce::Colour background (0xff1c1f26), whiteRow (0xff2a2e38), blackRow (0xff23262e), barLine (0xff6a7080),
-        beatLine (0xff40444f), noteColour (0xffe8a33d), playheadColour (0x606f7bd6);
+    const juce::Colour background (0xff1f1927), whiteRow (0xff3b3148), blackRow (0xff2a2135), barLine (0xffb3a8bf),
+        beatLine (0xff4a3e5a), noteColour (0xffe8a33d), playheadColour (0x606f7bd6);
 
     bool isBlack (int key) noexcept
     {
@@ -202,7 +202,7 @@ void NoteEditor::resized()
 }
 
 NoteEditorWindow::NoteEditorWindow (NoteEditor::EditFn onEdit)
-    : juce::DocumentWindow ("Synth notes", juce::Colour (0xff1c1f26), juce::DocumentWindow::closeButton), noteEditor (std::move (onEdit))
+    : juce::DocumentWindow ("Synth notes", juce::Colour (0xff1f1927), juce::DocumentWindow::closeButton), noteEditor (std::move (onEdit))
 {
     setUsingNativeTitleBar (true);
     setContentNonOwned (&noteEditor, false);

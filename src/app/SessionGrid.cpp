@@ -6,8 +6,8 @@ namespace livedaw
 {
 namespace
 {
-const juce::Colour background { 0xff1e1e22 }, cellEmpty { 0xff2c2c33 }, cellFull { 0xff3d3d48 }, playingColour { 0xff2e9e4f },
-    waitingColour { 0xffd98c1c }, stoppedColour { 0xff55555c }, pinnedColour { 0xff3a6fd0 };
+const juce::Colour background { 0xff1f1927 }, cellEmpty { 0xff2a2135 }, cellFull { 0xff3b3148 }, playingColour { 0xff2e9e4f },
+    waitingColour { 0xffd98c1c }, stoppedColour { 0xff4a3e5a }, pinnedColour { 0xff7a5fd0 };
 }
 
 SessionGridView::SessionGridView()
@@ -190,7 +190,7 @@ void SessionGridView::mouseDown (const juce::MouseEvent& e)
         onFollow (t);
 }
 
-SessionGridWindow::SessionGridWindow() : juce::DocumentWindow ("Session grid", juce::Colour (0xff1e1e22), juce::DocumentWindow::closeButton)
+SessionGridWindow::SessionGridWindow() : juce::DocumentWindow ("Session grid", juce::Colour (0xff1f1927), juce::DocumentWindow::closeButton)
 {
     setUsingNativeTitleBar (true);
     setContentNonOwned (&view, false);

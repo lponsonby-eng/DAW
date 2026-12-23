@@ -4,24 +4,18 @@ namespace livedaw
 {
 namespace
 {
-const juce::Colour background { 0xff1e1e22 }, rowColour { 0xff2c2c33 }, doneColour { 0xff2e9e4f }, todoColour { 0xffd98c1c };
-constexpr int introHeight = 70, footerHeight = 50;
+const juce::Colour rowColour { 0xff2a2135 }, doneColour { 0xff2e9e4f }, todoColour { 0xffd98c1c };
+constexpr int introHeight = 48;
 }
 
 SetupView::SetupView()
 {
     addAndMakeVisible (intro);
-    intro.setText ("Set up Live DAW for this computer. Each step shows what's set now; a button does it. "
-                   "Nothing here is required, and Setup... opens this again any time.",
+    intro.setText ("Each step shows what's set now, and its button changes it.",
                    juce::dontSendNotification);
     intro.setColour (juce::Label::textColourId, juce::Colours::white);
     intro.setFont (juce::FontOptions (15.0f));
     intro.setJustificationType (juce::Justification::topLeft);
-    addAndMakeVisible (closeButton);
-    closeButton.onClick = [this] {
-        if (onClose)
-            onClose();
-    };
 }
 
 void SetupView::refresh()
@@ -54,13 +48,14 @@ void SetupView::refresh()
         repaint();
 }
 
+int SetupView::neededHeight() const { return introHeight + 4 * rowHeight; }
+
 void SetupView::paint (juce::Graphics& g)
 {
-    g.fillAll (background);
     for (std::size_t i = 0; i < shown.size(); ++i)
     {
         const auto& s = shown[i];
-        auto r = juce::Rectangle<int> (12, introHeight + static_cast<int> (i) * rowHeight, getWidth() - 24, rowHeight - 8);
+        auto r = juce::Rectangle<int> (0, introHeight + static_cast<int> (i) * rowHeight, getWidth(), rowHeight - 8);
         g.setColour (rowColour);
         g.fillRoundedRectangle (r.toFloat(), 6.0f);
         auto inner = r.reduced (12, 8);
@@ -85,18 +80,8 @@ void SetupView::resized()
     intro.setBounds (getLocalBounds().removeFromTop (introHeight).reduced (16, 12));
     for (std::size_t i = 0; i < buttons.size(); ++i)
     {
-        const auto r = juce::Rectangle<int> (12, introHeight + static_cast<int> (i) * rowHeight, getWidth() - 24, rowHeight - 8);
+        const auto r = juce::Rectangle<int> (0, introHeight + static_cast<int> (i) * rowHeight, getWidth(), rowHeight - 8);
         buttons[i]->setBounds (r.withLeft (r.getRight() - 170).reduced (12, (rowHeight - 8 - 30) / 2));
     }
-    closeButton.setBounds (getLocalBounds().removeFromBottom (footerHeight).removeFromRight (120).reduced (12, 10));
-}
-
-SetupWindow::SetupWindow() : juce::DocumentWindow ("Setup", juce::Colour (0xff1e1e22), juce::DocumentWindow::closeButton)
-{
-    setUsingNativeTitleBar (true);
-    setContentNonOwned (&setup, false);
-    setResizable (true, false);
-    centreWithSize (720, introHeight + 4 * SetupView::rowHeight + footerHeight);
-    setup.onClose = [this] { setVisible (false); };
 }
 }

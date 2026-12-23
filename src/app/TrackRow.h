@@ -73,7 +73,7 @@ public:
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;  // right-click on the name: the track menu
 
-    static constexpr int height = 34;
+    static constexpr int height = 40;
 
 private:
     EditFn edit;
@@ -105,6 +105,7 @@ private:
     juce::TextButton addClipButton { "+ clip" };
     juce::Rectangle<int> clipArea;
     juce::Slider volume, pan;
+    juce::TextButton menuButton { "..." };  // what a right-click on the name opens
     juce::TextButton muteButton { "M" }, soloButton { "S" };
     int playhead = -1;
 };

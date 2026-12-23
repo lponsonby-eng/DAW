@@ -11,16 +11,18 @@
 #include "app/CrashHandler.h"
 #include "app/FindPython.h"
 #include "samples/OnlineSounds.h"
+#include "app/Style.h"
 
 namespace livedaw
 {
 namespace
 {
-    const juce::Colour background (0xff16181d);
-    const juce::Colour panel (0xff20232b);
-    const juce::Colour muted (0xff8b90a0);
-    const juce::Colour danger (0xffe5484d);
+    const juce::Colour background (0xff1f1927);
+    const juce::Colour panel (0xff2a2135);
+    const juce::Colour muted (0xffb3a8bf);
+    const juce::Colour danger (0xffe5483f);
     constexpr int preferredBufferSize = 128;
+    constexpr int headerHeight = 60, bannerHeight = 48;
 
     juce::PropertiesFile::Options settingsOptions()
     {
@@ -97,7 +99,7 @@ MainComponent::MainComponent()
         engine.setToneLevel (juce::Decibels::decibelsToGain (static_cast<float> (levelSlider.getValue())));
     };
     addAndMakeVisible (levelLabel);
-    levelLabel.attachToComponent (&levelSlider, true);
+    
 
     addAndMakeVisible (panicButton);
     panicButton.setColour (juce::TextButton::buttonColourId, danger);
@@ -172,10 +174,10 @@ MainComponent::MainComponent()
         edit (commands::SetTempo { bpm }, "Tempo " + juce::String (bpm, 1), std::string ("tempo"));
     };
     addAndMakeVisible (tempoLabel);
-    tempoLabel.attachToComponent (&tempoSlider, true);
+    
 
     addAndMakeVisible (metronomeButton);
-    metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2f6fd0));
+    metronomeButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff7a5fd0));
     metronomeButton.onClick = [this] {
         const bool on = ! store.projected().metronome;
         edit (commands::SetMetronome { on }, on ? "Metronome on" : "Metronome off");
@@ -295,9 +297,15 @@ MainComponent::MainComponent()
     songTitleLabel.setColour (juce::Label::textColourId, juce::Colours::white);
     songTitleLabel.setFont (juce::FontOptions (18.0f, juce::Font::bold));
     addAndMakeVisible (sectionStrip);
-    sectionStrip.onSelect = [this] (int index, bool launch) {
-        if (launch)
+    sectionStrip.onSelect = [this] (int index, bool) {
+        // Making: a click chooses what to edit, and where Play starts; it never cuts into what's playing.
+        if (! engine.isPlaying())
             launchSection (index);
+        showSection (index);
+    };
+    addAndMakeVisible (stagePads);
+    stagePads.onSelect = [this] (int index, bool) {
+        launchSection (index);
         showSection (index);
     };
     sectionStrip.onMenu = [this] (int index) { showSectionMenu (index); };
@@ -342,7 +350,7 @@ MainComponent::MainComponent()
         addAndMakeVisible (b);
         b.setButtonText (juce::String (i + 1));
         b.setClickingTogglesState (false);
-        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff6f7bd6));
+        b.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff7a5fd0));
         b.setTooltip ("Show bar " + juce::String (i + 1) + " of the drum patterns (2- and 4-bar patterns; right-click a track's name to set its length)");
         b.setWantsKeyboardFocus (false);
         b.onClick = [this, i] { setViewBar (i); };
@@ -372,7 +380,7 @@ MainComponent::MainComponent()
     addAndMakeVisible (*claudePanel);
 
     setWantsKeyboardFocus (true);
-    setSize (1700, 820);
+    setSize (1280, 760);  // the window sizes itself to the display
 
     // The last song, if it's still there; otherwise a new one.
     if (const juce::File last (settings->getValue ("songFile")); last.existsAsFile())
@@ -394,18 +402,61 @@ MainComponent::MainComponent()
     }
 
     startLogging();
-    addAndMakeVisible (setupButton);
-    setupButton.setTooltip ("Set up this computer: audio device, controllers, sample folders, Python and a plugin");
-    setupButton.setWantsKeyboardFocus (false);
-    setupButton.onClick = [this] { showSetup(); };
+    addAndMakeVisible (setupView);
+    setupView.steps = [this] { return setupSteps(); };
+
+    for (auto [tab, which] : { std::pair<juce::TextButton*, Page> { &makeTab, Page::make }, { &playTab, Page::play }, { &setupTab, Page::setup } })
+    {
+        addAndMakeVisible (*tab);
+        tab->setColour (juce::TextButton::buttonOnColourId, style::accent);
+        tab->setColour (juce::TextButton::textColourOnId, style::accentInk);
+        tab->onClick = [this, which = which] { setPage (which); };
+    }
+    makeTab.setTooltip ("Build and edit songs");
+    playTab.setTooltip ("Perform: big sections, effects and the setlist. Editing is locked, and Claude can only prepare new sections");
+    setupTab.setTooltip ("Audio, controllers, plugins and test tools");
+    addAndMakeVisible (songMenuButton);
+    songMenuButton.setTooltip ("New, open, save, recreate a recording, setlist");
+    songMenuButton.onClick = [this] { showSongMenu(); };
+    addAndMakeVisible (addSoundButton);
+    addSoundButton.setColour (juce::TextButton::buttonColourId, style::accent);
+    addSoundButton.setColour (juce::TextButton::textColourOffId, style::accentInk);
+    addSoundButton.onClick = [this] { showAddSoundMenu(); };
+    addAndMakeVisible (sectionMenuButton);
+    sectionMenuButton.setTooltip ("Rename, resize, copy, move or delete the section shown");
+    sectionMenuButton.onClick = [this] { showSectionMenu (editIndex (store.projected())); };
+    addAndMakeVisible (claudeButton);
+    claudeButton.setTooltip ("Show or hide Claude");
+    claudeButton.onClick = [this] {
+        (page == Page::play ? claudeOpenPlay : claudeOpenMake) = ! claudeOpen();
+        updatePageVisibility();
+        resized();
+    };
+    addAndMakeVisible (healthButton);
+    healthButton.onClick = [this] { setPage (Page::setup); };
+    addAndMakeVisible (positionLabel);
+    positionLabel.setJustificationType (juce::Justification::centredRight);
+    positionLabel.setFont (juce::FontOptions (16.0f, juce::Font::bold));
+    addAndMakeVisible (stageLabel);
+    stageLabel.setFont (juce::FontOptions (32.0f, juce::Font::bold));
+    stageLabel.setMinimumHorizontalScale (0.6f);
+    playButton.setColour (juce::TextButton::buttonColourId, style::accent);
+    playButton.setColour (juce::TextButton::textColourOffId, style::accentInk);
+    playButton.setTooltip ("Space");
+    panicButton.setTooltip ("Silence everything now (Esc)");
+    for (auto* child : getChildren())
+        if (dynamic_cast<juce::Button*> (child) != nullptr || child == &setupView)
+        {
+            child->setWantsKeyboardFocus (false);
+            child->setMouseClickGrabsKeyboardFocus (false);
+        }
     if (! settings->getBoolValue ("setupShown", false))
     {
         settings->setValue ("setupShown", true);
-        juce::Timer::callAfterDelay (300, [safe = juce::Component::SafePointer<MainComponent> (this)] {
-            if (safe != nullptr)
-                safe->showSetup();
-        });
+        setPage (Page::setup);
     }
+    else
+        setPage (settings->getValue ("page") == "play" ? Page::play : Page::make);  // back on stage after a crash
 
     // Unsaved changes from last time (a crash, or quitting without saving)?
     autosave = std::make_unique<commands::Autosave> (
@@ -621,10 +672,10 @@ void MainComponent::handleControl (const ControllerHub::Event& ev)
         switch (r.kind)
         {
             case controllers::ActionResult::Kind::edit:         edit (*r.command, juce::String (r.label), r.coalesceKey); break;
-            case controllers::ActionResult::Kind::undo:         undo(); break;
-            case controllers::ActionResult::Kind::redo:         redo(); break;
+            case controllers::ActionResult::Kind::undo:         if (! lockedOnStage ("Undo")) undo(); break;
+            case controllers::ActionResult::Kind::redo:         if (! lockedOnStage ("Redo")) redo(); break;
             case controllers::ActionResult::Kind::cancelQueued: store.cancelLastPending(); syncSong(); break;
-            case controllers::ActionResult::Kind::record:       toggleRecord(); break;
+            case controllers::ActionResult::Kind::record:       if (! lockedOnStage ("Record")) toggleRecord(); break;
             case controllers::ActionResult::Kind::launchSection:
                 if (r.section < 0)
                     launchNextSection();
@@ -990,6 +1041,25 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
         return;
     shownTrackIds = ids;
     trackRows.clear();
+    stageMutes.clear();
+    for (const auto& trackId : ids)
+    {
+        auto b = std::make_unique<juce::TextButton>();
+        b->setWantsKeyboardFocus (false);
+        b->setMouseClickGrabsKeyboardFocus (false);
+        b->setTooltip ("Lit: heard. Click to mute or bring back");
+        b->onClick = [this, trackId] {
+            if (const auto* t = store.projected().findTrack (trackId))
+            {
+                commands::TrackChanges c;
+                c.mute = ! t->mute;
+                edit (commands::UpdateTrack { trackId, c }, juce::String (t->name) + (*c.mute ? " mute" : " unmute"));
+            }
+        };
+        addChildComponent (*b);
+        b->setVisible (page == Page::play);
+        stageMutes.push_back (std::move (b));
+    }
     for (std::size_t i = 0; i < ids.size(); ++i)
     {
         auto row = std::make_unique<TrackRow> (
@@ -1004,9 +1074,7 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
         trackList.addAndMakeVisible (*row);
         trackRows.push_back (std::move (row));
     }
-    trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
-    for (std::size_t i = 0; i < trackRows.size(); ++i)
-        trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);
+    resized();
 }
 
 // --- Song files ---------------------------------------------------------------------------------
@@ -1068,16 +1136,136 @@ void MainComponent::offerCrashReport (const std::filesystem::path& report)
         });
 }
 
-void MainComponent::showSetup()
+// --- Make, Play and Setup (phase 21) --------------------------------------------------------------
+
+void MainComponent::setPage (Page next)
 {
-    if (setupWindow == nullptr)
+    page = next;
+    if (page != Page::setup)
+        settings->setValue ("page", page == Page::play ? "play" : "make");
+    if (page == Page::play && ! claudePanel->showMode())
     {
-        setupWindow = std::make_unique<SetupWindow>();
-        setupWindow->view().steps = [this] { return setupSteps(); };
+        showModeByPlay = true;
+        claudePanel->setShowMode (true);
     }
-    setupWindow->view().refresh();
-    setupWindow->setVisible (true);
-    setupWindow->toFront (true);
+    else if (page == Page::make && showModeByPlay)
+    {
+        showModeByPlay = false;
+        claudePanel->setShowMode (false);
+    }
+    if (page == Page::play && take != nullptr)
+        endTake (false);
+    if (page == Page::setup)
+        setupView.refresh();
+    updatePageVisibility();
+    resized();
+    repaint();
+    grabKeyboardFocus();
+}
+
+void MainComponent::updatePageVisibility()
+{
+    makeTab.setToggleState (page == Page::make, juce::dontSendNotification);
+    playTab.setToggleState (page == Page::play, juce::dontSendNotification);
+    setupTab.setToggleState (page == Page::setup, juce::dontSendNotification);
+    claudeButton.setToggleState (claudeOpen(), juce::dontSendNotification);
+
+    const bool make = page == Page::make, play = page == Page::play, setup = page == Page::setup;
+    const auto show = [] (bool visible, std::initializer_list<juce::Component*> components) {
+        for (auto* c : components)
+            c->setVisible (visible);
+    };
+    show (make, { &songMenuButton, &addSoundButton, &sectionMenuButton, &recordButton, &tempoSlider, &tempoLabel, &metronomeButton, &undoButton,
+                  &redoButton, &waitForBarToggle, &sectionStrip, &trackViewport, &effectsButton, &barViewLabel });
+    show (play, { &stagePads, &stageLabel, &filterKnob, &filterLabel, &repeatButton, &throwButton, &nextSongButton, &setlistButton, &recordShowButton,
+                  &switchAtBox, &followToggle });
+    show (make || play, { &claudeButton, &gridButton, &orderButton });
+    show (setup, { &setupView, &toneButton, &levelSlider, &levelLabel, &testNoteButton, &killHostButton, &freezeButton, &testSynthButton, &cueButton,
+                   &clockButton, &statusLabel, &statsLabel, &pluginLabel, &songLabel, &monitorLabel });
+    // Reached through menus and Setup's steps now.
+    show (false, { &audioSettingsButton, &loadPluginButton, &matchButton, &samplesButton, &recreateButton, &learnButton, &newButton, &openButton, &saveButton,
+                   &saveAsButton, &addAudioButton, &addSynthButton });
+    for (auto& b : barViewButtons)
+        b.setVisible (make);
+    for (auto& b : stageMutes)
+        b->setVisible (play);
+    cancelQueuedButton.setVisible (make && store.hasPending());
+    claudePanel->setVisible (claudeOpen());
+}
+
+bool MainComponent::lockedOnStage (const juce::String& what)
+{
+    if (page != Page::play)
+        return false;
+    note (what + " is locked on the Play screen");
+    return true;
+}
+
+void MainComponent::showSongMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem ("New song", [this] { whenSongSaved ([this] { newSong(); }); });
+    menu.addItem ("Open...", [this] { whenSongSaved ([this] { openSong(); }); });
+    menu.addItem ("Save", [this] { saveSong (false); });
+    menu.addItem ("Save as...", [this] { saveSong (true); });
+    menu.addSeparator();
+    menu.addItem ("Recreate a recording...", [this] { openRecreate(); });
+    menu.addSeparator();
+    menu.addItem ("Setlist...", [this] { showSetlist(); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&songMenuButton));
+}
+
+void MainComponent::showAddSoundMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem ("Search my samples and Freesound...", [this] { openSampleBrowser ({}); });
+    menu.addItem ("An audio file or loop...", [this] { addAudioTrack(); });
+    menu.addItem ("A synth part to play or draw", addSynthButton.isEnabled(), false, [this] { addSynthTrack(); });
+    menu.addItem ("A synth sound like a recording...", [this] { matchButton.onClick(); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addSoundButton));
+}
+
+void MainComponent::refreshHeader()
+{
+    // One light for "ready to play".
+    juce::String health = "Audio OK";
+    auto colour = style::good;
+    const auto noPanic = controllerHub.devicesWithoutPanic();
+    if (deviceManager.getCurrentAudioDevice() == nullptr)
+        health = "No audio", colour = style::danger;
+    else if (! noPanic.isEmpty())
+        health = "No PANIC button", colour = style::waiting.darker (0.3f);
+    healthButton.setButtonText (health);
+    healthButton.setColour (juce::TextButton::buttonColourId, colour);
+    healthButton.setTooltip (noPanic.isEmpty() ? juce::String ("Opens Setup") : "No PANIC set up on " + noPanic.joinIntoString (", ") + ". Opens Setup");
+
+    const auto& song = store.present();
+    const int playing = playingIndex (song), launched = findSection (song, engine.launchedSectionKey());
+    const auto nameOf = [&song] (int i) { return i < 0 ? juce::String() : juce::String (song.sections[static_cast<std::size_t> (i)].name); };
+    juce::String position = "Stopped";
+    if (take != nullptr)
+        position = engine.isCountingIn() || ! takeSawPlaying ? juce::String ("Count-in") : "Recording: " + juce::String (take->recorded()) + (take->recorded() == 1 ? " note" : " notes");
+    else if (engine.isPlaying())
+        position = nameOf (playing) + "  " + juce::String (std::max (1, engine.sectionBar())) + "." + juce::String (static_cast<int> (engine.beatInBar()) + 1);
+    positionLabel.setText (position, juce::dontSendNotification);
+
+    if (page == Page::play)
+    {
+        juce::String stage = nameOf (playing);
+        if (! engine.isPlaying())
+            stage << "   ready";
+        else if (playing >= 0)
+            stage << "   " << std::max (1, engine.sectionBar()) << " / " << song.sections[static_cast<std::size_t> (playing)].bars;
+        if (engine.isPlaying() && launched >= 0)
+            stage << "      Next: " << nameOf (launched);
+        stageLabel.setText (stage, juce::dontSendNotification);
+        for (std::size_t i = 0; i < stageMutes.size() && i < song.tracks.size(); ++i)
+        {
+            stageMutes[i]->setButtonText (juce::String (song.tracks[i].name));
+            stageMutes[i]->setToggleState (! song.tracks[i].mute, juce::dontSendNotification);
+        }
+    }
+    cancelQueuedButton.setVisible (page == Page::make && store.hasPending());
 }
 
 std::vector<SetupView::Step> MainComponent::setupSteps()
@@ -2257,6 +2445,7 @@ void MainComponent::refreshSectionStrip()
     for (const auto& sec : song.sections)
         s.byClaude.push_back (showGuard.sections().count (sec.id) != 0);
     sectionStrip.show (s);
+    stagePads.show (s);
     if (orderWindow != nullptr && orderWindow->isVisible())
         orderWindow->editor().show (song, s.isPlaying && followToggle.getToggleState() ? engine.orderPosition() : -1);
     if (effectsWindow != nullptr && effectsWindow->isVisible())
@@ -3074,7 +3263,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     }
     if (key == juce::KeyPress ('r') || key == juce::KeyPress ('R'))
     {
-        toggleRecord();
+        if (! lockedOnStage ("Record"))
+            toggleRecord();
+        return true;
+    }
+    if (key == juce::KeyPress (juce::KeyPress::F11Key))
+    {
+        if (auto* window = dynamic_cast<juce::ResizableWindow*> (getTopLevelComponent()))
+            window->setFullScreen (! window->isFullScreen());
         return true;
     }
     const auto cmd = juce::ModifierKeys::commandModifier;
@@ -3090,12 +3286,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     }
     if (key == juce::KeyPress ('z', cmd, 0))
     {
-        undo();
+        if (! lockedOnStage ("Undo"))
+            undo();
         return true;
     }
     if (key == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0) || key == juce::KeyPress ('y', cmd, 0))
     {
-        redo();
+        if (! lockedOnStage ("Redo"))
+            redo();
         return true;
     }
     return false;
@@ -3149,10 +3347,10 @@ void MainComponent::timerCallback()
         else
             pollTake();
     }
-    if (setupWindow != nullptr && setupWindow->isVisible() && juce::Time::getMillisecondCounter() - setupRefreshedAt > 500)
+    if (page == Page::setup && juce::Time::getMillisecondCounter() - setupRefreshedAt > 500)
     {
         setupRefreshedAt = juce::Time::getMillisecondCounter();
-        setupWindow->view().refresh();  // twice a second: it looks for Python on the PATH
+        setupView.refresh();  // twice a second: it looks for Python on the PATH
     }
     if (engine.isPlaying() != playingLogged)
     {
@@ -3165,6 +3363,8 @@ void MainComponent::timerCallback()
     tickMacros();
     refreshSectionStrip();
     sectionStrip.tick();
+    stagePads.tick();
+    refreshHeader();
     if (! recoveryQuestionOpen)
         autosave->tick (juce::Time::getMillisecondCounterHiRes(), store.version(), store.version() != savedVersion,
                         store.present(), songFile.getFullPathName().toStdString());
@@ -3254,7 +3454,7 @@ void MainComponent::timerCallback()
             song << ", " << take->dropped() << " didn't fit (256 notes at most)";
     }
     songLabel.setText (song, juce::dontSendNotification);
-    playButton.setButtonText (engine.isPlaying() ? "Stop  (Space)" : "Play  (Space)");
+    playButton.setButtonText (engine.isPlaying() ? "Stop" : "Start");
     const int playhead = engine.isPlaying() && ! engine.isCountingIn() ? static_cast<int> (engine.beatInBar() * commands::stepsPerBeat) : -1;
     // The playhead shows in the grid when the section shown is the one playing.
     const int bar = engine.sectionBar();
@@ -3308,9 +3508,12 @@ void MainComponent::timerCallback()
 
     const bool isMuted = engine.isMuted();
     unmuteButton.setEnabled (isMuted);
-    if (isMuted != mutedShown)
+    const auto deviceState = deviceWatch.state();
+    const bool banner = isMuted || deviceState == DeviceWatch::State::lost || deviceState == DeviceWatch::State::back;
+    if (isMuted != mutedShown || banner != bannerShown)
     {
         mutedShown = isMuted;
+        resized();
         repaint();
     }
     if (! engine.isToneEnabled() && toneButton.getToggleState())
@@ -3320,34 +3523,31 @@ void MainComponent::timerCallback()
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (background);
-    auto area = getLocalBounds().reduced (24);
-    g.setColour (juce::Colours::white);
-    g.setFont (juce::FontOptions (26.0f, juce::Font::bold));
-    g.drawText ("Live DAW", area.removeFromTop (36), juce::Justification::topLeft);
-    g.setColour (muted);
-    g.setFont (juce::FontOptions (14.0f));
-    g.drawText ("Version " + juce::String (std::string (buildVersion())) + " - phase 15: find sounds online (all phases built)",
-                area.removeFromTop (20), juce::Justification::topLeft);
-
     g.setColour (panel);
-    g.fillRoundedRectangle (statusLabel.getBounds().getUnion (statsLabel.getBounds()).expanded (8).toFloat(), 8.0f);
-    g.fillRoundedRectangle (pluginLabel.getBounds().expanded (8).toFloat(), 8.0f);
-    g.fillRoundedRectangle (songLabel.getBounds().expanded (8).toFloat(), 8.0f);
-    g.fillRoundedRectangle (monitorLabel.getBounds().expanded (8).toFloat(), 8.0f);
+    g.fillRect (getLocalBounds().removeFromTop (headerHeight));
+    if (page == Page::setup)
+    {
+        for (const auto& bounds : { statusLabel.getBounds().getUnion (statsLabel.getBounds()), pluginLabel.getBounds(), songLabel.getBounds(), monitorLabel.getBounds() })
+            g.fillRoundedRectangle (bounds.expanded (8, 4).toFloat(), 8.0f);
+        g.setColour (muted);
+        g.setFont (juce::FontOptions (14.0f));
+        g.drawText ("Test tools", juce::Rectangle<int> (16, toneButton.getY() - 26, 200, 20), juce::Justification::centredLeft);
+        g.drawText ("Live DAW " + juce::String (std::string (buildVersion())) + ", phase 21", juce::Rectangle<int> (180, toneButton.getY() - 26, 260, 20), juce::Justification::centredLeft);
+    }
 
     // Banners last, over the panels' bottom edges.
     if (const auto state = deviceWatch.state(); state == DeviceWatch::State::lost || state == DeviceWatch::State::back)
     {
         const double now = juce::Time::getMillisecondCounterHiRes();
-        auto banner = getLocalBounds().removeFromBottom (44);
+        auto banner = getLocalBounds().removeFromBottom (bannerHeight);
         g.setColour (state == DeviceWatch::State::lost ? danger : juce::Colour (0xff2e8b57));
         g.fillRect (banner);
         g.setColour (juce::Colours::white);
         g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
         g.drawText (state == DeviceWatch::State::lost
                         ? "Audio interface lost: reconnecting...  (" + juce::String (static_cast<int> (deviceWatch.lostForMs (now) / 1000.0)) + " s)"
-                        : "Audio back after " + juce::String (deviceWatch.lastOutageMs() / 1000.0, 1) + " s - press Play to go on",
-                    banner.withTrimmedLeft (otherDeviceButton.isVisible() ? 240 : 0), juce::Justification::centred);
+                        : "Audio back after " + juce::String (deviceWatch.lastOutageMs() / 1000.0, 1) + " s - press Start to go on",
+                    banner.withTrimmedLeft (otherDeviceButton.isVisible() ? 240 : 0).withTrimmedRight (mutedShown ? 130 : 0), juce::Justification::centred);
     }
     else if (mutedShown)
     {
@@ -3356,135 +3556,172 @@ void MainComponent::paint (juce::Graphics& g)
         g.fillRect (banner);
         g.setColour (juce::Colours::white);
         g.setFont (juce::FontOptions (18.0f, juce::Font::bold));
-        g.drawText ("MUTED after PANIC - press Unmute to continue", banner, juce::Justification::centred);
+        g.drawText ("MUTED after PANIC - sound is off until you press Unmute", banner.withTrimmedRight (130), juce::Justification::centred);
     }
 }
 
 void MainComponent::resized()
 {
-    auto area = getLocalBounds().reduced (24);
+    if (claudePanel == nullptr)
+        return;  // still being built
+    auto area = getLocalBounds();
+    auto header = area.removeFromTop (headerHeight).reduced (12, 8);
+    // PANIC and Start stay in the same place on every screen.
+    panicButton.setBounds (header.removeFromRight (120));
+    header.removeFromRight (8);
+    playButton.setBounds (header.removeFromRight (84));
+    header.removeFromRight (12);
+    healthButton.setBounds (header.removeFromRight (getWidth() >= 1100 ? 130 : 96).reduced (0, 6));
+    header.removeFromRight (8);
+    positionLabel.setBounds (header.removeFromRight (getWidth() >= 1100 ? 170 : 130));
+    for (auto* tab : { &makeTab, &playTab, &setupTab })
     {
-        auto top = area.removeFromTop (64);
-        top.removeFromRight (400 + 24 + 420 + 24);  // over the left column
-        setupButton.setBounds (top.removeFromRight (110).removeFromTop (34).reduced (0, 2));
+        tab->setBounds (header.removeFromLeft (74));
+        header.removeFromLeft (4);
     }
-
-    // Far right: the Claude panel.
-    claudePanel->setBounds (area.removeFromRight (400));
-    area.removeFromRight (24);
-
-    // Right column: status, stats and plugin panels.
-    auto right = area.removeFromRight (420);
-    area.removeFromRight (24);
-    statusLabel.setBounds (right.removeFromTop (80).reduced (8, 0));
-    statsLabel.setBounds (right.removeFromTop (80).reduced (8, 0));
-    right.removeFromTop (24);
-    pluginLabel.setBounds (right.removeFromTop (150).reduced (8, 0));
-    right.removeFromTop (24);
-    songLabel.setBounds (right.removeFromTop (56).reduced (8, 0));
-    right.removeFromTop (24);
-    monitorLabel.setBounds (right.reduced (8, 0).withTrimmedBottom (8));
-
-    // Left column: controls, transport, song.
-    auto controls = area.removeFromTop (48);
-    audioSettingsButton.setBounds (controls.removeFromLeft (160).reduced (0, 6));
-    controls.removeFromLeft (16);
-    toneButton.setBounds (controls.removeFromLeft (120).reduced (0, 6));
-    controls.removeFromLeft (130);
-    levelSlider.setBounds (controls.removeFromLeft (220));
-    cueButton.setBounds (controls.removeFromRight (std::min (130, std::max (0, controls.getWidth() - 8))).reduced (0, 6));
-
-    auto pluginRow = area.removeFromTop (48);
-    loadPluginButton.setBounds (pluginRow.removeFromLeft (160).reduced (0, 6));
-    pluginRow.removeFromLeft (16);
-    testSynthButton.setBounds (pluginRow.removeFromLeft (140).reduced (0, 6));
-    pluginRow.removeFromLeft (16);
-    testNoteButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
-    pluginRow.removeFromLeft (16);
-    killHostButton.setBounds (pluginRow.removeFromLeft (150).reduced (0, 6));
-    pluginRow.removeFromLeft (16);
-    matchButton.setBounds (pluginRow.removeFromLeft (160).reduced (0, 6));
-    pluginRow.removeFromLeft (16);
-    freezeButton.setBounds (pluginRow.removeFromLeft (170).reduced (0, 6));
-
-    area.removeFromTop (12);
-    auto panicRow = area.removeFromTop (64);
-    panicButton.setBounds (panicRow.removeFromLeft (260));
-    panicRow.removeFromLeft (16);
-    unmuteButton.setBounds (panicRow.removeFromLeft (120).reduced (0, 12));
-    panicRow.removeFromLeft (24);
-    nextSongButton.setBounds (panicRow.removeFromRight (std::min (280, panicRow.getWidth() - 108)).reduced (0, 12));
-    panicRow.removeFromRight (8);
-    setlistButton.setBounds (panicRow.removeFromRight (100).reduced (0, 12));
-
-    area.removeFromTop (12);
-    auto transportRow = area.removeFromTop (48);
-    playButton.setBounds (transportRow.removeFromLeft (124).reduced (0, 6));
-    transportRow.removeFromLeft (6);
-    recordButton.setBounds (transportRow.removeFromLeft (110).reduced (0, 6));
-    transportRow.removeFromLeft (70);
-    tempoSlider.setBounds (transportRow.removeFromLeft (206));
-    transportRow.removeFromLeft (16);
-    metronomeButton.setBounds (transportRow.removeFromLeft (110).reduced (0, 6));
-    transportRow.removeFromLeft (8);
-    recordShowButton.setBounds (transportRow.removeFromLeft (std::min (150, transportRow.getWidth())).reduced (0, 6));
-
-    auto editRow = area.removeFromTop (48);
-    waitForBarToggle.setBounds (editRow.removeFromLeft (220).reduced (0, 6));
-    cancelQueuedButton.setBounds (editRow.removeFromLeft (120).reduced (0, 6));
-    editRow.removeFromLeft (12);
-    undoButton.setBounds (editRow.removeFromLeft (210).reduced (0, 6));
-    editRow.removeFromLeft (12);
-    redoButton.setBounds (editRow.removeFromLeft (210).reduced (0, 6));
-
-    area.removeFromTop (12);
-    auto fileRow = area.removeFromTop (40);
-    for (auto* b : { &newButton, &openButton, &saveButton, &saveAsButton })
+    header.removeFromLeft (10);
+    if (page == Page::make)
     {
-        b->setBounds (fileRow.removeFromLeft (90).reduced (0, 4));
-        fileRow.removeFromLeft (8);
+        songMenuButton.setBounds (header.removeFromLeft (66).reduced (0, 4));
+        header.removeFromLeft (4);
     }
-    fileRow.removeFromLeft (8);
-    songTitleLabel.setBounds (fileRow);
+    songTitleLabel.setBounds (header);
 
-    area.removeFromBottom (52);
+    // The banner has its own strip, so it never covers a control.
+    const auto deviceState = deviceWatch.state();
+    bannerShown = mutedShown || deviceState == DeviceWatch::State::lost || deviceState == DeviceWatch::State::back;
+    auto banner = getLocalBounds().removeFromBottom (bannerHeight);
+    if (bannerShown)
+        area.removeFromBottom (bannerHeight);
+    otherDeviceButton.setBounds (banner.removeFromLeft (240).reduced (8, 7));
+    unmuteButton.setBounds (banner.removeFromRight (130).reduced (8, 7));
+    unmuteButton.setVisible (mutedShown);
+
+    area = area.reduced (14, 12);
+    if (claudeOpen())
     {
-        auto sectionsRow = area.removeFromTop (40);
-        auto controls = area.removeFromTop (30);
-        switchAtBox.setBounds (controls.removeFromLeft (190).reduced (0, 3));
-        controls.removeFromLeft (8);
-        followToggle.setBounds (controls.removeFromLeft (150).reduced (0, 3));
-        orderButton.setBounds (controls.removeFromLeft (80).reduced (0, 3));
-        controls.removeFromLeft (6);
-        gridButton.setBounds (controls.removeFromLeft (70).reduced (0, 3));
-        for (auto it = barViewButtons.rbegin(); it != barViewButtons.rend(); ++it)
-            it->setBounds (controls.removeFromRight (30).reduced (1, 3));
-        barViewLabel.setBounds (controls.removeFromRight (40));
-        sectionStrip.setBounds (sectionsRow.reduced (0, 2));
-        area.removeFromTop (6);
+        claudePanel->setBounds (area.removeFromRight (std::clamp (area.getWidth() / 4, 270, 380)));
+        area.removeFromRight (14);
     }
-    trackViewport.setBounds (area.removeFromTop (std::min (area.getHeight() - 88, 8 * TrackRow::height + 4)));
+    switch (page)
+    {
+        case Page::make:  layoutMake (area); break;
+        case Page::play:  layoutPlay (area); break;
+        case Page::setup: layoutSetup (area); break;
+    }
+}
+
+void MainComponent::layoutMake (juce::Rectangle<int> area)
+{
+    auto row = area.removeFromTop (36);
+    claudeButton.setBounds (row.removeFromRight (76));
+    row.removeFromRight (8);
+    tempoLabel.setBounds (row.removeFromLeft (56));
+    tempoSlider.setBounds (row.removeFromLeft (std::min (200, row.getWidth() / 3)));
+    row.removeFromLeft (8);
+    metronomeButton.setBounds (row.removeFromLeft (92));
+    row.removeFromLeft (6);
+    recordButton.setBounds (row.removeFromLeft (100));
+    row.removeFromLeft (6);
+    const int each = std::min (190, (row.getWidth() - 6) / 2);
+    undoButton.setBounds (row.removeFromLeft (each));
+    row.removeFromLeft (6);
+    redoButton.setBounds (row.removeFromLeft (each));
+
+    area.removeFromTop (10);
+    sectionStrip.setBounds (area.removeFromTop (46));
     area.removeFromTop (8);
-    // Two rows under the tracks: the song's buttons, then the performance row.
-    auto bottomRow = area.removeFromTop (40);
-    for (auto [button, width] : { std::pair<juce::Component*, int> { &addAudioButton, 160 }, { &addSynthButton, 130 }, { &effectsButton, 86 },
-                                  { &learnButton, 120 }, { &samplesButton, 110 }, { &recreateButton, 110 } })
+    row = area.removeFromTop (30);
+    for (auto it = barViewButtons.rbegin(); it != barViewButtons.rend(); ++it)
+        it->setBounds (row.removeFromRight (32).reduced (1, 0));
+    barViewLabel.setBounds (row.removeFromRight (36));
+    for (auto [button, width] : { std::pair<juce::Component*, int> { &sectionMenuButton, 84 }, { &orderButton, 70 }, { &gridButton, 62 }, { &effectsButton, 80 } })
     {
-        button->setBounds (bottomRow.removeFromLeft (std::min (width, bottomRow.getWidth())).reduced (0, 4));
-        bottomRow.removeFromLeft (std::min (8, bottomRow.getWidth()));
+        button->setBounds (row.removeFromLeft (width));
+        row.removeFromLeft (6);
     }
-    auto perfRow = area.removeFromTop (40);
-    filterLabel.setBounds (perfRow.removeFromLeft (44));
-    filterKnob.setBounds (perfRow.removeFromLeft (150));
-    perfRow.removeFromLeft (16);
-    repeatButton.setBounds (perfRow.removeFromLeft (110).reduced (0, 4));
-    perfRow.removeFromLeft (8);
-    throwButton.setBounds (perfRow.removeFromLeft (90).reduced (0, 4));
-    perfRow.removeFromLeft (16);
-    clockButton.setBounds (perfRow.removeFromLeft (std::min (260, perfRow.getWidth())).reduced (0, 4));
-    otherDeviceButton.setBounds (getLocalBounds().removeFromBottom (44).removeFromLeft (240).reduced (8, 6));
-    trackList.setSize (trackViewport.getMaximumVisibleWidth(), static_cast<int> (trackRows.size()) * TrackRow::height);
-    for (std::size_t i = 0; i < trackRows.size(); ++i)
-        trackRows[i]->setBounds (0, static_cast<int> (i) * TrackRow::height, trackList.getWidth(), TrackRow::height);
+
+    auto bottom = area.removeFromBottom (44).withTrimmedTop (6);
+    addSoundButton.setBounds (bottom.removeFromLeft (150));
+    cancelQueuedButton.setBounds (bottom.removeFromRight (124));
+    waitForBarToggle.setBounds (bottom.removeFromRight (210));
+    area.removeFromTop (8);
+    trackViewport.setBounds (area);
+    const int rows = static_cast<int> (trackRows.size());
+    trackList.setSize (trackViewport.getMaximumVisibleWidth(), rows * TrackRow::height);
+    for (int i = 0; i < rows; ++i)
+        trackRows[static_cast<std::size_t> (i)]->setBounds (0, i * TrackRow::height, trackList.getWidth(), TrackRow::height);
+}
+
+void MainComponent::layoutPlay (juce::Rectangle<int> area)
+{
+    auto row = area.removeFromTop (44);
+    claudeButton.setBounds (row.removeFromRight (76).reduced (0, 4));
+    row.removeFromRight (8);
+    recordShowButton.setBounds (row.removeFromRight (120).reduced (0, 4));
+    row.removeFromRight (8);
+    stageLabel.setBounds (row);
+
+    auto performance = area.removeFromBottom (64);
+    nextSongButton.setBounds (performance.removeFromRight (std::max (190, performance.getWidth() / 3)));
+    performance.removeFromRight (8);
+    filterLabel.setBounds (performance.removeFromLeft (46));
+    filterKnob.setBounds (performance.removeFromLeft (150));
+    performance.removeFromLeft (8);
+    repeatButton.setBounds (performance.removeFromLeft ((performance.getWidth() - 8) / 2));
+    performance.removeFromLeft (8);
+    throwButton.setBounds (performance);
+
+    area.removeFromBottom (10);
+    row = area.removeFromBottom (32);
+    switchAtBox.setBounds (row.removeFromLeft (190));
+    row.removeFromLeft (8);
+    followToggle.setBounds (row.removeFromLeft (150));
+    setlistButton.setBounds (row.removeFromRight (90));
+    row.removeFromRight (6);
+    gridButton.setBounds (row.removeFromRight (62));
+    row.removeFromRight (6);
+    orderButton.setBounds (row.removeFromRight (70));
+
+    area.removeFromBottom (10);
+    if (! stageMutes.empty())
+    {
+        // Every track, two rows if there are many.
+        const int n = static_cast<int> (stageMutes.size()), columns = n <= 8 ? n : (n + 1) / 2, rows = n <= 8 ? 1 : 2;
+        const auto mutes = area.removeFromBottom (rows * 40);
+        const int width = (mutes.getWidth() + 6) / columns;
+        for (int i = 0; i < n; ++i)
+            stageMutes[static_cast<std::size_t> (i)]->setBounds (mutes.getX() + (i % columns) * width, mutes.getY() + (i / columns) * 40 + 4, width - 6, 34);
+    }
+    area.removeFromBottom (6);
+    area.removeFromTop (6);
+    stagePads.setBounds (area);
+}
+
+void MainComponent::layoutSetup (juce::Rectangle<int> area)
+{
+    auto left = area.removeFromLeft (std::min (620, area.getWidth() * 55 / 100));
+    area.removeFromLeft (24);
+    setupView.setBounds (left.removeFromTop (setupView.neededHeight()));
+    left.removeFromTop (28);
+    const auto cells = [&left] (std::initializer_list<juce::Component*> components) {
+        auto row = left.removeFromTop (32);
+        const int width = (row.getWidth() + 8) / static_cast<int> (components.size());
+        for (auto* c : components)
+            c->setBounds (row.removeFromLeft (width).withTrimmedRight (8));
+        left.removeFromTop (6);
+    };
+    cells ({ &toneButton, &levelLabel, &levelSlider, &testNoteButton });
+    cells ({ &testSynthButton, &killHostButton, &freezeButton });
+    cells ({ &cueButton, &clockButton });
+
+    statusLabel.setBounds (area.removeFromTop (76).reduced (8, 0));
+    statsLabel.setBounds (area.removeFromTop (110).reduced (8, 0));
+    area.removeFromTop (14);
+    pluginLabel.setBounds (area.removeFromTop (128).reduced (8, 0));
+    area.removeFromTop (14);
+    songLabel.setBounds (area.removeFromTop (66).reduced (8, 0));
+    area.removeFromTop (14);
+    monitorLabel.setBounds (area.reduced (8, 0).withTrimmedBottom (4));
 }
 }

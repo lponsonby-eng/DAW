@@ -4,7 +4,7 @@ namespace livedaw
 {
 namespace
 {
-    const juce::Colour muted (0xff8b90a0);
+    const juce::Colour muted (0xffb3a8bf);
 }
 
 RecreatePanel::RecreatePanel()
@@ -54,7 +54,7 @@ RecreatePanel::RecreatePanel()
     summary.setReadOnly (true);
     summary.setScrollbarsShown (true);
     summary.setFont (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain));
-    summary.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff20232b));
+    summary.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff2a2135));
     summary.setText ("Choose a song you own. It's taken apart on this computer: the tempo, the key and chords, the sections, "
                      "and per section the drums and the bass line. Nothing is uploaded.\n\nThe result is a starting point to "
                      "play and change, not a copy: check it by ear.");
@@ -123,7 +123,7 @@ void RecreatePanel::updateControls()
 
 void RecreatePanel::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colour (0xff1c1f26));
+    g.fillAll (juce::Colour (0xff1f1927));
 }
 
 void RecreatePanel::resized()
@@ -153,7 +153,7 @@ void RecreatePanel::resized()
 }
 
 RecreateWindow::RecreateWindow()
-    : juce::DocumentWindow ("Recreate a song", juce::Colour (0xff1c1f26), juce::DocumentWindow::closeButton)
+    : juce::DocumentWindow ("Recreate a song", juce::Colour (0xff1f1927), juce::DocumentWindow::closeButton)
 {
     setUsingNativeTitleBar (true);
     setContentNonOwned (&recreatePanel, false);

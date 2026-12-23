@@ -97,10 +97,10 @@ void EffectsEditor::resized()
     help.setBounds (r);
 }
 
-void EffectsEditor::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1c1f26)); }
+void EffectsEditor::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1f1927)); }
 
 EffectsWindow::EffectsWindow (EffectsEditor::EditFn onEdit)
-    : juce::DocumentWindow ("Effects", juce::Colour (0xff1c1f26), juce::DocumentWindow::closeButton), effectsEditor (std::move (onEdit))
+    : juce::DocumentWindow ("Effects", juce::Colour (0xff1f1927), juce::DocumentWindow::closeButton), effectsEditor (std::move (onEdit))
 {
     setUsingNativeTitleBar (true);
     setContentNonOwned (&effectsEditor, false);

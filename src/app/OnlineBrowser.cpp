@@ -4,7 +4,7 @@ namespace livedaw
 {
 namespace
 {
-    const juce::Colour muted (0xff8b90a0);
+    const juce::Colour muted (0xffb3a8bf);
 
     juce::String str (const nlohmann::json& o, const char* key)
     {
@@ -61,7 +61,7 @@ OnlineBrowser::OnlineBrowser()
 
     addAndMakeVisible (list);
     list.setRowHeight (36);
-    list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff20232b));
+    list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff2a2135));
     list.setTooltip ("Click a sound to hear it; double-click to put it on the chosen track");
     addAndMakeVisible (trackBox);
     trackBox.setTextWhenNoChoicesAvailable ("No drum or audio tracks");
@@ -130,7 +130,7 @@ void OnlineBrowser::paintListBoxItem (int row, juce::Graphics& g, int width, int
     if (row < 0 || row >= getNumRows())
         return;
     if (selected)
-        g.fillAll (juce::Colour (0xff3a3f4d));
+        g.fillAll (juce::Colour (0xff3b3148));
     const auto& s = state.results[static_cast<std::size_t> (row)];
     g.setColour (juce::Colours::white);
     g.setFont (14.0f);
@@ -178,5 +178,5 @@ void OnlineBrowser::resized()
     list.setBounds (r);
 }
 
-void OnlineBrowser::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1c1f26)); }
+void OnlineBrowser::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1f1927)); }
 }

@@ -8,7 +8,7 @@ SongOrderEditor::SongOrderEditor (EditFn onEdit) : edit (std::move (onEdit))
 {
     addAndMakeVisible (list);
     list.setRowHeight (26);
-    list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff20232b));
+    list.setColour (juce::ListBox::backgroundColourId, juce::Colour (0xff2a2135));
     list.setMultipleSelectionEnabled (false);
 
     for (auto* b : { &addButton, &removeButton, &upButton, &downButton, &clearButton })
@@ -18,7 +18,7 @@ SongOrderEditor::SongOrderEditor (EditFn onEdit) : edit (std::move (onEdit))
     }
     addAndMakeVisible (loopToggle);
     addAndMakeVisible (help);
-    help.setColour (juce::Label::textColourId, juce::Colour (0xff8b90a0));
+    help.setColour (juce::Label::textColourId, juce::Colour (0xffb3a8bf));
     help.setJustificationType (juce::Justification::topLeft);
     help.setText ("With \"Follow song order\" ticked in the main window, each section plays once and the next one in this list "
                   "follows at its end. Launching a section by hand jumps there and carries on from that point in the list.",
@@ -108,7 +108,7 @@ void SongOrderEditor::paintListBoxItem (int row, juce::Graphics& g, int width, i
     if (row < 0 || row >= static_cast<int> (song.order.size()))
         return;
     if (selected)
-        g.fillAll (juce::Colour (0xff3a3f4d));
+        g.fillAll (juce::Colour (0xff3b3148));
     if (row == playing)
     {
         g.setColour (juce::Colour (0xff3fb950));
@@ -120,7 +120,7 @@ void SongOrderEditor::paintListBoxItem (int row, juce::Graphics& g, int width, i
     const auto bars = s < 0 ? 0 : song.sections[static_cast<std::size_t> (s)].bars;
     g.drawText (juce::String (row + 1) + ".  " + nameOf (song.order[static_cast<std::size_t> (row)]), 12, 0, width - 90, height,
                 juce::Justification::centredLeft);
-    g.setColour (juce::Colour (0xff8b90a0));
+    g.setColour (juce::Colour (0xffb3a8bf));
     g.drawText (juce::String (bars) + (bars == 1 ? " bar" : " bars"), width - 80, 0, 70, height, juce::Justification::centredRight);
 }
 
@@ -142,10 +142,10 @@ void SongOrderEditor::resized()
     list.setBounds (r);
 }
 
-void SongOrderEditor::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1c1f26)); }
+void SongOrderEditor::paint (juce::Graphics& g) { g.fillAll (juce::Colour (0xff1f1927)); }
 
 SongOrderWindow::SongOrderWindow (SongOrderEditor::EditFn onEdit)
-    : juce::DocumentWindow ("Song order", juce::Colour (0xff1c1f26), juce::DocumentWindow::closeButton), orderEditor (std::move (onEdit))
+    : juce::DocumentWindow ("Song order", juce::Colour (0xff1f1927), juce::DocumentWindow::closeButton), orderEditor (std::move (onEdit))
 {
     setUsingNativeTitleBar (true);
     setContentNonOwned (&orderEditor, false);

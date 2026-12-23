@@ -4,7 +4,7 @@ namespace livedaw
 {
 namespace
 {
-    const juce::Colour stepOn (0xffe8a33d), stepOff (0xff2a2e38), stepOffBeat (0xff353a46), playheadColour (0xff6f7bd6);
+    const juce::Colour stepOn (0xffffb8a8), stepOff (0xff3b3148), stepOffBeat (0xff4f4260), playheadColour (0xffcbb8ff);
 }
 
 void NoteStrip::show (const commands::Part& part)
@@ -40,7 +40,7 @@ void NoteStrip::paint (juce::Graphics& g)
     }
     for (int s = 4; s < steps; s += 4)
     {
-        g.setColour (s % commands::stepsPerBar == 0 ? juce::Colour (0xff6a7080) : stepOffBeat);
+        g.setColour (s % commands::stepsPerBar == 0 ? juce::Colour (0xffb3a8bf) : stepOffBeat);
         g.drawVerticalLine (juce::roundToInt (r.getX() + static_cast<float> (s) * stepW), r.getY(), r.getBottom());
     }
     if (notes.empty())
@@ -123,8 +123,12 @@ TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, Match
         edit (commands::UpdateTrack { id, c }, name + " pan " + juce::String (pan.getValue(), 2), "pan:" + id);
     };
 
-    for (auto* b : { &muteButton, &soloButton })
+    for (auto* b : { &menuButton, &muteButton, &soloButton })
         addAndMakeVisible (*b);
+    menuButton.setTooltip ("This track's sound, effects and pattern length");
+    menuButton.onClick = [this] { showLengthMenu(); };
+    muteButton.setTooltip ("Mute");
+    soloButton.setTooltip ("Solo");
     muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd0453f));
     soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffd6c13a));
     muteButton.onClick = [this] {
@@ -233,10 +237,10 @@ void TrackRow::refreshClipStates()
             text << "  loop " << c.loopBars;
         juce::String tip = juce::String (c.file) + "\nStarts at bar " + juce::String (c.bar)
                          + (c.loopBars > 0 ? ", restarts every " + juce::String (c.loopBars) + " bars" : juce::String (", plays once"));
-        auto colour = juce::Colour (0xff3d6f8f);
+        auto colour = juce::Colour (0xff2f7673);
         switch (state.kind)
         {
-            case ClipState::Kind::loading: text << "  ..."; colour = juce::Colour (0xff3a3f4b); tip << "\nLoading..."; break;
+            case ClipState::Kind::loading: text << "  ..."; colour = juce::Colour (0xff3b3148); tip << "\nLoading..."; break;
             case ClipState::Kind::ready:   tip << "\n" << state.detail; break;
             case ClipState::Kind::failed:  text << "  !"; colour = juce::Colour (0xff8f3d3d); tip << "\nCan't play: " << state.detail; break;
         }
@@ -290,7 +294,7 @@ void TrackRow::layoutClips()
     auto r = clipArea;
     const int count = static_cast<int> (clipButtons.size());
     const int addWidth = 64;
-    const int each = count == 0 ? 0 : std::min (150, (r.getWidth() - addWidth - 4 * count) / count);
+    const int each = count == 0 ? 0 : std::min (240, (r.getWidth() - addWidth - 4 * count) / count);
     for (auto& b : clipButtons)
     {
         b->setBounds (r.removeFromLeft (each).reduced (0, 1));
@@ -326,7 +330,7 @@ void TrackRow::paint (juce::Graphics& g)
     if (synth && keys)
     {
         // The KEYS badge, under the track's name: the keys play this track and Record records into it.
-        const juce::Rectangle<float> badge (static_cast<float> (nameLabel.getX() + 5), 19.0f, 34.0f, 11.0f);
+        const juce::Rectangle<float> badge (static_cast<float> (nameLabel.getX() + 5), 22.0f, 34.0f, 11.0f);
         g.setColour (juce::Colour (0xffe8a33d));
         g.fillRoundedRectangle (badge, 3.0f);
         g.setColour (juce::Colours::black);
@@ -336,9 +340,9 @@ void TrackRow::paint (juce::Graphics& g)
     if (sampleName.isNotEmpty() && ! audio && ! synth)
     {
         // The sample's name, small, under the track's name.
-        g.setColour (juce::Colour (0xff8b90a0));
-        g.setFont (10.5f);
-        g.drawText (sampleName, juce::Rectangle<int> (nameLabel.getX() + 4, 17, nameLabel.getWidth() - 4, 13), juce::Justification::centredLeft, true);
+        g.setColour (juce::Colour (0xffb3a8bf));
+        g.setFont (12.0f);
+        g.drawText (sampleName, juce::Rectangle<int> (nameLabel.getX() + 4, 20, nameLabel.getWidth() - 4, 15), juce::Justification::centredLeft, true);
     }
     if (! audio && ! synth && playhead >= 0 && playhead < commands::stepsPerBar)
     {
@@ -349,26 +353,29 @@ void TrackRow::paint (juce::Graphics& g)
 
 void TrackRow::resized()
 {
-    auto r = getLocalBounds().reduced (0, 3);
-    nameLabel.setBounds (r.removeFromLeft (96));
+    auto r = getLocalBounds().reduced (0, 4);
+    nameLabel.setBounds (r.removeFromLeft (104));
     if ((sampleName.isNotEmpty() && ! synth && ! audio) || (synth && keys))
-        nameLabel.setBounds (nameLabel.getBounds().withHeight (17).withY (0));  // the sample's name or the KEYS badge goes below
-    clipArea = r.withWidth (16 * 26 + 3 * 6);
-    noteStrip.setBounds (clipArea.withTrimmedRight (2));
+        nameLabel.setBounds (nameLabel.getBounds().withHeight (18).withY (2));  // the sample's name or the KEYS badge goes below
+    soloButton.setBounds (r.removeFromRight (30));
+    r.removeFromRight (4);
+    muteButton.setBounds (r.removeFromRight (30));
+    r.removeFromRight (4);
+    menuButton.setBounds (r.removeFromRight (30));
+    r.removeFromRight (6);
+    const bool wide = r.getWidth() > 560;
+    pan.setBounds (r.removeFromRight (wide ? 66 : 48));
+    volume.setBounds (r.removeFromRight (wide ? 100 : 70));
+    r.removeFromRight (8);
+    // The steps share what's left, in four groups.
+    clipArea = r;
+    noteStrip.setBounds (clipArea);
+    const float stepWidth = static_cast<float> (r.getWidth() - 3 * 6) / 16.0f;
     for (int i = 0; i < commands::stepsPerBar; ++i)
     {
-        if (i > 0 && i % 4 == 0)
-            r.removeFromLeft (6);
-        steps[static_cast<std::size_t> (i)].setBounds (r.removeFromLeft (26).reduced (2, 0));
+        const float x = static_cast<float> (r.getX()) + static_cast<float> (i) * stepWidth + static_cast<float> (i / 4 * 6);
+        steps[static_cast<std::size_t> (i)].setBounds (juce::Rectangle<float> (x, static_cast<float> (r.getY()), stepWidth, static_cast<float> (r.getHeight())).toNearestInt().reduced (2, 0));
     }
-    r.removeFromLeft (12);
-    volume.setBounds (r.removeFromLeft (90));
-    r.removeFromLeft (8);
-    pan.setBounds (r.removeFromLeft (60));
-    r.removeFromLeft (8);
-    muteButton.setBounds (r.removeFromLeft (28));
-    r.removeFromLeft (4);
-    soloButton.setBounds (r.removeFromLeft (28));
     layoutClips();
 }
 
@@ -387,7 +394,7 @@ void TrackRow::showLengthMenu()
     addEffectsMenu (menu);
     if (audio || synth)
     {
-        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameLabel));
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&menuButton));
         return;
     }
     menu.addSeparator();
@@ -405,7 +412,7 @@ void TrackRow::showLengthMenu()
     menu.addItem ("Built-in " + juce::String (std::string (commands::toString (instrument))), sampleName.isNotEmpty(), sampleName.isEmpty(), [this] {
         edit (commands::SetDrumSample { id, {} }, name + ": built-in " + juce::String (std::string (commands::toString (instrument))), std::nullopt);
     });
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&nameLabel));
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&menuButton));
 }
 
 void TrackRow::addEffectsMenu (juce::PopupMenu& menu)

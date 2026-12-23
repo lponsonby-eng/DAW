@@ -30,6 +30,8 @@ public:
     bool isTyping() const;
     /** Show mode (docs/phase19-show-mode.md): the switch's state, and a call when it's flipped. */
     bool showMode() const { return showToggle.getToggleState(); }
+    /** The Play screen turns show mode on by itself; that isn't remembered as the user's choice. */
+    void setShowMode (bool);
     std::function<void (bool)> onShowMode;
 
     void paint (juce::Graphics&) override;
@@ -54,7 +56,7 @@ private:
     juce::TextEditor conversation;
     juce::TextEditor input;
     juce::TextButton sendButton { "Send" };
-    juce::TextButton newButton { "New conversation" };
+    juce::TextButton newButton { "New chat" };
     juce::ToggleButton showToggle { "Show mode" };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClaudePanel)

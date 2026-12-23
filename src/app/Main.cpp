@@ -1,6 +1,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "app/MainComponent.h"
+#include "app/Style.h"
 
 namespace livedaw
 {
@@ -9,13 +10,18 @@ class MainWindow final : public juce::DocumentWindow
 public:
     explicit MainWindow (const juce::String& name)
         : DocumentWindow (name,
-                          juce::Colour (0xff16181d),
+                          juce::Colour (0xff1f1927),
                           DocumentWindow::allButtons)
     {
         setUsingNativeTitleBar (true);
         setContentOwned (new MainComponent(), true);
         setResizable (true, true);
-        centreWithSize (getWidth(), getHeight());
+        // Never larger than the display (a 1366x768 laptop, or a scaled one).
+        const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+        const auto area = display != nullptr ? display->userArea : juce::Rectangle<int> (0, 0, 1280, 720);
+        const int width = std::min (1440, area.getWidth() - 16), height = std::min (860, area.getHeight() - 48);
+        setResizeLimits (std::min (960, width), std::min (600, height), 10000, 10000);
+        centreWithSize (width, height);
         setVisible (true);
         // Focus the content so Escape reaches PANIC without a click first.
         getContentComponent()->grabKeyboardFocus();
@@ -39,13 +45,19 @@ public:
 
     void initialise (const juce::String&) override
     {
+        juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
         mainWindow = std::make_unique<MainWindow> (getApplicationName());
     }
 
-    void shutdown() override { mainWindow = nullptr; }
+    void shutdown() override
+    {
+        mainWindow = nullptr;
+        juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
+    }
     void systemRequestedQuit() override { quit(); }
 
 private:
+    style::LookAndFeel lookAndFeel;  // outlives the window
     std::unique_ptr<MainWindow> mainWindow;
 };
 }

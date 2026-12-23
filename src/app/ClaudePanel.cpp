@@ -9,10 +9,10 @@ namespace livedaw
 {
 namespace
 {
-    const juce::Colour panelColour (0xff20232b);
-    const juce::Colour muted (0xff8b90a0);
+    const juce::Colour panelColour (0xff2a2135);
+    const juce::Colour muted (0xffb3a8bf);
     const juce::Colour good (0xff3fb950);
-    const juce::Colour bad (0xffe5484d);
+    const juce::Colour bad (0xffe5483f);
     const juce::Colour you (0xff9ecbff);
 
     std::string tokensText (std::uint64_t in, std::uint64_t out)
@@ -206,6 +206,16 @@ void ClaudePanel::refresh()
     conversation.moveCaretToEnd();
 }
 
+void ClaudePanel::setShowMode (bool on)
+{
+    if (on == showToggle.getToggleState())
+        return;
+    showToggle.setToggleState (on, juce::dontSendNotification);
+    if (onShowMode)
+        onShowMode (on);
+    refresh();
+}
+
 void ClaudePanel::paint (juce::Graphics& g)
 {
     g.setColour (panelColour);
@@ -216,7 +226,7 @@ void ClaudePanel::resized()
 {
     auto area = getLocalBounds().reduced (12);
     auto top = area.removeFromTop (28);
-    newButton.setBounds (top.removeFromRight (140).reduced (0, 2));
+    newButton.setBounds (top.removeFromRight (96).reduced (0, 2));
     top.removeFromRight (6);
     showToggle.setBounds (top.removeFromRight (105).reduced (0, 2));
     title.setBounds (top);
