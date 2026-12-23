@@ -30,6 +30,8 @@ Two halves, kept apart on purpose. **The workshop** is where songs get made: you
 
 **20. Ready for real use.** An installer, a first-run setup (audio device, controllers, sample folders, plugin scan), crash logs written somewhere you can send, a profiling pass at 64 samples, and the JUCE licence decision. *Built 2026-12-14 (`docs/phase20-ready-for-real-use.md`); the licence is yours to decide.*
 
+**21. Simpler screens, and the gaps against other DAWs.** Make, Play and Setup; loops that follow the tempo; the synth's own window; drag and drop with one sound search; swing and drum levels; words on stage; a microphone; one installer. *Built 2026-12-23 (`docs/phase21-redesign.md`).*
+
 ## How the work goes
 
 - One phase at a time, in the order above: samples first, because a cover needs the right sounds; the recreate workflow next, because it's the reason Claude is in the rig.

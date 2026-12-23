@@ -20,3 +20,23 @@ Left out on purpose: a full timeline, mastering, score writing, AI-generated aud
 - The app reopens on Play if that's where it was, so a crash mid-show doesn't leave you on the wrong screen.
 - What a right-click did is also on a visible button: "..." on each track, "Section..." for the section shown.
 - MUTED and "audio interface lost" have their own strip, so they never cover a control.
+
+## As built
+
+**Tempo and key.** A clip can carry its own tempo (`sourceBpm`). The clip loader renders it at the song's tempo and key in the background (Signalsmith Stretch, MIT), and the audio thread swaps to the new version at the same musical position; until it's ready the old one plays on. More than about a 40% change plays at half or double time instead. Loops from the sample index and Freesound arrive with their tempo known. Drum loops don't follow key changes.
+
+**The synth's window** belongs to the plugin's own process, so a crash in it can't take the app down. Closing it saves the sound to `sounds/` beside the song under a new name each time, which is what makes undo work. Unused sound files are left there. The song must be saved first. Going to Play closes it.
+
+**Drum levels and swing.** A step is soft (55), normal (100) or accented (127). Swing delays every second 16th.
+
+**Find a sound** searches the index and presets as you type, and Freesound on Enter. `planSound()` decides what a dropped sound becomes: loops and anything over 4 seconds become audio, the rest drums.
+
+**Words** belong to a section. Claude may change them in show mode, because the audience can't hear them.
+
+**The microphone** is off at every start, joins after the filter and beat repeat, and goes through the limiter. PANIC switches it off and Unmute doesn't bring it back, because a howling microphone is a likely reason for a PANIC. Its delay is the interface's input plus output latency; the app adds none.
+
+**The installer** carries Python 3.11 with both helpers' packages. CI installs it silently and imports them from Program Files.
+
+**File format.** Version 8, written only by songs that use something new here; others still open in older builds.
+
+**Not proven here:** real plugins' windows on Windows, ASIO inputs, and how anything sounds. `docs/tests/phase21-redesign.md` covers them.

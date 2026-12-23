@@ -60,7 +60,7 @@ An **audio track** plays audio files (a stem, a loop, a one-shot) in time with t
 - `file` is relative to the song's folder, with `/` separators. Absolute paths and `..` are refused, so a song (or Claude) can only point at files that travel with it.
 - `bar` is where the clip starts (1 = the first bar after pressing play). `loopBars` 0 plays it once; N restarts it every N bars from its start bar.
 - A track plays one clip at a time, like a mixer channel: when a clip starts, the one before it on that track fades out over a few milliseconds. Each start bar is used by at most one clip on a track.
-- Audio plays at its own speed. Changing the tempo doesn't stretch it, so a stem made at 124 BPM drifts against the bars at 130. Time-stretching is a later feature.
+- Audio plays at its own speed. Changing the tempo doesn't stretch it, so a stem made at 124 BPM drifts against the bars at 130. *Since phase 21 a clip that knows its own tempo follows the song's; see `docs/phase21-redesign.md`.*
 
 ### Commands and Claude tools
 

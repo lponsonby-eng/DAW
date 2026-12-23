@@ -163,6 +163,8 @@ Each phase lists its tests: automated ones that run in CI on Linux and Windows, 
 - Tests: every command allowed or refused, sections Claude made and launched, the session turning a refusal into an error for Claude, the song state telling Claude.
 
 **Phase 20: ready for real use** — built; design `docs/phase20-ready-for-real-use.md`; manual script `docs/tests/phase20-ready-for-real-use.md` to run on Windows. The JUCE licence is the owner's decision (in the design doc).
+
+**Phase 21: simpler screens and the gaps against other DAWs** — built; design `docs/phase21-redesign.md`; manual script `docs/tests/phase21-redesign.md` to run on Windows.
 - A Windows installer (Inno Setup) built by CI as the live-daw-setup artifact; first-run Setup (audio, controllers and PANIC, sample folders, Python and a plugin); a session log and crash reports with a stack and the last 200 log lines (and a minidump on Windows), offered at the next start; a 64-sample profiling benchmark.
 - Tests: the session log (timed lines, cap, previous session), crash report text, finding new reports. The installer is built on every Windows CI run.
 

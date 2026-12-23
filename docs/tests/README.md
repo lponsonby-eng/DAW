@@ -29,5 +29,21 @@ One script per feature, for what automated tests can't show: real audio hardware
 | [phase15-find-sounds-online.md](phase15-find-sounds-online.md) | Freesound: the key, searching, previews, a sound on a drum and an audio track with its credit, undo, offline, and Claude searching |
 | [phase19-show-mode.md](phase19-show-mode.md) | Show mode: Claude refused anything the audience hears, preparing a new greyed section instead, which becomes the musician's once launched |
 | [phase18-session-grid.md](phase18-session-grid.md) | The session grid: a track launched into another section's part in time, stopped, put back on the song; Stop and PANIC resetting it |
+| [phase21-redesign.md](phase21-redesign.md) | The Make, Play and Setup screens, loops following the tempo, the synth's own window, drag and drop, swing, words on stage, the microphone, the installer with Python inside. **Start here on a new machine.** |
+
+## Where things moved in phase 21
+
+Scripts for phases 0–20 name buttons as they were. Now:
+
+| The script says | Now |
+| --- | --- |
+| Open..., Save, Save as..., New, Recreate... | **Make → Song** menu |
+| Samples... (Library and Online tabs) | **Make → + Add a sound → Find a sound...**; folders under **My folders...**, the key under **Freesound...** |
+| Add synth track, Add audio, Match a sound... | **Make → + Add a sound** |
+| Load plugin..., Audio settings..., Learn MIDI... | **Setup**, in its four steps |
+| Cue..., Clock..., Test tone, Hold: a note, Kill host, Freeze | **Setup**, below the steps |
+| Setlist..., Next song, Record show, Filter, Repeat, Throw | **Play** |
+| Click a section to launch it | A click launches in **Play**; in **Make** it edits. Keys 1–9 launch in both |
+| Right-click a section or a track | Still works; also **Section...** and each track's **...** |
 
 Scripts for phases 4–11 use `songs/one-loop.json`, the single-loop example from before sections; `songs/example.json` now has an intro, verse and chorus.
