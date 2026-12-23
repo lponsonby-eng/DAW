@@ -23,6 +23,19 @@ std::optional<Instrument> instrumentFromString (std::string_view) noexcept;
 inline constexpr int maxPatternBars = 4;
 /** One entry per 16th-note step, for up to maxPatternBars bars; a part uses its first bars * 16. */
 using Pattern = std::array<bool, stepsPerBar * maxPatternBars>;
+/** How hard each step hits (phase 21), as MIDI velocity: 100 is the sound as it is, 127 an accent.
+    A step that's off is always 100. */
+using Levels = std::array<unsigned char, stepsPerBar * maxPatternBars>;
+inline constexpr int normalLevel = 100, softLevel = 55, accentLevel = 127;
+inline constexpr Levels normalLevels()
+{
+    Levels l {};
+    for (auto& v : l)
+        v = normalLevel;
+    return l;
+}
+inline constexpr int maxTranspose = 12;              // semitones either way: a clip's, and the song's
+inline constexpr std::size_t maxWordsLength = 4000;  // a section's words
 
 /** Sections (phase 12, docs/phase12-song-sections.md). */
 inline constexpr int maxSectionBars = 16;
@@ -40,9 +53,26 @@ struct Clip
     std::string file;  // relative to the song's folder, '/'-separated; see isSafeClipPath
     int bar = 1;       // 1-based start bar
     int loopBars = 0;  // 0: play once; N: restart every N bars from the start bar
+    // Phase 21: fitting the song.
+    double sourceBpm = 0.0;  // the recording's own tempo: it's stretched to the song's. 0: plays at its own speed
+    int transpose = 0;       // semitones, -maxTranspose to maxTranspose
+    bool followKey = true;   // moves with the song's transpose too (off for drum loops)
 
     bool operator== (const Clip&) const = default;
 };
+
+/** What the loader makes of a clip's file: how far to stretch and shift it in this song. */
+struct ClipRender
+{
+    double speed = 1.0;  // of the original: 1.1 plays 10% faster. Within 0.7 and 1.42, see clipRender
+    int semitones = 0;
+    bool plain() const noexcept { return speed == 1.0 && semitones == 0; }
+    bool operator== (const ClipRender&) const = default;
+};
+struct Song;
+/** A clip far from the song's tempo is taken as half or double time, so nothing is stretched past
+    about 1.4 times: a 62 BPM loop in a 124 BPM song plays as it is. No allocation. */
+ClipRender clipRender (const Clip&, const Song&) noexcept;
 
 /** A path is usable if it is relative, uses '/', has no "." or ".." parts and no empty parts,
     and is at most maxClipPathLength bytes. Songs, and Claude, can only reach their own folder. */
@@ -97,6 +127,7 @@ struct Part
 {
     int bars = 1;             // drum and synth: pattern length, 1, 2 or 4; repeats to fill the section
     Pattern steps {};         // drum: the first bars * 16 steps
+    Levels levels = normalLevels();  // drum: how hard each step that's on hits
     std::vector<Note> notes;  // synth, as tidyNotes leaves them
     std::vector<Clip> clips;  // audio, as tidyClips leaves them; bars count from the section's start
 
@@ -121,6 +152,7 @@ struct Section
     std::string id;    // unique in the song; parts are filed under it
     std::string name;  // what the button shows
     int bars = 1;      // 1 to maxSectionBars
+    std::string words = {}; // lyrics, chords or notes, shown on the Play screen while it plays
 
     bool operator== (const Section&) const = default;
 };
@@ -147,6 +179,8 @@ struct Track
         the plugin, as Song::synthPreset. The first synth track's sound is Song::synthPreset, so
         this is always empty on it. */
     std::string preset;
+    /** As Song::synthSound, for synth tracks after the first. */
+    std::string sound;
     /** The track's content in each section: parts[i] is for the song's sections[i]. conform()
         keeps the two the same length. */
     std::vector<Part> parts { Part {} };
@@ -182,6 +216,11 @@ struct Song
         track): a sound-library id, the preset's path inside Surge XT's factory patches
         ("Basses/Bass 1.fxp"), or "" for whatever the plugin has loaded. */
     std::string synthPreset;
+    /** Or a sound edited in the plugin's own window and saved with the song: a file in its folder
+        ("sounds/bass.livedaw-sound"). Never set together with synthPreset. */
+    std::string synthSound;
+    int transpose = 0;   // semitones the song is moved by: synth notes, the keys, and clips that follow the key
+    float swing = 0.0f;  // 0 straight to 1 triplet: how late the offbeat 16ths play
     /** At least one; the first is where Play starts. */
     std::vector<Section> sections { Section { "a", "A", 1 } };
     /** The song order: section ids to follow in turn, if the performer chooses to. May repeat ids. */
@@ -202,6 +241,7 @@ struct Song
     int synthCopy (std::string_view trackId) const noexcept;
     /** The sound of a plugin copy: synthPreset for copy 0, else that synth track's preset ("" if none). */
     std::string presetOfCopy (int copy) const;
+    std::string soundOfCopy (int copy) const;
 };
 
 /** Makes the song's shape consistent: at least one section (with unique, non-empty ids), section
@@ -232,6 +272,7 @@ std::string presetName (std::string_view id);
 /** A drum pattern given a new length (1, 2 or 4 bars): made longer, it repeats to fill; made
     shorter, it keeps its first bars. */
 Pattern resizeSteps (const Pattern& steps, int fromBars, int toBars);
+Levels resizeLevels (const Levels& levels, int fromBars, int toBars);
 
 /** Step numbers (0-based) to a pattern. Out-of-range numbers are ignored. */
 Pattern patternFromSteps (const std::vector<int>& steps);

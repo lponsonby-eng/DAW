@@ -2,8 +2,47 @@
 
 #include <algorithm>
 
+#include "clips/TimeStretch.h"
+
+#include <charconv>
+#include <cmath>
+
 namespace livedaw
 {
+namespace
+{
+struct Render
+{
+    std::string file;
+    double speed = 1.0;
+    int semitones = 0;
+};
+
+Render renderOf (const std::string& key)
+{
+    const auto line = key.find ('\n');
+    if (line == std::string::npos)
+        return { key };
+    Render r { key.substr (0, line) };
+    long long speed = 100000000;
+    const char* end = key.data() + key.size();
+    const auto a = std::from_chars (key.data() + line + 1, end, speed);
+    if (a.ptr < end)
+        std::from_chars (a.ptr + 1, end, r.semitones);
+    r.speed = static_cast<double> (speed) / 1.0e8;
+    return r;
+}
+
+std::string fileOf (const std::string& key) { return key.substr (0, key.find ('\n')); }
+}
+
+std::string clipRenderKey (const std::string& file, double speed, int semitones)
+{
+    if (speed == 1.0 && semitones == 0)
+        return file;
+    return file + "\n" + std::to_string (std::llround (speed * 1.0e8)) + "s" + std::to_string (semitones);
+}
+
 ClipLoader::ClipLoader (Decoder decoder) : decode (std::move (decoder)), currentBank (std::make_shared<const ClipBank>())
 {
     worker = std::thread ([this] { run(); });
@@ -42,7 +81,10 @@ void ClipLoader::run()
         {
             try
             {
+                const auto render = renderOf (job.file);
                 result = decode (job.path, job.sampleRate);
+                if (result.audio != nullptr && (render.speed != 1.0 || render.semitones != 0))
+                    result = { stretchAudio (*result.audio, job.sampleRate, render.speed, render.semitones), {} };
             }
             catch (const std::exception& e)
             {
@@ -53,7 +95,7 @@ void ClipLoader::run()
         }
 
         l.lock();
-        done.push_back ({ job.generation, std::move (job.file), std::move (result), job.prefetch, std::move (job.path) });
+        done.push_back ({ job.generation, std::move (job.file), std::move (result), job.prefetch, std::move (job.prefetchId) });
         --busy;
         if (jobs.empty() && busy == 0)
             idle.notify_all();
@@ -67,7 +109,7 @@ void ClipLoader::request (const std::string& file)
     e.status.state = State::loading;
     {
         const std::lock_guard l (lock);
-        jobs.push_back ({ generation, file, songFolder.empty() ? std::filesystem::path() : songFolder / std::filesystem::path (file), rate });
+        jobs.push_back ({ generation, file, songFolder.empty() ? std::filesystem::path() : songFolder / std::filesystem::path (fileOf (file)), rate });
     }
     wake.notify_one();
 }
@@ -87,7 +129,7 @@ std::filesystem::path ClipLoader::fullPath (const std::string& file) const
 
 void ClipLoader::prefetch (const std::filesystem::path& folder, const std::vector<std::string>& files)
 {
-    std::vector<std::filesystem::path> paths;
+    std::vector<std::filesystem::path> paths;  // with the render, as fullPath() gives them: names, not files
     if (! folder.empty())
         for (const auto& f : files)
             paths.push_back ((folder / std::filesystem::path (f)).lexically_normal());
@@ -102,8 +144,9 @@ void ClipLoader::prefetch (const std::filesystem::path& folder, const std::vecto
         else
             ++it;
     }
-    for (const auto& p : paths)
+    for (std::size_t i = 0; i < paths.size(); ++i)
     {
+        const auto& p = paths[i];
         if (prefetched.count (p) != 0)
             continue;
         prefetched[p].status.state = State::loading;
@@ -111,7 +154,7 @@ void ClipLoader::prefetch (const std::filesystem::path& folder, const std::vecto
         {
             {
                 const std::lock_guard l (lock);
-                jobs.push_back ({ prefetchGeneration, {}, p, rate, true });
+                jobs.push_back ({ prefetchGeneration, files[i], (folder / std::filesystem::path (fileOf (files[i]))).lexically_normal(), rate, true, p });
             }
             wake.notify_one();
         }
@@ -141,6 +184,7 @@ void ClipLoader::reloadAll()
     for (const auto& [file, e] : entries)
         files.push_back (file);
     entries.clear();
+    retired.clear();
     rebuildBank();
     if (rate > 0.0)
         for (const auto& f : files)
@@ -158,6 +202,7 @@ void ClipLoader::want (const std::filesystem::path& folder, const std::vector<st
         songFolder = folder;
         removed = ! entries.empty();
         entries.clear();
+        retired.clear();
         ++generation;
         const std::lock_guard l (lock);
         std::erase_if (jobs, [] (const Job& j) { return ! j.prefetch; });  // prefetches still count
@@ -167,6 +212,8 @@ void ClipLoader::want (const std::filesystem::path& folder, const std::vector<st
     {
         if (std::find (files.begin(), files.end(), it->first) == files.end())
         {
+            if (it->second.status.state == State::ready)
+                retired[fileOf (it->first)] = it->second;  // dropped below unless another version is on its way
             it = entries.erase (it);
             removed = true;
         }
@@ -174,6 +221,13 @@ void ClipLoader::want (const std::filesystem::path& folder, const std::vector<st
         {
             ++it;
         }
+    }
+    {
+        // A tempo slider asks for many versions: only the last is worth making.
+        const std::lock_guard l (lock);
+        std::erase_if (jobs, [&files] (const Job& j) { return ! j.prefetch && std::find (files.begin(), files.end(), j.file) == files.end(); });
+        if (jobs.empty() && busy == 0)
+            idle.notify_all();
     }
     for (const auto& f : files)
         if (entries.count (f) == 0)
@@ -191,6 +245,7 @@ void ClipLoader::want (const std::filesystem::path& folder, const std::vector<st
             else
                 entries[f].status.state = State::loading;
         }
+    dropRetired();
     if (removed)
         rebuildBank();  // drop audio no longer used, so it can be freed
 }
@@ -209,20 +264,20 @@ bool ClipLoader::poll()
         {
             if (d.generation != prefetchGeneration)
                 continue;
-            const auto it = prefetched.find (d.path);
+            const auto it = prefetched.find (d.prefetchId);
             if (it == prefetched.end() || it->second.status.state != State::loading)
                 continue;
             auto& e = it->second;
             if (d.result.audio != nullptr)
             {
                 e.audio = std::move (d.result.audio);
-                e.status = { State::ready, {}, e.audio->bytes() };
+                e.status = { State::ready, {}, e.audio->bytes(), static_cast<double> (e.audio->length()) / std::max (1.0, rate) };
             }
             else
-                e.status = { State::failed, std::move (d.result.error), 0 };
+                e.status = { State::failed, std::move (d.result.error), 0, 0.0 };
             // The current song may be waiting on it (it became current mid-prefetch).
             for (auto& [file, entry] : entries)
-                if (entry.status.state == State::loading && fullPath (file) == d.path)
+                if (entry.status.state == State::loading && fullPath (file) == d.prefetchId)
                 {
                     entry = e;
                     changed = true;
@@ -238,17 +293,27 @@ bool ClipLoader::poll()
         if (d.result.audio != nullptr)
         {
             e.audio = std::move (d.result.audio);
-            e.status = { State::ready, {}, e.audio->bytes() };
+            e.status = { State::ready, {}, e.audio->bytes(), static_cast<double> (e.audio->length()) / std::max (1.0, rate) };
         }
         else
         {
-            e.status = { State::failed, std::move (d.result.error), 0 };
+            e.status = { State::failed, std::move (d.result.error), 0, 0.0 };
         }
         changed = true;
     }
     if (changed)
+    {
+        dropRetired();
         rebuildBank();
+    }
     return bankDirty();
+}
+
+void ClipLoader::dropRetired()
+{
+    std::erase_if (retired, [this] (const auto& old) {
+        return std::none_of (entries.begin(), entries.end(), [&old] (const auto& kv) { return kv.second.status.state == State::loading && fileOf (kv.first) == old.first; });
+    });
 }
 
 void ClipLoader::rebuildBank()
@@ -257,8 +322,14 @@ void ClipLoader::rebuildBank()
     b->sampleRate = rate;
     for (const auto& [file, e] : entries)
         if (e.audio != nullptr)
-            b->entries.emplace_back (clipFileHash (file), e.audio);
-    if (b->entries != currentBank->entries || b->sampleRate != currentBank->sampleRate)
+        {
+            const auto render = renderOf (file);
+            b->entries.emplace_back (clipRenderHash (clipFileHash (render.file), render.speed, render.semitones), e.audio);
+            b->byFile.emplace_back (clipFileHash (render.file), e.audio);
+        }
+    for (const auto& [file, e] : retired)
+        b->byFile.emplace_back (clipFileHash (file), e.audio);
+    if (b->entries != currentBank->entries || b->byFile != currentBank->byFile || b->sampleRate != currentBank->sampleRate)
     {
         currentBank = std::move (b);
         dirty = true;

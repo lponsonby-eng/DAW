@@ -19,7 +19,7 @@ void DrumVoice::prepare (double sampleRate) noexcept
     remaining = 0;
 }
 
-void DrumVoice::trigger (commands::Instrument instrument) noexcept
+void DrumVoice::trigger (commands::Instrument instrument, float level) noexcept
 {
     using commands::Instrument;
     kind = instrument;
@@ -47,6 +47,7 @@ void DrumVoice::trigger (commands::Instrument instrument) noexcept
             seed = 0x9e3779b9u;
             break;
     }
+    amplitude *= level;
 }
 
 float DrumVoice::noise() noexcept

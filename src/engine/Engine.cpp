@@ -15,6 +15,17 @@ namespace livedaw
 {
 namespace
 {
+/** The 16th a tick falls in, 0 to 15: with swing, each offbeat 16th starts up to a third of a step late. */
+std::int64_t stepAt (std::int64_t tick, std::int64_t ticksPerBeat, const commands::Song* song) noexcept
+{
+    const std::int64_t ticksPerStep = ticksPerBeat / commands::stepsPerBeat;
+    const auto step = tick / ticksPerStep;
+    if (song != nullptr && song->swing > 0.0f && step % 2 == 1
+        && static_cast<double> (tick - step * ticksPerStep) < static_cast<double> (song->swing) * static_cast<double> (ticksPerStep) / 3.0)
+        return step - 1;
+    return step;
+}
+
     std::uint64_t toBits (double v) noexcept { return std::bit_cast<std::uint64_t> (v); }
     double fromBits (std::uint64_t b) noexcept { return std::bit_cast<double> (b); }
 }
@@ -170,10 +181,24 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     const bool stamping = playing && ! isMuted && recording.load();
     const double stampPosition = stamping ? songPosition (recordLatency.load()) : 0.0;
     auto* keysSlot = copies[static_cast<std::size_t> (keysCopy.load())].slot;
-    midiIn.drain ([this, keysSlot, isMuted, stamping, stampPosition] (const MidiQueue::Message& m) {
-        if (keysSlot != nullptr && ! isMuted)
-            keysSlot->queueMidi (m.bytes, m.size, 0);
+    const int transpose = songExchange.get() != nullptr ? songExchange.get()->transpose : 0;
+    midiIn.drain ([this, keysSlot, isMuted, stamping, stampPosition, transpose] (const MidiQueue::Message& m) {
         const int kind = m.size >= 3 ? (m.bytes[0] & 0xf0) : 0;
+        if (keysSlot != nullptr && ! isMuted)
+        {
+            if (kind == 0x90 || kind == 0x80 || kind == 0xa0)
+            {
+                auto& sounding = soundingKey[m.bytes[1] & 0x7f];  // stored + 1; 0 is not held
+                if (kind == 0x90 && m.bytes[2] > 0)
+                    sounding = static_cast<std::uint8_t> (std::clamp ((m.bytes[1] & 0x7f) + transpose, 0, 127) + 1);
+                const std::uint8_t moved[] = { m.bytes[0], sounding > 0 ? static_cast<std::uint8_t> (sounding - 1) : m.bytes[1], m.bytes[2] };
+                keysSlot->queueMidi (moved, 3, 0);
+                if (kind == 0x80 || (kind == 0x90 && m.bytes[2] == 0))
+                    sounding = 0;
+            }
+            else
+                keysSlot->queueMidi (m.bytes, m.size, 0);
+        }
         if (stamping && (kind == 0x90 || kind == 0x80))
         {
             const commands::KeyStamp k { stampPosition, m.bytes[1] & 0x7f, m.bytes[2] & 0x7f, kind == 0x90 && m.bytes[2] > 0, playingKey };
@@ -697,10 +722,15 @@ void Engine::mapTracks (const commands::Song* song) noexcept
 
             // A clip that was edited away (removed, or its file changed) fades out.
             const auto& clips = partIn (track, cellPlay (*song, cells[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])], position).section).clips;
-            const auto stillThere = [&clips] (const ClipVoice& v) {
-                return std::any_of (clips.begin(), clips.end(), [&v] (const commands::Clip& c) {
-                    return c.bar == v.clipBar && clipFileHash (c.file) == v.fileHash;
-                });
+            const auto stillThere = [&clips, song] (ClipVoice& v) {
+                for (const auto& c : clips)
+                    if (c.bar == v.clipBar && clipFileHash (c.file) == v.fileHash)
+                    {
+                        const auto r = commands::clipRender (c, *song);  // the tempo or key may have moved
+                        v.renderHash = clipRenderHash (v.fileHash, r.speed, r.semitones);
+                        return true;
+                    }
+                return false;
             };
             if (t.clip.active && ! stillThere (t.clip))
             {
@@ -755,10 +785,14 @@ void Engine::resolveClipAudio() noexcept
             continue;
         if (t.clip.active)
         {
-            const auto* audio = bank != nullptr ? bank->find (t.clip.fileHash) : nullptr;
+            const auto* audio = bank != nullptr ? bank->find (t.clip.renderHash, t.clip.fileHash) : nullptr;
             if (audio != t.clip.audio)
             {
+                // The same file at another speed: carry on from the same place in the music.
+                if (audio != nullptr && t.clip.length > 0 && audio->length() != t.clip.length)
+                    t.clip.pos = static_cast<std::int64_t> (static_cast<double> (t.clip.pos) * static_cast<double> (audio->length()) / static_cast<double> (t.clip.length));
                 t.clip.audio = audio;
+                t.clip.length = audio != nullptr ? audio->length() : 0;
                 if (t.clip.pos > 0)
                 {
                     t.clip.level = 0.0f;  // joining mid-clip: fade in where it should be
@@ -768,7 +802,7 @@ void Engine::resolveClipAudio() noexcept
         }
         if (t.fading.active)
         {
-            const auto* audio = bank != nullptr ? bank->find (t.fading.fileHash) : nullptr;
+            const auto* audio = bank != nullptr ? bank->find (t.fading.renderHash, t.fading.fileHash) : nullptr;
             if (audio != t.fading.audio)
                 t.fading = {};  // nothing sensible to fade out: drop it
         }
@@ -844,9 +878,12 @@ void Engine::startClips (const commands::Song& song) noexcept
         }
         t.clip.active = true;
         t.clip.fileHash = clipFileHash (current->file);
+        const auto render = commands::clipRender (*current, song);
+        t.clip.renderHash = clipRenderHash (t.clip.fileHash, render.speed, render.semitones);
         t.clip.clipBar = current->bar;
         t.clip.pos = 0;
-        t.clip.audio = bank != nullptr ? bank->find (t.clip.fileHash) : nullptr;
+        t.clip.audio = bank != nullptr ? bank->find (t.clip.renderHash, t.clip.fileHash) : nullptr;
+        t.clip.length = t.clip.audio != nullptr ? t.clip.audio->length() : 0;
         t.clip.level = 1.0f;
         t.clip.target = 1.0f;
     }
@@ -1033,7 +1070,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
         }
     }
 
-    const auto step = tick / (ticksPerBeat / commands::stepsPerBeat);
+    const auto step = stepAt (tick, ticksPerBeat, song);
     if (step != lastStep)
     {
         lastStep = step;
@@ -1050,7 +1087,7 @@ void Engine::transportSample (const commands::Song*& song) noexcept
                 const auto& part = partIn (track, play.section);
                 const auto partStep = ((play.bar - 1) % part.bars) * commands::stepsPerBar + step;
                 if (part.steps[static_cast<std::size_t> (partStep)])
-                    triggerDrum (track, trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])]);
+                    triggerDrum (track, trackStates[static_cast<std::size_t> (trackSlot[static_cast<std::size_t> (i)])], part.levels[static_cast<std::size_t> (partStep)]);
             }
     }
 
@@ -1156,8 +1193,11 @@ void Engine::beatRepeatSample (float& left, float& right, const commands::Song* 
     historyPos = historyPos + 1 == size ? 0 : historyPos + 1;
 }
 
-void Engine::triggerDrum (const commands::Track& track, TrackState& t) noexcept
+void Engine::triggerDrum (const commands::Track& track, TrackState& t, int stepLevel) noexcept
 {
+    // Squared, as most instruments take velocity: soft is about -10 dB, an accent +4 dB.
+    const float v = static_cast<float> (stepLevel) / static_cast<float> (commands::normalLevel);
+    const float level = v * v;
     if (t.kickSource)
         duckAge = 0;  // the duck starts on the kick's own sample
     // A loaded sample plays instead of the built-in sound; until it loads (or if its file is
@@ -1167,12 +1207,12 @@ void Engine::triggerDrum (const commands::Track& track, TrackState& t) noexcept
     if (audio != nullptr)
     {
         t.voice.stop();
-        t.samples.trigger (audio);
+        t.samples.trigger (audio, level);
     }
     else
     {
         t.samples.cutOff();
-        t.voice.trigger (track.instrument);
+        t.voice.trigger (track.instrument, level);
     }
 }
 
@@ -1196,7 +1236,6 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
 
     // Run the bar clock on through the next block, exactly as transportSample() will.
     const std::int64_t barTicks = commands::beatsPerBar * ticksPerBeat;
-    const std::int64_t ticksPerStep = ticksPerBeat / commands::stepsPerBeat;
     std::int64_t simTick = tick;
     int simBar = songBar;
     const commands::Song* simSong = song;
@@ -1239,7 +1278,7 @@ void Engine::scheduleSynth (const commands::Song* song, int numSamples) noexcept
             }
         }
         releaseSynthNotesDue (at, i);
-        const auto step = simTick / ticksPerStep;
+        const auto step = stepAt (simTick, ticksPerBeat, simSong);
         if (simBar >= 1 && absoluteStep (simBar, step) > lastSynthStep)
         {
             triggerSynthStep (simSong, simPos, step, i, at, simCells.data());
@@ -1280,13 +1319,14 @@ void Engine::triggerSynthStep (const commands::Song* song, const SectionPosition
                 continue;
             if (n.step > patternStep)
                 break;  // notes are sorted by step
-            const auto key = static_cast<std::size_t> (n.key);
+            const auto sounding = static_cast<std::uint8_t> (std::clamp (n.key + song->transpose, 0, 127));
+            const auto key = static_cast<std::size_t> (sounding);
             if (copy.offAt[key] >= 0)  // the same key still held from an earlier note: end it first
             {
-                const std::uint8_t off[] = { static_cast<std::uint8_t> (0x80 | synthChannel), static_cast<std::uint8_t> (n.key), 0 };
+                const std::uint8_t off[] = { static_cast<std::uint8_t> (0x80 | synthChannel), sounding, 0 };
                 copy.slot->queueMidi (off, 3, offset);
             }
-            const std::uint8_t on[] = { static_cast<std::uint8_t> (0x90 | synthChannel), static_cast<std::uint8_t> (n.key),
+            const std::uint8_t on[] = { static_cast<std::uint8_t> (0x90 | synthChannel), sounding,
                                         static_cast<std::uint8_t> (n.velocity) };
             copy.slot->queueMidi (on, 3, offset);
             copy.offAt[key] = at + std::max<std::int64_t> (1, std::llround (n.length * samplesPerStep));

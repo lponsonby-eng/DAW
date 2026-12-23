@@ -25,12 +25,19 @@ struct TrackChanges
 struct UpdateTrack { std::string id; TrackChanges changes; };
 /* Content edits name a section by id; "" means the first. */
 struct ToggleStep { std::string id; int step = 0; std::string section; };  // 0-based, within the part's bars
-struct SetSteps { std::string id; Pattern steps {}; int bars = 1; std::string section; };  // drum tracks; steps past bars are cleared
+struct SetSteps { std::string id; Pattern steps {}; int bars = 1; std::string section; std::optional<Levels> levels = {}; };  // drum tracks; steps past bars are cleared; steps already on keep their levels unless given
+/** How hard one step hits (1-127); turns it on. Level 0 turns it off. */
+struct SetStepLevel { std::string id; int step = 0; int level = normalLevel; std::string section; };
 struct SetDrumSample { std::string id; std::string sample; };  // drum tracks; "" for the built-in sound
 struct SetClips { std::string id; std::vector<Clip> clips; std::string section; };  // audio tracks
 struct AddTrack { Track track; };
 struct RemoveTrack { std::string id; };
 struct SetSynthPreset { std::string preset; std::string track; };  // preset "" for none; track "" for the first synth track (or the keys' sound)
+/** A sound file saved from the plugin's window (""  for none); replaces the preset. */
+struct SetSynthSound { std::string sound; std::string track; };
+struct SetTranspose { int semitones = 0; };
+struct SetSwing { float swing = 0.0f; };  // 0 to 1
+struct SetWords { std::string section; std::string words; };
 struct SetNotes { std::string id; int bars = 1; std::vector<Note> notes; std::string section; };  // synth tracks
 
 /* Sections (phase 12). */
@@ -60,7 +67,8 @@ struct AddCredit { Credit credit; };
 struct ReplaceSong { Song song; };
 
 using Command = std::variant<SetTempo, SetMetronome, SetMasterVolume, UpdateTrack, ToggleStep, SetSteps, SetClips, AddTrack, RemoveTrack,
-                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample, ReplaceSong, SetEffects, AddCredit>;
+                             SetSynthPreset, SetNotes, AddSection, UpdateSection, DuplicateSection, MoveSection, RemoveSection, SetOrder, SetDrumSample, ReplaceSong, SetEffects, AddCredit,
+                             SetStepLevel, SetSynthSound, SetTranspose, SetSwing, SetWords>;
 
 /** The song after one command. Pure. Values are clamped to their ranges; tempo is rounded to
     0.01 BPM; clips are tidied (see tidyClips); commands naming a missing track, or adding a

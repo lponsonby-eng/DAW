@@ -434,7 +434,9 @@ private:
     struct ClipVoice
     {
         bool active = false;
-        std::uint64_t fileHash = 0;
+        std::uint64_t fileHash = 0;    // the file
+        std::uint64_t renderHash = 0;  // the file at this song's tempo and key
+        std::int64_t length = 0;       // audio's, kept here: the old bank may be gone when it changes
         int clipBar = 0;              // the start bar of the clip it plays, to notice edits
         std::int64_t pos = 0;         // samples since the clip started
         const DecodedAudio* audio = nullptr;
@@ -457,7 +459,10 @@ private:
         bool kickSource = false;  // an audible drum track playing a kick: its hits duck the others
     };
     std::array<TrackState, maxTracks> trackStates {};
-    void triggerDrum (const commands::Track&, TrackState&) noexcept;
+    void triggerDrum (const commands::Track&, TrackState&, int level) noexcept;
+    /** The keys as the plugin hears them: moved by the song's transpose. A key's note-off follows its
+        note-on, even if the transpose changed in between. */
+    std::array<std::uint8_t, 128> soundingKey {};
     std::array<int, maxTracks> trackSlot {};  // song track index -> trackStates index
     // The session grid: each track's cell and the launch waiting for it, by trackStates index.
     struct CellRequest

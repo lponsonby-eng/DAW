@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <string_view>
@@ -27,13 +28,37 @@ inline std::uint64_t clipFileHash (std::string_view file) noexcept
     return h == 0 ? 1 : h;
 }
 
+/** The hash of a file played at another speed or pitch (phase 21); the file's own when it isn't. */
+inline std::uint64_t clipRenderHash (std::uint64_t fileHash, double speed, int semitones) noexcept
+{
+    if (speed == 1.0 && semitones == 0)
+        return fileHash;
+    std::uint64_t h = fileHash;
+    for (auto v : { static_cast<std::uint64_t> (std::llround (speed * 1.0e8)), static_cast<std::uint64_t> (semitones + 1000) })
+        h = (h ^ v) * 1099511628211ULL;
+    return h == 0 ? 1 : h;
+}
+
 /** Decoded audio for a song's clips, at one sample rate. Built on the message thread (from the
     loader's results), handed to the audio thread as an immutable snapshot, and freed on the
     message thread. Shares audio with older banks, so a new bank costs no copying. */
 struct ClipBank
 {
     double sampleRate = 0.0;
-    std::vector<std::pair<std::uint64_t, std::shared_ptr<const DecodedAudio>>> entries;  // by file hash
+    std::vector<std::pair<std::uint64_t, std::shared_ptr<const DecodedAudio>>> entries;  // by render hash (the file's hash when it plays as it is)
+    /** The same audio by its file's hash: another tempo's version stands in while the right one renders. */
+    std::vector<std::pair<std::uint64_t, std::shared_ptr<const DecodedAudio>>> byFile;
+
+    /** Audio thread: this render of the file, or else any other. */
+    const DecodedAudio* find (std::uint64_t renderHash, std::uint64_t fileHash) const noexcept
+    {
+        if (const auto* exact = find (renderHash))
+            return exact;
+        for (const auto& [h, audio] : byFile)
+            if (h == fileHash)
+                return audio.get();
+        return nullptr;
+    }
 
     /** Audio thread: no allocation. nullptr if the file isn't (yet) loaded. */
     const DecodedAudio* find (std::uint64_t fileHash) const noexcept

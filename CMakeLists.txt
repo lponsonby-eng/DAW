@@ -42,6 +42,13 @@ FetchContent_Declare(clap
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(clap)
 
+# Time-stretching and pitch-shifting audio clips off the audio thread (docs/phase21-redesign.md): MIT, headers only.
+FetchContent_Declare(signalsmith-stretch
+    GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+    GIT_TAG 1.4.0
+    GIT_SHALLOW TRUE)
+FetchContent_MakeAvailable(signalsmith-stretch)
+
 if(LIVEDAW_BUILD_TESTS)
     FetchContent_Declare(Catch2
         GIT_REPOSITORY https://github.com/catchorg/Catch2.git

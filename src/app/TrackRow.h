@@ -45,8 +45,9 @@ public:
     {
         enum class Kind { loading, ready, failed } kind = Kind::loading;
         juce::String detail;  // the error, or the size
+        double originalSeconds = 0.0;  // the file's own length, once ready
     };
-    using ClipStateFn = std::function<ClipState (const std::string& file)>;
+    using ClipStateFn = std::function<ClipState (const commands::Clip&)>;
     using AddClipFn = std::function<void (const std::string& trackId, int bar)>;
     using MatchClipFn = std::function<void (const std::string& file)>;  // a clip's file, relative to the song
     using OpenNotesFn = std::function<void (const std::string& trackId)>;

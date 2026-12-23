@@ -41,6 +41,8 @@ std::string showModeVeto (const std::vector<Command>& commands, const ShowState&
                                          [&] (const AddCredit&) { return std::string(); },  // a note, nothing heard
                                          [&] (const ToggleStep& x) { return ownOrNew (x.section); },
                                          [&] (const SetSteps& x) { return ownOrNew (x.section); },
+                                         [&] (const SetStepLevel& x) { return ownOrNew (x.section); },
+                                         [&] (const SetWords&) { return std::string(); },  // shown, not heard
                                          [&] (const SetClips& x) { return ownOrNew (x.section); },
                                          [&] (const SetNotes& x) { return ownOrNew (x.section); },
                                          [&] (const UpdateSection& x) { return ownOrNew (x.id); },

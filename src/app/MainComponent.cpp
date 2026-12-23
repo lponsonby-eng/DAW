@@ -1064,7 +1064,7 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
     {
         auto row = std::make_unique<TrackRow> (
             [this] (const commands::Command& c, const juce::String& label, const std::optional<std::string>& key) { edit (c, label, key); },
-            [this] (const std::string& file) { return clipStateFor (file); },
+            [this] (const commands::Clip& clip) { return clipStateFor (clip); },
             [this] (const std::string& trackId, int bar) { addClip (trackId, bar); },
             [this] (const std::string& file) { matchSound (songFolder().getChildFile (juce::String::fromUTF8 (file.c_str()))); },
             [this] (const std::string& trackId) { openNotes (trackId); });
@@ -1988,8 +1988,12 @@ std::vector<std::string> MainComponent::songMediaFiles (const commands::Song& so
     for (const auto& t : song.tracks)
         for (const auto& p : t.parts)  // every section's, so launching one needs no loading
             for (const auto& c : p.clips)
-                if (std::find (files.begin(), files.end(), c.file) == files.end())
-                    files.push_back (c.file);
+            {
+                const auto render = commands::clipRender (c, song);
+                const auto key = clipRenderKey (c.file, render.speed, render.semitones);
+                if (std::find (files.begin(), files.end(), key) == files.end())
+                    files.push_back (key);
+            }
     for (const auto& t : song.tracks)  // drum samples load the same way
         if (! t.sample.empty() && std::find (files.begin(), files.end(), t.sample) == files.end())
             files.push_back (t.sample);
@@ -2007,9 +2011,10 @@ void MainComponent::sendClipBank()
     engine.clipBanks().collect();
 }
 
-TrackRow::ClipState MainComponent::clipStateFor (const std::string& file) const
+TrackRow::ClipState MainComponent::clipStateFor (const commands::Clip& clip) const
 {
-    const auto status = clipLoader.status (file);
+    const auto render = commands::clipRender (clip, store.projected());
+    const auto status = clipLoader.status (clipRenderKey (clip.file, render.speed, render.semitones));
     if (! status)
         return {};
     switch (status->state)

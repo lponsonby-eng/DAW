@@ -12,17 +12,17 @@ class SampleVoice
 public:
     static constexpr int fadeSamples = 64;
 
-    /** Starts a hit; the one playing fades out. */
-    void trigger (const DecodedAudio* audio) noexcept
+    /** Starts a hit at a level (1 is the sample as it is); the one playing fades out. */
+    void trigger (const DecodedAudio* audio, float level = 1.0f) noexcept
     {
         cutOff();
-        hit = { audio, 0, 1.0f, 0.0f };
+        hit = { audio, 0, level, 0.0f };
     }
     /** The hit playing fades out (the track went back to its built-in sound, or was retriggered). */
     void cutOff() noexcept
     {
         if (hit.audio != nullptr)
-            fading = { hit.audio, hit.pos, hit.level, 1.0f / static_cast<float> (fadeSamples) };
+            fading = { hit.audio, hit.pos, hit.level, hit.level / static_cast<float> (fadeSamples) };
         hit = {};
     }
     void stop() noexcept { hit = {}; fading = {}; }

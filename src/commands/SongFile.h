@@ -15,7 +15,7 @@ inline constexpr std::string_view songFormat = "livedaw-song";
 /** Version 2 adds synth tracks (phase 9); version 3 adds sections (phase 12). A song is written
     in the oldest version that holds it, so older builds can open it: a song with one plain section
     is written as version 1 or 2. */
-inline constexpr int songFormatVersion = 7;  // 4: drum samples, 5: effects, 6: several synth tracks, 7: credits; each written only when a song uses it
+inline constexpr int songFormatVersion = 8;  // 4: drum samples, 5: effects, 6: several synth tracks, 7: credits, 8: phase 21 (stretched clips, transpose, swing, step levels, words, saved sounds); each written only when a song uses it
 
 /** Whether the song can be written as version 1 or 2: one section, the one a migrated song gets
     ("a", named "A", legacySectionBars long), no song order, and only 1-bar drum parts. */

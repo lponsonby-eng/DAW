@@ -55,6 +55,8 @@ std::vector<Clip> tidyClips (std::vector<Clip> clips)
         if (! isSafeClipPath (c.file) || c.bar < 1 || c.bar > maxBar)
             continue;
         c.loopBars = std::clamp (c.loopBars, 0, maxLoopBars);
+        c.sourceBpm = std::isfinite (c.sourceBpm) && c.sourceBpm >= 20.0 && c.sourceBpm <= 400.0 ? std::round (c.sourceBpm * 100.0) / 100.0 : 0.0;
+        c.transpose = std::clamp (c.transpose, -maxTranspose, maxTranspose);
         std::erase_if (out, [&c] (const Clip& o) { return o.bar == c.bar; });
         out.push_back (std::move (c));
     }
@@ -105,6 +107,30 @@ std::string Song::presetOfCopy (int copy) const
     return copy > 0 && copy < static_cast<int> (synths.size()) ? synths[static_cast<std::size_t> (copy)]->preset : std::string();
 }
 
+std::string Song::soundOfCopy (int copy) const
+{
+    if (copy == 0)
+        return synthSound;
+    const auto synths = synthTracks();
+    return copy > 0 && copy < static_cast<int> (synths.size()) ? synths[static_cast<std::size_t> (copy)]->sound : std::string();
+}
+
+ClipRender clipRender (const Clip& clip, const Song& song) noexcept
+{
+    ClipRender r;
+    if (clip.sourceBpm > 0.0)
+    {
+        double speed = song.bpm / clip.sourceBpm;
+        while (speed > 1.42)
+            speed *= 0.5;
+        while (speed < 0.71)
+            speed *= 2.0;
+        r.speed = std::abs (speed - 1.0) < 0.0002 ? 1.0 : speed;
+    }
+    r.semitones = clip.transpose + (clip.followKey ? song.transpose : 0);
+    return r;
+}
+
 int Song::sectionIndex (std::string_view id) const noexcept
 {
     for (std::size_t i = 0; i < sections.size(); ++i)
@@ -141,12 +167,15 @@ namespace
         {
             for (std::size_t i = static_cast<std::size_t> (p.bars * stepsPerBar); i < p.steps.size(); ++i)
                 p.steps[i] = false;
+            for (std::size_t i = 0; i < p.steps.size(); ++i)
+                p.levels[i] = p.steps[i] ? static_cast<unsigned char> (std::clamp<int> (p.levels[i], 1, 127)) : static_cast<unsigned char> (normalLevel);
             p.notes.clear();
             p.clips.clear();
         }
         else if (type == TrackType::synth)
         {
             p.steps = {};
+            p.levels = normalLevels();
             p.clips.clear();
             if (! checkNotes (p.notes, p.bars).empty())
                 p.notes.clear();
@@ -156,6 +185,7 @@ namespace
         {
             p.bars = 1;
             p.steps = {};
+            p.levels = normalLevels();
             p.notes.clear();
             p.clips = tidyClips (std::move (p.clips));
         }
@@ -179,6 +209,10 @@ void conform (Song& song)
         {
             if (t.type != TrackType::synth || first || ! isPresetId (t.preset))
                 t.preset.clear();
+            if (t.type != TrackType::synth || first || ! isSafeClipPath (t.sound))
+                t.sound.clear();
+            if (! t.sound.empty())
+                t.preset.clear();
             if (t.type == TrackType::synth)
                 first = false;
         }
@@ -189,8 +223,14 @@ void conform (Song& song)
         t.delay = unit (t.delay, 1.0f, 0.0f);
         t.duck = unit (t.duck, 1.0f, 0.0f);
     }
+    if (! isSafeClipPath (song.synthSound))
+        song.synthSound.clear();
+    if (! song.synthSound.empty())
+        song.synthPreset.clear();
+    song.transpose = std::clamp (song.transpose, -maxTranspose, maxTranspose);
+    song.swing = unit (song.swing, 1.0f, 0.0f);
     if (song.sections.empty())
-        song.sections.push_back ({ "a", "A", 1 });
+        song.sections.push_back ({ "a", "A", 1, {} });
     if (song.sections.size() > static_cast<std::size_t> (maxSections))
         song.sections.resize (static_cast<std::size_t> (maxSections));
     for (std::size_t i = 0; i < song.sections.size(); ++i)
@@ -201,6 +241,8 @@ void conform (Song& song)
             sec.name = sec.id.empty() ? "Section" : sec.id;
         if (sec.name.size() > maxSectionNameLength)
             sec.name.resize (maxSectionNameLength);
+        if (sec.words.size() > maxWordsLength)
+            sec.words.resize (maxWordsLength);
         // Ids must be unique and non-empty: a clash gets a fresh one.
         bool clash = sec.id.empty();
         for (std::size_t k = 0; k < i && ! clash; ++k)
@@ -421,6 +463,16 @@ Pattern resizeSteps (const Pattern& steps, int fromBars, int toBars)
     return out;
 }
 
+Levels resizeLevels (const Levels& levels, int fromBars, int toBars)
+{
+    auto out = normalLevels();
+    const int from = std::clamp (fromBars, 1, maxPatternBars) * stepsPerBar;
+    const int to = std::clamp (toBars, 1, maxPatternBars) * stepsPerBar;
+    for (int i = 0; i < to; ++i)
+        out[static_cast<std::size_t> (i)] = levels[static_cast<std::size_t> (i % from)];
+    return out;
+}
+
 Pattern patternFromSteps (const std::vector<int>& steps)
 {
     Pattern p {};
@@ -513,9 +565,41 @@ Song apply (Song song, const Command& command)
             if (! isPatternBars (c.bars))
                 return;
             withPart (song, c.id, c.section, TrackType::drum, [&] (Part& p) {
+                p.levels = c.levels ? *c.levels : resizeLevels (p.levels, p.bars, c.bars);
                 p.bars = c.bars;
-                p.steps = c.steps;  // conform clears steps past the bars
+                p.steps = c.steps;  // conform clears steps past the bars, and levels of steps that are off
             });
+        },
+        [&] (const SetStepLevel& c) {
+            withPart (song, c.id, c.section, TrackType::drum, [&] (Part& p) {
+                if (c.step < 0 || c.step >= p.bars * stepsPerBar)
+                    return;
+                p.steps[static_cast<std::size_t> (c.step)] = c.level > 0;
+                p.levels[static_cast<std::size_t> (c.step)] = static_cast<unsigned char> (std::clamp (c.level, 1, 127));
+            });
+        },
+        [&] (const SetTranspose& c) { song.transpose = c.semitones; },
+        [&] (const SetSwing& c) { song.swing = c.swing; },
+        [&] (const SetWords& c) {
+            if (const int i = c.section.empty() ? 0 : song.sectionIndex (c.section); i >= 0)
+                song.sections[static_cast<std::size_t> (i)].words = c.words;
+        },
+        [&] (const SetSynthSound& c) {
+            if (! c.sound.empty() && ! isSafeClipPath (c.sound))
+                return;
+            const int copy = c.track.empty() ? 0 : song.synthCopy (c.track);
+            if (copy == 0)
+            {
+                song.synthSound = c.sound;
+                song.synthPreset.clear();
+            }
+            else if (copy > 0)
+                for (auto& t : song.tracks)
+                    if (t.id == c.track)
+                    {
+                        t.sound = c.sound;
+                        t.preset.clear();
+                    }
         },
         [&] (const SetDrumSample& c) {
             withTrack (song, c.id, [&] (Track& t) {
@@ -537,6 +621,8 @@ Song apply (Song song, const Command& command)
                     if (static_cast<int> (song.synthTracks().size()) >= maxSynthTracks)
                         return;
                     if (song.synthTrack() == nullptr)
+                        t.sound.clear();
+                    if (song.synthTrack() == nullptr)
                         t.preset.clear();  // the first synth track's sound is the song's synthPreset
                     for (const auto& p : t.parts)
                         if (! checkNotes (p.notes, p.bars).empty())
@@ -551,9 +637,14 @@ Song apply (Song song, const Command& command)
             if (synths.size() >= 2 && synths[0]->id == c.id)
             {
                 song.synthPreset = synths[1]->preset;
+                song.synthSound = synths[1]->sound;
+                const auto next = synths[1]->id;
                 for (auto& t : song.tracks)
-                    if (t.id == synths[1]->id)
+                    if (t.id == next)
+                    {
                         t.preset.clear();
+                        t.sound.clear();
+                    }
             }
             std::erase_if (song.tracks, [&] (const Track& t) { return t.id == c.id; });
         },
@@ -562,11 +653,17 @@ Song apply (Song song, const Command& command)
                 return;
             const int copy = c.track.empty() ? 0 : song.synthCopy (c.track);
             if (copy == 0)
+            {
                 song.synthPreset = c.preset;
+                song.synthSound.clear();
+            }
             else if (copy > 0)
                 for (auto& t : song.tracks)
                     if (t.id == c.track)
+                    {
                         t.preset = c.preset;
+                        t.sound.clear();
+                    }
         },
         [&] (const SetNotes& c) {
             if (! checkNotes (c.notes, c.bars).empty())
@@ -603,7 +700,10 @@ Song apply (Song song, const Command& command)
                 {
                     const int fit = bars >= 2 ? 2 : 1;  // the longest pattern length that fits
                     if (t.type == TrackType::drum)
+                    {
                         p.steps = resizeSteps (p.steps, p.bars, fit);
+                        p.levels = resizeLevels (p.levels, p.bars, fit);
+                    }
                     else
                         p.notes = resizePattern (p.notes, p.bars, fit);
                     p.bars = fit;

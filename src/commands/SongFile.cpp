@@ -98,13 +98,16 @@ namespace
     {
         if (! j.is_object())
             fail (where, "must be an object");
-        onlyKeys (j, where, { "file", "bar", "loopBars" });
+        onlyKeys (j, where, { "file", "bar", "loopBars", "sourceBpm", "transpose", "followKey" });
         Clip c;
         c.file = readString (j, where, "file", {}, true);
         if (! isSafeClipPath (c.file))
             fail (path (where, "file"), "must be a path inside the song's folder, like \"audio/bass.wav\" (no \"..\", no drive or leading /)");
         c.bar = readInt (j, where, "bar", 1, maxBar, 1, true);
         c.loopBars = readInt (j, where, "loopBars", 0, maxLoopBars, 0);
+        c.sourceBpm = readNumber (j, where, "sourceBpm", 0, 400, 0);
+        c.transpose = readInt (j, where, "transpose", -maxTranspose, maxTranspose, 0);
+        c.followKey = readBool (j, where, "followKey", true);
         return c;
     }
 
@@ -140,6 +143,26 @@ namespace
                     fail (path (where, "steps"), rule);
                 p.steps[static_cast<std::size_t> (v.get<int>() - 1)] = true;
             }
+        }
+    }
+
+    /** "levels": { "5": 127 }: the steps that don't hit at the normal level. */
+    void readLevels (const Json& j, const std::string& where, Part& p)
+    {
+        const auto* levels = field (j, where, "levels", false);
+        if (levels == nullptr)
+            return;
+        const int steps = p.bars * stepsPerBar;
+        const auto rule = "must be an object of step numbers (1 to " + std::to_string (steps) + ") with levels from 1 to 127";
+        if (! levels->is_object())
+            fail (path (where, "levels"), rule);
+        for (const auto& [key, v] : levels->items())
+        {
+            const bool digits = ! key.empty() && key.size() <= 3 && std::all_of (key.begin(), key.end(), [] (char c) { return c >= '0' && c <= '9'; });
+            const int step = digits ? std::stoi (key) : 0;
+            if (step < 1 || step > steps || ! v.is_number_integer() || v.get<double>() < 1 || v.get<double>() > 127)
+                fail (path (where, "levels"), rule);
+            p.levels[static_cast<std::size_t> (step - 1)] = static_cast<unsigned char> (v.get<int>());
         }
     }
 
@@ -201,7 +224,7 @@ namespace
             if (t.type == TrackType::drum)
                 onlyKeys (j, where, { "id", "name", "type", "instrument", "sample", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "parts" });
             else if (t.type == TrackType::synth)
-                onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "preset", "parts" });
+                onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "preset", "sound", "parts" });
             else
                 onlyKeys (j, where, { "id", "name", "type", "volume", "pan", "mute", "solo", "reverb", "delay", "duck", "parts" });
         }
@@ -227,6 +250,9 @@ namespace
                 t.preset = readString (j, where, "preset", {});
                 if (! t.preset.empty() && ! isPresetId (t.preset))
                     fail (path (where, "preset"), "must be a preset's path inside Surge's patches folder, like \"Basses/Bass 1.fxp\"");
+                t.sound = readString (j, where, "sound", {});
+                if (! t.sound.empty() && ! isSafeClipPath (t.sound))
+                    fail (path (where, "sound"), "must be a path inside the song's folder, like \"sounds/bass.livedaw-sound\"");
             }
         }
         if (t.type == TrackType::drum)
@@ -249,10 +275,12 @@ namespace
             {
                 if (partKeys)
                 {
-                    onlyKeys (pj, pwhere, { "bars", "steps" });
+                    onlyKeys (pj, pwhere, { "bars", "steps", "levels" });
                     p.bars = readPatternBars (pj, pwhere);
                 }
                 readSteps (pj, pwhere, p);
+                if (partKeys)
+                    readLevels (pj, pwhere, p);
             }
             else if (t.type == TrackType::synth)
             {
@@ -307,7 +335,7 @@ namespace
             const auto& sj = (*list)[i];
             if (! sj.is_object())
                 fail (where, "must be an object");
-            onlyKeys (sj, where, { "id", "name", "bars" });
+            onlyKeys (sj, where, { "id", "name", "bars", "words" });
             Section sec;
             sec.id = readString (sj, where, "id", {}, true);
             if (! ids.insert (sec.id).second)
@@ -316,6 +344,9 @@ namespace
             if (sec.name.size() > maxSectionNameLength)
                 fail (path (where, "name"), "must be at most " + std::to_string (maxSectionNameLength) + " characters");
             sec.bars = readInt (sj, where, "bars", 1, maxSectionBars, 1, true);
+            sec.words = readString (sj, where, "words", {});
+            if (sec.words.size() > maxWordsLength)
+                fail (path (where, "words"), "must be at most " + std::to_string (maxWordsLength) + " characters");
             out.push_back (std::move (sec));
         }
         return out;
@@ -327,7 +358,7 @@ namespace
             fail ("the song", "must be a JSON object");
         const bool sectioned = j.contains ("version") && j["version"].is_number_integer() && j["version"].get<int>() >= 3;
         if (sectioned)
-            onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "sections", "order", "orderLoops", "effects", "tracks", "credits" });
+            onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "sections", "order", "orderLoops", "effects", "tracks", "credits", "transpose", "swing" });
         else
             onlyKeys (j, "", { "format", "version", "title", "bpm", "metronome", "masterVolume", "synth", "tracks" });
         if (! j.contains ("format") || ! j["format"].is_string() || j["format"].get<std::string>() != songFormat)
@@ -347,9 +378,12 @@ namespace
         {
             if (! synth->is_object())
                 fail ("synth", "must be an object");
-            onlyKeys (*synth, "synth", { "preset" });
-            s.synthPreset = readString (*synth, "synth", "preset", {}, true);
-            if (! isPresetId (s.synthPreset))
+            onlyKeys (*synth, "synth", { "preset", "sound" });
+            s.synthSound = readString (*synth, "synth", "sound", {});
+            if (! s.synthSound.empty() && ! isSafeClipPath (s.synthSound))
+                fail ("synth.sound", "must be a path inside the song's folder, like \"sounds/bass.livedaw-sound\"");
+            s.synthPreset = readString (*synth, "synth", "preset", {}, s.synthSound.empty());
+            if (s.synthSound.empty() && ! isPresetId (s.synthPreset))
                 fail ("synth.preset", "must be a preset's path inside Surge's patches folder, like \"Basses/Bass 1.fxp\"");
         }
 
@@ -366,6 +400,8 @@ namespace
                 s.effects.duckSteps = readInt (*fx, "effects", "duckSteps", 1, maxDuckSteps, 2);
             }
             s.sections = readSections (j);
+            s.transpose = readInt (j, "", "transpose", -maxTranspose, maxTranspose, 0);
+            s.swing = static_cast<float> (readNumber (j, "", "swing", 0, 1, 0));
             if (const auto* order = field (j, "", "order", false))
             {
                 if (! order->is_array())
@@ -418,14 +454,31 @@ namespace
                 }
             }
         if (! sectioned)
-            s.sections = { Section { "a", "A", legacySectionBars (s) } };  // a song made before sections
+            s.sections = { Section { "a", "A", legacySectionBars (s), {} } };  // a song made before sections
         conform (s);
         return s;
     }
 }
 
+/** Whether a song uses anything version 8 added. */
+static bool usesPhase21 (const Song& song)
+{
+    if (song.transpose != 0 || song.swing != 0.0f || ! song.synthSound.empty())
+        return true;
+    if (std::any_of (song.sections.begin(), song.sections.end(), [] (const Section& s) { return ! s.words.empty(); }))
+        return true;
+    return std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) {
+        return ! t.sound.empty() || std::any_of (t.parts.begin(), t.parts.end(), [] (const Part& p) {
+            return p.levels != normalLevels()
+                || std::any_of (p.clips.begin(), p.clips.end(), [] (const Clip& c) { return c.sourceBpm != 0.0 || c.transpose != 0 || ! c.followKey; });
+        });
+    });
+}
+
 bool fitsLegacyFormat (const Song& song)
 {
+    if (usesPhase21 (song))
+        return false;
     if (song.sections.size() != 1 || ! song.order.empty() || song.orderLoops)
         return false;
     const auto& sec = song.sections.front();
@@ -462,7 +515,16 @@ namespace
     {
         auto list = Json::array();
         for (const auto& c : p.clips)
-            list.push_back (Json { { "file", c.file }, { "bar", c.bar }, { "loopBars", c.loopBars } });
+        {
+            Json cj { { "file", c.file }, { "bar", c.bar }, { "loopBars", c.loopBars } };
+            if (c.sourceBpm != 0.0)
+                cj["sourceBpm"] = json::number (c.sourceBpm);
+            if (c.transpose != 0)
+                cj["transpose"] = c.transpose;
+            if (! c.followKey)
+                cj["followKey"] = false;
+            list.push_back (std::move (cj));
+        }
         return list;
     }
 
@@ -487,18 +549,29 @@ std::string songToJson (const Song& unconformed)
     const bool effects = song.effects != Effects {}
                       || std::any_of (song.tracks.begin(), song.tracks.end(), [] (const Track& t) { return t.reverb != 0.0f || t.delay != 0.0f || t.duck != 0.0f; });
     const bool synths = song.synthTracks().size() > 1;
-    j["version"] = ! legacy ? (! song.credits.empty() ? 7 : synths ? 6 : effects ? 5 : samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
+    j["version"] = ! legacy ? (usesPhase21 (song) ? 8 : ! song.credits.empty() ? 7 : synths ? 6 : effects ? 5 : samples ? 4 : 3) : song.synthTrack() != nullptr ? 2 : 1;
     j["title"] = song.title;
     j["bpm"] = json::number (song.bpm);
     j["metronome"] = song.metronome;
     j["masterVolume"] = json::number (song.masterVolume);
     if (! song.synthPreset.empty())
         j["synth"]["preset"] = song.synthPreset;
+    if (! song.synthSound.empty())
+        j["synth"]["sound"] = song.synthSound;
+    if (song.transpose != 0)
+        j["transpose"] = song.transpose;
+    if (song.swing != 0.0f)
+        j["swing"] = json::number (song.swing);
     if (! legacy)
     {
         j["sections"] = Json::array();
         for (const auto& sec : song.sections)
-            j["sections"].push_back (Json { { "id", sec.id }, { "name", sec.name }, { "bars", sec.bars } });
+        {
+            Json sj { { "id", sec.id }, { "name", sec.name }, { "bars", sec.bars } };
+            if (! sec.words.empty())
+                sj["words"] = sec.words;
+            j["sections"].push_back (std::move (sj));
+        }
         if (! song.order.empty())
         {
             j["order"] = Json::array();
@@ -530,6 +603,8 @@ std::string songToJson (const Song& unconformed)
                 track[key] = json::number (value);
         if (! t.preset.empty())
             track["preset"] = t.preset;
+        if (! t.sound.empty())
+            track["sound"] = t.sound;
         if (legacy)
         {
             const Part empty;
@@ -558,6 +633,9 @@ std::string songToJson (const Song& unconformed)
                     if (p.bars != 1)
                         pj["bars"] = p.bars;
                     pj["steps"] = stepsJson (p);
+                    for (int i = 0; i < p.bars * stepsPerBar; ++i)
+                        if (p.levels[static_cast<std::size_t> (i)] != normalLevel)
+                            pj["levels"][std::to_string (i + 1)] = p.levels[static_cast<std::size_t> (i)];
                 }
                 else if (t.type == TrackType::synth)
                 {

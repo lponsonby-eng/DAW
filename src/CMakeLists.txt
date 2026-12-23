@@ -6,6 +6,7 @@ add_library(livedaw_core STATIC
     claude/Prompt.cpp
     claude/SidecarClient.cpp
     clips/ClipLoader.cpp
+    clips/TimeStretch.cpp
     commands/CommandStore.cpp
     logs/SessionLog.cpp
     commands/NoteRecorder.cpp
@@ -43,6 +44,13 @@ add_library(livedaw_core STATIC
     sync/ClockSender.cpp
     soundmatch/SoundMatch.cpp)
 target_include_directories(livedaw_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+foreach(lib signalsmith-stretch signalsmith-linear)
+    target_include_directories(livedaw_core SYSTEM PRIVATE $<TARGET_PROPERTY:${lib},INTERFACE_INCLUDE_DIRECTORIES>)
+endforeach()
+# Stretching a long stem in a debug build would take minutes.
+if(NOT MSVC)
+    set_source_files_properties(clips/TimeStretch.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+endif()
 find_package(Threads REQUIRED)
 target_link_libraries(livedaw_core PUBLIC Threads::Threads nlohmann_json::nlohmann_json clap ${CMAKE_DL_LIBS})
 if(WIN32)
@@ -219,6 +227,7 @@ if(LIVEDAW_BUILD_TESTS)
         tests/SongSyncTests.cpp
         tests/ClaudeSessionTests.cpp
         tests/ShowModeTests.cpp
+        tests/Phase21Tests.cpp
         tests/SessionLogTests.cpp
         tests/ProfileTests.cpp
         tests/ClapRendererTests.cpp

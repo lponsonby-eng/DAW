@@ -151,7 +151,7 @@ private:
     juce::File songFolder() const;
     void updateWantedClips();
     void sendClipBank();
-    TrackRow::ClipState clipStateFor (const std::string& file) const;
+    TrackRow::ClipState clipStateFor (const commands::Clip&) const;
     void chooseAudio (std::function<void (const std::string& relativePath)> then);
     std::string importAudio (const juce::File& file, juce::String& error);
     void addAudioTrack();

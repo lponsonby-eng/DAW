@@ -25,6 +25,10 @@ struct DecodeResult
     std::string error;
 };
 
+/** How a clip's file is asked for at another speed or pitch (phase 21): "file\nspeed*1e8/semitones".
+    Just the file when it plays as it is. */
+std::string clipRenderKey (const std::string& file, double speed, int semitones);
+
 /** Decodes one file and resamples it to sampleRate. Runs on the loader thread. */
 using Decoder = std::function<DecodeResult (const std::filesystem::path& file, double sampleRate)>;
 
@@ -35,7 +39,8 @@ using Decoder = std::function<DecodeResult (const std::filesystem::path& file, d
  * Message thread: tell it what the song needs with want(), and call poll()
  * regularly (from a timer); when poll() returns true, publish bank() to the
  * engine. Files stay cached while a song uses them, so an edit that keeps a
- * file never reloads it. Changing the sample rate or the song's folder, or
+ * file never reloads it. Files can be asked for stretched or transposed (clipRenderKey): after a
+ * tempo change the version playing stays in the bank until the new one is ready. Changing the sample rate or the song's folder, or
  * reloadAll(), loads everything again.
  *
  * The loader thread only decodes; all bookkeeping is on the message thread.
@@ -78,6 +83,7 @@ public:
         State state = State::loading;
         std::string error;
         std::size_t bytes = 0;
+        double seconds = 0.0;  // how long it plays, once ready
     };
     /** nullopt if the file isn't wanted. */
     std::optional<FileStatus> status (const std::string& file) const;
@@ -95,6 +101,7 @@ private:
         std::filesystem::path path;
         double sampleRate;
         bool prefetch = false;
+        std::filesystem::path prefetchId = {};  // prefetched's key
     };
     struct Done
     {
@@ -102,7 +109,7 @@ private:
         std::string file;
         DecodeResult result;
         bool prefetch = false;
-        std::filesystem::path path;
+        std::filesystem::path prefetchId;
     };
     struct Entry
     {
@@ -121,6 +128,8 @@ private:
     double rate = 0.0;
     std::filesystem::path songFolder;
     std::map<std::string, Entry> entries;  // wanted files
+    std::map<std::string, Entry> retired;  // by file: the last version ready, until the wanted one is
+    void dropRetired();
     std::shared_ptr<const ClipBank> currentBank;
     bool dirty = false;                    // bank() changed since poll() last said so
     std::uint64_t generation = 1;          // bumped whenever earlier loads stop counting

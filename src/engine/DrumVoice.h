@@ -13,7 +13,7 @@ class DrumVoice
 {
 public:
     void prepare (double sampleRate) noexcept;
-    void trigger (commands::Instrument) noexcept;
+    void trigger (commands::Instrument, float level = 1.0f) noexcept;
     void stop() noexcept { remaining = 0; }
     bool isActive() const noexcept { return remaining > 0; }
     /** The next mono sample; exactly 0 once the hit has finished. */

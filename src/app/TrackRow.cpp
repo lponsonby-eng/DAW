@@ -231,7 +231,7 @@ void TrackRow::refreshClipStates()
     for (std::size_t i = 0; i < clipButtons.size() && i < clips.size(); ++i)
     {
         const auto& c = clips[i];
-        const auto state = clipState (c.file);
+        const auto state = clipState (c);
         auto text = juce::String (c.file).fromLastOccurrenceOf ("/", false, false) + "  @" + juce::String (c.bar);
         if (c.loopBars > 0)
             text << "  loop " << c.loopBars;
