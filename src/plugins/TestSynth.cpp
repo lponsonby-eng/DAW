@@ -122,7 +122,7 @@ bool TestSynth::loadPreset (const std::string& path, std::string& error)
         return false;
     if (bytes->size() >= 4 && std::equal (bytes->begin(), bytes->begin() + 4, "CcnK"))
     {
-        error = "The built-in test synth can't play Surge patches. Load Surge XT with Load plugin..., and the preset follows.";
+        error = "The built-in test synth can't play Surge patches. Load Surge XT on the Setup screen, and the preset follows.";
         return false;
     }
     const auto parsed = presets::parseTestSynthPreset (std::string_view (reinterpret_cast<const char*> (bytes->data()), bytes->size()), error);

@@ -23,6 +23,9 @@ std::string resultsLine (const nlohmann::json& reply);
     sample, an audio track as a clip; the credit goes in with it, as one undo. */
 commands::ToolOutcome planUse (const nlohmann::json& input, const nlohmann::json& reply, const commands::Song&, const std::string& editedSection);
 
+/** The credit in a "freesound-use" reply, if it has one. */
+std::optional<commands::Credit> creditFrom (const nlohmann::json& reply);
+
 /** What the musician (and Claude) is told for a sidecar error of kind "freesound-<kind>". */
 std::string errorText (const std::string& kind, const std::string& message);
 }

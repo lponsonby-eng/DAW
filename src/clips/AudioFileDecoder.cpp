@@ -33,12 +33,25 @@ namespace
         out.erase (out.begin(), out.begin() + drop);
         return out;
     }
+
+    juce::File juceFile (const std::filesystem::path& file)
+    {
+        const auto u8 = file.u8string();
+        return juce::File (juce::String::fromUTF8 (reinterpret_cast<const char*> (u8.c_str()), static_cast<int> (u8.size())));
+    }
+}
+
+double audioFileSeconds (const std::filesystem::path& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juceFile (file)));
+    return reader != nullptr && reader->sampleRate > 0.0 ? static_cast<double> (reader->lengthInSamples) / reader->sampleRate : 0.0;
 }
 
 DecodeResult decodeAudioFile (const std::filesystem::path& file, double sampleRate)
 {
-    const auto u8 = file.u8string();
-    const juce::File f (juce::String::fromUTF8 (reinterpret_cast<const char*> (u8.c_str()), static_cast<int> (u8.size())));
+    const auto f = juceFile (file);
     const auto name = file.filename().string();
 
     juce::AudioFormatManager formats;

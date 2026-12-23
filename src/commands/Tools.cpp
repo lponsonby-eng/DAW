@@ -142,18 +142,19 @@ const std::vector<ToolDefinition>& toolDefinitions()
           "Search Freesound for sounds to use (only CC0 and CC BY licences, so they're fine on stage). Takes a few seconds: each result's "
           "preview is checked. Returns id, name, author, licence, length, loop or one-shot, and for loops the tempo and how it fits the "
           "song's, for tonal sounds the key. Use short descriptive words (\"vinyl crackle loop\", \"909 open hat\", \"rain ambience\"). "
-          "Needs the musician's Freesound key; if it's missing, tell them to add it in Samples... > Online.",
+          "Needs the musician's Freesound key; if it's missing, tell them to add it: + Add a sound, then Freesound... > Add my key.",
           { { "query", Type::string, true, 1, 200, {}, "What to look for" },
             { "count", Type::integer, false, 1, 15, {}, "How many results (default 8)" },
             { "key", Type::string, false, 0, 20, {}, "The song's key, if known, e.g. A minor, to check tonal sounds against" },
             { "non_commercial", Type::boolean, false, 0, 0, {}, "Also allow CC BY-NC sounds (not for paid gigs); only if the musician asks" } } },
         { "use_online_sound",
           "Download a sound found by search_online_sounds into the song's folder and use it: a drum track plays it as its sample (in "
-          "every section); an audio track gets it as a clip. The sound's credit and licence are saved in the song. The song must be saved first.",
+          "every section); an audio track gets it as a clip, a loop following the song's tempo. The sound's credit and licence are saved in the song. The song must be saved first.",
           { { "sound_id", Type::integer, true, 1, 2000000000, {}, "The id from search_online_sounds" },
             { "track_id", Type::string, true, 1, 64, {}, "A drum or audio track" },
             { "bar", Type::integer, false, 1, maxSectionBars, {}, "Audio tracks: the bar the clip starts on (default 1)" },
-            loopField(), sectionField() } },
+            { "loop_bars", Type::integer, false, 0, maxLoopBars, {}, "Audio tracks: restart every this many bars, 0 to play once (default: a loop repeats at its own length)" },
+            sectionField() } },
         { "get_song_analysis",
           "Read what Recreate found when the musician took a song apart: its tempo, key, sections in order with their chords, and per "
           "section the drum pattern, bass line and riff it heard, with how sure it is. Changes nothing.",

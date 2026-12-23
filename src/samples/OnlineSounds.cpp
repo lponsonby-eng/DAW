@@ -1,5 +1,7 @@
 #include "samples/OnlineSounds.h"
 
+#include "samples/UseSound.h"
+
 #include "commands/Command.h"
 
 namespace livedaw::samples
@@ -57,34 +59,42 @@ commands::ToolOutcome planUse (const json& input, const json& reply, const comma
                 clip["source_bpm"] = reply["bpm"];
             if (! reply.contains ("key") || ! reply["key"].is_string() || reply["key"].get<std::string>().empty())
                 clip["follow_key"] = false;
+            if (! clip.contains ("loop_bars") && clip.contains ("source_bpm") && reply.contains ("seconds") && reply["seconds"].is_number())
+                clip["loop_bars"] = loopLength (reply["seconds"].get<double>(), clip["source_bpm"].get<double>());
         }
         plan = commands::planToolCall ("add_clip", clip, song, editedSection);
     }
     if (plan.kind != Kind::edit)
         return plan;
 
-    commands::Credit credit;
-    if (reply.contains ("credit") && reply["credit"].is_object())
+    if (const auto credit = creditFrom (reply))
     {
-        const auto& c = reply["credit"];
-        credit.file = file;
-        credit.title = c.value ("title", std::string());
-        credit.author = c.value ("author", std::string());
-        credit.licence = c.value ("licence", std::string());
-        credit.url = c.value ("url", std::string());
-    }
-    if (! credit.title.empty())
-    {
-        plan.commands.push_back (commands::AddCredit { credit });
-        plan.label += " (Freesound: " + credit.title + (credit.author.empty() ? "" : " by " + credit.author) + ")";
+        plan.commands.push_back (commands::AddCredit { *credit });
+        plan.label += " (Freesound: " + credit->title + (credit->author.empty() ? "" : " by " + credit->author) + ")";
     }
     return plan;
+}
+
+std::optional<commands::Credit> creditFrom (const json& reply)
+{
+    if (! reply.contains ("credit") || ! reply["credit"].is_object())
+        return std::nullopt;
+    const auto& c = reply["credit"];
+    commands::Credit credit;
+    credit.file = reply.value ("file", std::string());
+    credit.title = c.value ("title", std::string());
+    credit.author = c.value ("author", std::string());
+    credit.licence = c.value ("licence", std::string());
+    credit.url = c.value ("url", std::string());
+    if (credit.title.empty())
+        return std::nullopt;
+    return credit;
 }
 
 std::string errorText (const std::string& kind, const std::string& message)
 {
     if (kind == "freesound-key")
-        return "Freesound refused the key. Check it in Samples... > Online.";
+        return "Freesound refused the key. Check it: + Add a sound, then Freesound... > Change my key.";
     if (kind == "freesound-offline")
         return "Freesound can't be reached: is the computer online?";
     if (kind == "freesound-busy")

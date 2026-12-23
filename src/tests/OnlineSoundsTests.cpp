@@ -6,6 +6,7 @@
 
 #include "commands/Command.h"
 #include "samples/OnlineSounds.h"
+#include "samples/UseSound.h"
 
 using namespace livedaw;
 using nlohmann::json;
@@ -75,6 +76,56 @@ TEST_CASE ("a use that can't go ahead is an error, and changes nothing", "[frees
     const auto song = commands::defaultSong();
     CHECK (samples::planUse ({ { "track_id", "gone" } }, reply, song, "").kind == commands::ToolOutcome::Kind::error);
     CHECK (samples::planUse ({ { "track_id", "kick" } }, json::object(), song, "").kind == commands::ToolOutcome::Kind::error);
-    CHECK_THAT (samples::errorText ("freesound-key", "401"), ContainsSubstring ("Samples... > Online"));
+    CHECK_THAT (samples::errorText ("freesound-key", "401"), ContainsSubstring ("Change my key"));
     CHECK (samples::errorText ("freesound-server", "Freesound had a problem (500).") == "Freesound had a problem (500).");
+}
+
+TEST_CASE ("a sound dropped on a track or on empty space becomes the right thing", "[freesound][usesound]")
+{
+    using namespace commands;
+    CHECK (samples::loopLength (4.0, 120.0) == 2);
+    CHECK (samples::loopLength (3.9, 120.0) == 2);  // trimmed a little short
+    CHECK (samples::loopLength (4.0, 0.0) == 0);
+
+    Song song;
+    Track drum;
+    drum.id = "kick";
+    drum.name = "Kick";
+    drum.parts.assign (song.sections.size(), Part {});
+    Track audio = drum;
+    audio.id = "loop";
+    audio.name = "Loop";
+    audio.type = TrackType::audio;
+    Track synth = drum;
+    synth.id = "synth";
+    synth.name = "Synth";
+    synth.type = TrackType::synth;
+    song.tracks = { drum, audio, synth };
+
+    samples::Sound loop { "audio/a.wav", "Funky", "", true, 4.0, 120.0, "", std::nullopt };
+    auto plan = samples::planSound (loop, "", song, {});
+    REQUIRE (plan.kind == ToolOutcome::Kind::edit);
+    const auto& added = std::get<AddTrack> (plan.commands[0]).track;
+    CHECK (added.type == TrackType::audio);
+    REQUIRE (added.parts[0].clips.size() == 1);
+    CHECK (added.parts[0].clips[0].loopBars == 2);
+    CHECK (added.parts[0].clips[0].sourceBpm == 120.0);
+    CHECK_FALSE (added.parts[0].clips[0].followKey);  // drums have no key
+
+    song.tracks[1].parts[0].clips = added.parts[0].clips;
+    song.sections[0].bars = 4;
+    plan = samples::planSound (loop, "loop", song, {});
+    REQUIRE (plan.kind == ToolOutcome::Kind::edit);
+    CHECK (std::get<SetClips> (plan.commands[0]).clips.back().bar == 3);  // after the first one's two bars
+    song.sections[0].bars = 2;
+    CHECK (samples::planSound (loop, "loop", song, {}).kind == ToolOutcome::Kind::error);
+
+    samples::Sound hit { "samples/s.wav", "Crack", "snare", false, 0.3, 0.0, "", Credit { "samples/s.wav", "Crack", "someone", "CC0", "u" } };
+    plan = samples::planSound (hit, "", song, {});
+    REQUIRE (plan.commands.size() == 2);  // the track and its credit, one undo
+    CHECK (std::get<AddTrack> (plan.commands[0]).track.instrument == Instrument::snare);
+    CHECK (std::get<AddTrack> (plan.commands[0]).track.sample == "samples/s.wav");
+    CHECK (std::holds_alternative<SetDrumSample> (samples::planSound (hit, "kick", song, {}).commands[0]));
+    CHECK (samples::planSound (hit, "synth", song, {}).kind == ToolOutcome::Kind::error);
+    CHECK (samples::planSound (hit, "gone", song, {}).kind == ToolOutcome::Kind::error);
 }

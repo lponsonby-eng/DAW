@@ -16,7 +16,7 @@
 #include "app/HoldButton.h"
 #include "sync/ClockSender.h"
 #include "record/ShowRecorder.h"
-#include "app/SampleBrowser.h"
+#include "app/SoundFinder.h"
 #include "app/RecreateWindow.h"
 #include "recreate/Recreate.h"
 #include "samples/SampleIndex.h"
@@ -45,7 +45,9 @@ namespace livedaw
 class MainComponent final : public juce::Component,
                             private juce::Timer,
                             private juce::ChangeListener,
-                            private claude::SessionHost
+                            private claude::SessionHost,
+                            public juce::FileDragAndDropTarget,
+                            public juce::DragAndDropTarget
 {
 public:
     MainComponent();
@@ -54,6 +56,16 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+
+    void paintOverChildren (juce::Graphics&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragMove (const juce::StringArray&, int x, int y) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
+    bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails&) override;
+    void itemDragExit (const SourceDetails&) override;
+    void itemDropped (const SourceDetails&) override;
 
     /** PANIC from anywhere in the UI (button, Escape key; controllers in phase 5). */
     void panic();
@@ -368,7 +380,20 @@ private:
 
     // Samples (phase 13).
     juce::TextButton samplesButton { "Samples..." };
-    std::unique_ptr<SampleBrowserWindow> sampleWindow;
+    std::unique_ptr<SoundFinderWindow> sampleWindow;
+    juce::StringArray presetIds;                // the synth's presets, once listed
+    std::optional<std::string> dropTarget;      // while dragging: the track under the pointer, "" for a new one
+    std::optional<std::string> dropTargetAt (juce::Point<int>) const;
+    void showDropTarget (std::optional<std::string>);
+    void enterFreesoundKey();
+    void listPresets();
+    const nlohmann::json* onlineResult (const juce::String& sound) const;
+    void previewSound (const juce::String& sound);
+    /** A sound from the finder or a dropped file, onto a track ("" for a new one). */
+    void useSound (const juce::String& sound, const std::string& trackId);
+    void tellUser (const juce::String& title, const juce::String& text);
+    /** Several commands as one undo step of the musician's own. */
+    void applyMine (const std::vector<commands::Command>&, const std::string& label);
     std::optional<samples::Index> sampleIndex;
     int sampleIndexGeneration = 0;
     juce::String sampleStatus;
@@ -406,7 +431,6 @@ private:
     /** Starts a search or download; 0 (with onlineStatus set) if it can't. */
     int startOnline (const std::string& op, nlohmann::json body);
     void finishOnline (const SoundMatcher::Reply&);
-    void refreshOnline();
     /** Copies a file into the song's folder (subfolder audio/ or samples/) unless it's already in
         it; returns its path relative to the song, or "" with error set. */
     std::string importInto (const juce::File& file, const juce::String& subfolder, juce::String& error);

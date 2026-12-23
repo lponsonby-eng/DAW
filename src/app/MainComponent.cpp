@@ -11,6 +11,7 @@
 #include "app/CrashHandler.h"
 #include "app/FindPython.h"
 #include "samples/OnlineSounds.h"
+#include "samples/UseSound.h"
 #include "app/Style.h"
 
 namespace livedaw
@@ -21,6 +22,7 @@ namespace
     const juce::Colour panel (0xff2a2135);
     const juce::Colour muted (0xffb3a8bf);
     const juce::Colour danger (0xffe5483f);
+    constexpr const char* audioFileExtensions = "wav;aif;aiff;flac;ogg;mp3";
     constexpr int preferredBufferSize = 128;
     constexpr int headerHeight = 60, bannerHeight = 48;
 
@@ -267,7 +269,7 @@ MainComponent::MainComponent()
     filterKnob.setTooltip ("Master filter: turn left to cut the highs, right to cut the lows. Double-click to open it again. Not saved with the song.");
     filterKnob.onValueChange = [this] { engine.setFilter (static_cast<float> (filterKnob.getValue())); };
     addAndMakeVisible (repeatButton);
-    repeatButton.setTooltip ("Hold: loop the last beat slice in time (right-click: its length). Also on a controller: Learn MIDI...");
+    repeatButton.setTooltip ("Hold: loop the last beat slice in time (right-click: its length). Also on a controller: Setup > Learn MIDI...");
     repeatButton.setWantsKeyboardFocus (false);
     repeatButton.onHold = [this] (bool held) { engine.setBeatRepeat (held); };
     repeatButton.onMenu = [this] { showRepeatMenu(); };
@@ -1350,7 +1352,7 @@ void MainComponent::showSongMenu()
 void MainComponent::showAddSoundMenu()
 {
     juce::PopupMenu menu;
-    menu.addItem ("Search my samples and Freesound...", [this] { openSampleBrowser ({}); });
+    menu.addItem ("Find a sound (samples, Freesound, synth sounds)...", [this] { openSampleBrowser ({}); });
     menu.addItem ("An audio file or loop...", [this] { addAudioTrack(); });
     menu.addItem ("A synth part to play or draw", addSynthButton.isEnabled(), false, [this] { addSynthTrack(); });
     menu.addItem ("A synth sound like a recording...", [this] { matchButton.onClick(); });
@@ -1450,10 +1452,10 @@ std::vector<SetupView::Step> MainComponent::setupSteps()
     }
     steps.push_back (midi);
 
-    SetupView::Step samples { "Sample folders", {}, false, "Samples...", [this] { openSampleBrowser ({}); } };
+    SetupView::Step samples { "Sample folders", {}, false, "Find a sound...", [this] { openSampleBrowser ({}); } };
     const auto folders = sampleFolders();
     samples.done = ! folders.isEmpty();
-    samples.status = folders.isEmpty() ? juce::String ("No sample folders yet. Samples... > Add folder: the browser and Claude search them for drum hits and loops.")
+    samples.status = folders.isEmpty() ? juce::String ("No sample folders yet. In Find a sound, use My folders... to add yours: then you and Claude can search them.")
                                        : juce::String (folders.size()) + (folders.size() == 1 ? " folder: " : " folders: ") + folders.joinIntoString (", ");
     steps.push_back (samples);
 
@@ -2831,10 +2833,10 @@ void MainComponent::openSampleBrowser (const std::string& trackId)
     browseForTrack = trackId;
     if (sampleWindow == nullptr)
     {
-        sampleWindow = std::make_unique<SampleBrowserWindow>();
-        auto& b = sampleWindow->browser();
-        b.onAddFolder = [this] {
-            chooser = std::make_unique<juce::FileChooser> ("Choose a sample folder", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+        sampleWindow = std::make_unique<SoundFinderWindow>();
+        auto& f = sampleWindow->finder();
+        f.onAddFolder = [this] {
+            chooser = std::make_unique<juce::FileChooser> ("Choose a folder of samples", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
             chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories, [this] (const juce::FileChooser& fc) {
                 const auto dir = fc.getResult();
                 if (dir == juce::File())
@@ -2842,68 +2844,292 @@ void MainComponent::openSampleBrowser (const std::string& trackId)
                 auto folders = sampleFolders();
                 folders.addIfNotAlreadyThere (dir.getFullPathName().replaceCharacter ('\\', '/'));
                 setSampleFolders (folders);
+                scanSamples();
             });
         };
-        b.onRemoveFolder = [this] (int i) {
+        f.onRemoveFolder = [this] (int i) {
             auto folders = sampleFolders();
             folders.remove (i);
             setSampleFolders (folders);
+            scanSamples();
         };
-        b.onScan = [this] { scanSamples(); };
-        b.onPreview = [this] (const samples::Sample& s) { previewSample (juce::File (juce::String::fromUTF8 (s.path.c_str()))); };
-        b.onUse = [this] (const samples::Sample& s, const std::string& track) { useSample (juce::File (juce::String::fromUTF8 (s.path.c_str())), track); };
-        auto& o = sampleWindow->online();
-        o.onSaveKey = [this] (const juce::String& key) {
-            settings->setValue ("freesoundKey", key);
-            settings->saveIfNeeded();
-            onlineStatus = key.isEmpty() ? juce::String ("Key removed.") : juce::String ("Key saved. Try a search.");
-            refreshOnline();
-        };
-        o.onSearch = [this] (const juce::String& query, bool nonCommercial) {
+        f.onScan = [this] { scanSamples(); };
+        f.onEnterKey = [this] { enterFreesoundKey(); };
+        f.onSearchOnline = [this] (const juce::String& query, bool nonCommercial) {
             if (startOnline ("freesound-search", { { "query", query.toStdString() }, { "count", 12 }, { "nonCommercial", nonCommercial } }) != 0)
-                onlineStatus = "Searching Freesound and checking each preview...";
-            refreshOnline();
+                onlineStatus = "Searching Freesound and checking each sound...";
+            refreshSampleBrowser();
         };
-        o.onPreview = [this] (const juce::File& f) { previewSample (f); };
-        o.onUse = [this] (const nlohmann::json& sound, const std::string& track) {
-            if (songFile == juce::File())
-            {
-                useSample ({}, track);  // explains: save first
-                return;
-            }
-            const auto id = startOnline ("freesound-use", { { "soundId", sound.value ("id", 0) } });
-            if (id != 0)
-            {
-                onlineJobs[id].use = true;
-                onlineJobs[id].soundId = sound.value ("id", 0);
-                onlineJobs[id].input = { { "track_id", track } };
-                onlineStatus = "Downloading " + juce::String::fromUTF8 (sound.value ("name", std::string()).c_str()) + "...";
-            }
-            refreshOnline();
-        };
+        f.onPreview = [this] (const juce::String& sound) { previewSound (sound); };
+        f.onUse = [this] (const juce::String& sound, const std::string& track) { useSound (sound, track); };
+        listPresets();
+        // Over the right of the window, so the tracks' names stay in view to drop onto.
+        const auto area = getScreenBounds();
+        sampleWindow->setTopRightPosition (area.getRight() - 12, area.getY() + 80);
     }
     refreshSampleBrowser();
     sampleWindow->setVisible (true);
     sampleWindow->toFront (true);
 }
 
+void MainComponent::enterFreesoundKey()
+{
+    auto* w = new juce::AlertWindow ("Your Freesound key", "It's free: sign up at freesound.org, then apply at freesound.org/apiv2/apply. It's kept on this computer only.",
+                                     juce::MessageBoxIconType::NoIcon, sampleWindow.get());
+    w->addTextEditor ("key", {}, "Paste it here (leave empty to remove it)", true);
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->setAlwaysOnTop (true);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int result) {
+        if (result != 1)
+            return;
+        const auto key = w->getTextEditorContents ("key").trim();
+        settings->setValue ("freesoundKey", key);
+        settings->saveIfNeeded();
+        onlineStatus = key.isEmpty() ? juce::String ("Key removed.") : juce::String ("Key saved. Type what you want and press Enter.");
+        refreshSampleBrowser();
+    }), true);
+}
+
+void MainComponent::listPresets()
+{
+    // Thousands of files: read the folder off the message thread.
+    juce::Thread::launch ([folder = patchesFolder(), safe = juce::Component::SafePointer<MainComponent> (this)] {
+        juce::StringArray ids;
+        for (const auto& entry : juce::RangedDirectoryIterator (folder, true, "*.fxp", juce::File::findFiles))
+            ids.add (entry.getFile().getRelativePathFrom (folder).replaceCharacter ('\\', '/'));
+        ids.sort (true);
+        juce::MessageManager::callAsync ([safe, ids] {
+            if (safe == nullptr)
+                return;
+            safe->presetIds = ids;
+            safe->refreshSampleBrowser();
+        });
+    });
+}
+
+const nlohmann::json* MainComponent::onlineResult (const juce::String& sound) const
+{
+    const auto id = sound.fromFirstOccurrenceOf (":", false, false).getLargeIntValue();
+    for (const auto& r : onlineResults)
+        if (r.is_object() && r.value ("id", std::int64_t { 0 }) == id)
+            return &r;
+    return nullptr;
+}
+
+void MainComponent::previewSound (const juce::String& sound)
+{
+    const auto what = sound.fromFirstOccurrenceOf (":", false, false);
+    if (sound.startsWith (SoundFinder::filePrefix))
+        previewSample (juce::File (what));
+    else if (sound.startsWith (SoundFinder::onlinePrefix))
+    {
+        if (const auto* r = onlineResult (sound); r != nullptr && r->contains ("previewFile") && (*r)["previewFile"].is_string())
+            previewSample (juce::File (juce::String::fromUTF8 ((*r)["previewFile"].get<std::string>().c_str())));
+    }
+    else if (onlineStatus != "Use a synth sound on a synth track, then play it from the keys.")
+    {
+        onlineStatus = "Use a synth sound on a synth track, then play it from the keys.";
+        refreshSampleBrowser();
+    }
+}
+
+void MainComponent::tellUser (const juce::String& title, const juce::String& text)
+{
+    juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon).withTitle (title).withMessage (text).withButton ("OK", 0)
+                                      .withAssociatedComponent (sampleWindow != nullptr && sampleWindow->isVisible() ? static_cast<juce::Component*> (sampleWindow.get()) : this),
+                                  nullptr);
+}
+
+void MainComponent::useSound (const juce::String& sound, const std::string& trackId)
+{
+    if (lockedOnStage ("adding sounds"))
+        return;
+    const auto what = sound.fromFirstOccurrenceOf (":", false, false);
+    const auto song = store.projected();
+    const auto* track = song.findTrack (trackId);
+    if (sound.startsWith (SoundFinder::presetPrefix))
+    {
+        const auto id = what.toStdString();
+        const auto name = juce::String::fromUTF8 (commands::presetName (id).c_str());
+        if (track != nullptr && track->type == commands::TrackType::synth)
+        {
+            edit (commands::SetSynthPreset { id, trackId }, juce::String (track->name) + ": " + name);
+            selectKeysTrack (trackId);
+            return;
+        }
+        if (track != nullptr)
+            return tellUser ("That's a synth sound", juce::String (track->name) + " can't play it. Use it on a synth track, or on a new one.");
+        if (static_cast<int> (song.synthTracks().size()) >= commands::maxSynthTracks)
+            return tellUser ("No room for another synth", "A song can have " + juce::String (commands::maxSynthTracks) + " synth tracks. Use the sound on one of them.");
+        commands::Track t;
+        t.type = commands::TrackType::synth;
+        t.name = name.substring (0, 40).toStdString();
+        t.id = commands::uniqueTrackId (song, "synth");
+        t.volume = 0.8f;
+        applyMine ({ commands::AddTrack { t }, commands::SetSynthPreset { id, t.id } }, "Add synth track " + t.name);
+        selectKeysTrack (t.id);
+        return;
+    }
+    if (songFile == juce::File())
+        return tellUser ("Save the song first", "Sounds are kept next to the song file, so the song needs a folder. Save it with Song > Save, then add the sound.");
+
+    if (sound.startsWith (SoundFinder::onlinePrefix))
+    {
+        const auto* r = onlineResult (sound);
+        if (r == nullptr)
+            return;
+        if (track != nullptr && track->type == commands::TrackType::synth)
+            return tellUser ("That track plays notes", "Use the sound on a drum or audio track, or on a new one.");
+        const int soundId = r->value ("id", 0);
+        if (const auto id = startOnline ("freesound-use", { { "soundId", soundId } }); id != 0)
+        {
+            onlineJobs[id].use = true;
+            onlineJobs[id].soundId = soundId;
+            onlineJobs[id].input = { { "track_id", trackId } };
+            onlineStatus = "Downloading " + juce::String::fromUTF8 (r->value ("name", std::string()).c_str()) + "...";
+        }
+        refreshSampleBrowser();
+        return;
+    }
+
+    const juce::File file (what);
+    samples::Sound s;
+    s.name = file.getFileNameWithoutExtension().toStdString();
+    const auto path = file.getFullPathName().replaceCharacter ('\\', '/').toStdString();
+    const samples::Sample* known = nullptr;
+    if (sampleIndex)
+        for (const auto& candidate : sampleIndex->samples)
+            if (candidate.path == path)
+                known = &candidate;
+    if (known != nullptr)
+    {
+        s.role = known->role;
+        s.loop = known->loop;
+        s.seconds = known->seconds;
+        s.bpm = known->bpm.value_or (0.0);
+        s.key = known->key;
+    }
+    else
+        s.seconds = audioFileSeconds (file.getFullPathName().toStdString());
+    if (track != nullptr && track->type == commands::TrackType::synth)
+        return tellUser ("That track plays notes", "Drop the sound on a drum or audio track, or below the tracks for a new one.");
+    juce::String error;
+    s.file = importInto (file, s.loop || s.seconds > 4.0 ? "audio" : "samples", error);
+    if (s.file.empty())
+        return tellUser ("Couldn't use the sound", error);
+    const auto plan = samples::planSound (s, trackId, song, editSectionId (song));
+    if (plan.kind != commands::ToolOutcome::Kind::edit)
+        return tellUser ("Couldn't use the sound", juce::String::fromUTF8 (plan.message.c_str()));
+    applyMine (plan.commands, plan.label);
+    onlineStatus = "Added: " + juce::String::fromUTF8 (plan.label.c_str());
+    refreshSampleBrowser();
+}
+
+void MainComponent::applyMine (const std::vector<commands::Command>& commands, const std::string& label)
+{
+    logLine ("Edit: " + juce::String::fromUTF8 (label.c_str()));
+    if (waitForBarToggle.getToggleState() && engine.isPlaying())
+        store.enqueue (commands, label);
+    else
+        store.commit (commands, label);
+    syncSong();
+    refreshSongControls();
+}
+
+// --- Dragging onto the tracks: files from the computer, or sounds from the finder.
+
+std::optional<std::string> MainComponent::dropTargetAt (juce::Point<int> position) const
+{
+    if (page != Page::make || ! trackViewport.getBounds().contains (position))
+        return std::nullopt;
+    const auto inList = trackList.getLocalPoint (this, position);
+    const auto row = inList.y < 0 ? -1 : inList.y / TrackRow::height;
+    return row >= 0 && row < static_cast<int> (shownTrackIds.size()) ? shownTrackIds[static_cast<std::size_t> (row)] : std::string();
+}
+
+void MainComponent::showDropTarget (std::optional<std::string> target)
+{
+    if (target != dropTarget)
+    {
+        dropTarget = std::move (target);
+        repaint();
+    }
+}
+
+bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    return page == Page::make && std::any_of (files.begin(), files.end(), [] (const juce::String& f) { return juce::File (f).hasFileExtension (audioFileExtensions); });
+}
+void MainComponent::fileDragMove (const juce::StringArray&, int x, int y) { showDropTarget (dropTargetAt ({ x, y })); }
+void MainComponent::fileDragExit (const juce::StringArray&) { showDropTarget (std::nullopt); }
+void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    const auto target = dropTargetAt ({ x, y });
+    showDropTarget (std::nullopt);
+    if (! target)
+        return;
+    for (const auto& f : files)
+        if (juce::File (f).hasFileExtension (audioFileExtensions))
+            useSound (SoundFinder::filePrefix + f, *target);
+}
+bool MainComponent::isInterestedInDragSource (const SourceDetails& d) { return page == Page::make && SoundFinder::isSound (d.description); }
+void MainComponent::itemDragMove (const SourceDetails& d) { showDropTarget (dropTargetAt (d.localPosition)); }
+void MainComponent::itemDragExit (const SourceDetails&) { showDropTarget (std::nullopt); }
+void MainComponent::itemDropped (const SourceDetails& d)
+{
+    const auto target = dropTargetAt (d.localPosition);
+    showDropTarget (std::nullopt);
+    if (target)
+        useSound (d.description.toString(), *target);
+}
+
+void MainComponent::paintOverChildren (juce::Graphics& g)
+{
+    if (! dropTarget)
+        return;
+    auto area = trackViewport.getBounds();
+    juce::String text = "Drop here for a new track";
+    const int rows = static_cast<int> (trackRows.size());
+    if (const auto it = std::find (shownTrackIds.begin(), shownTrackIds.end(), *dropTarget); ! dropTarget->empty() && it != shownTrackIds.end())
+    {
+        area = getLocalArea (&trackList, trackRows[static_cast<std::size_t> (it - shownTrackIds.begin())]->getBounds());
+        text.clear();
+    }
+    else
+        area.removeFromTop (std::min (area.getHeight() - 60, getLocalPoint (&trackList, juce::Point<int> (0, rows * TrackRow::height)).y - area.getY()));
+    g.setColour (style::accent.withAlpha (0.18f));
+    g.fillRoundedRectangle (area.toFloat(), 8.0f);
+    g.setColour (style::accent);
+    g.drawRoundedRectangle (area.toFloat().reduced (1.0f), 8.0f, 2.0f);
+    g.setFont (juce::FontOptions (18.0f));
+    g.drawText (text, area, juce::Justification::centred);
+}
+
 void MainComponent::refreshSampleBrowser()
 {
     if (sampleWindow == nullptr)
         return;
-    SampleBrowser::State s;
+    SoundFinder::State s;
     s.index = sampleIndex ? &*sampleIndex : nullptr;
     s.indexGeneration = sampleIndexGeneration;
     s.folders = sampleFolders();
     s.scanning = scanningSamples;
-    s.status = scanningSamples ? juce::String ("Scanning: the first scan of a big folder can take a few minutes...")
-             : soundMatcher->problem().isNotEmpty() ? "Can't scan: " + soundMatcher->problem() : sampleStatus;
-    for (const auto& t : store.projected().tracks)
-        if (t.type == commands::TrackType::drum)
-            s.drumTracks.emplace_back (t.id, t.name);
+    s.status = scanningSamples ? juce::String ("Listening to your samples: the first time can take a few minutes...")
+             : soundMatcher->problem().isNotEmpty() ? soundMatcher->problem() : sampleStatus;
+    s.hasKey = freesoundKey().isNotEmpty();
+    s.busy = std::any_of (onlineJobs.begin(), onlineJobs.end(), [] (const auto& j) { return ! j.second.claude; });
+    s.onlineStatus = onlineStatus;
+    s.online = onlineResults;
+    s.onlineGeneration = onlineGeneration;
+    s.presets = presetIds;
+    const auto song = store.projected();
+    for (const auto& t : song.tracks)
+        s.tracks.emplace_back (t.id, t.name);
     s.selectedTrack = browseForTrack;
-    sampleWindow->browser().show (s);
-    refreshOnline();
+    for (const auto& c : song.credits)
+        s.credits.add (juce::String::fromUTF8 ((c.title + " by " + c.author + " (" + c.licence + ")  " + c.url).c_str()));
+    sampleWindow->finder().show (s);
 }
 
 void MainComponent::scanSamples()
@@ -3075,7 +3301,7 @@ std::optional<commands::Song> MainComponent::songFromAnalysis (const recreate::B
 {
     const auto fail = [&error] (std::string why) { error = std::move (why); return std::optional<commands::Song> {}; };
     if (! songAnalysis)
-        return fail ("No song has been taken apart yet: the musician chooses one in Recreate...");
+        return fail ("No song has been taken apart yet: the musician chooses one with Song > Recreate a recording...");
     auto options = chosen;
     const auto slices = recreate::slicesUsed (*songAnalysis, options);
     if (! slices.empty())
@@ -3101,11 +3327,11 @@ std::string MainComponent::answerQuery (const std::string& name, const nlohmann:
 {
     if (name == "get_song_analysis")
         return songAnalysis ? recreate::describe (*songAnalysis)
-                            : std::string ("No song has been taken apart yet: the musician chooses one with Recreate... (an audio file they own).");
+                            : std::string ("No song has been taken apart yet: the musician chooses one with Song > Recreate a recording... (an audio file they own).");
     if (name != "search_samples")
         return SessionHost::answerQuery (name, input);
     if (! sampleIndex)
-        return "There's no sample index yet: the musician adds sample folders in Samples... and presses Scan.";
+        return "There's no sample index yet: the musician adds sample folders with + Add a sound, then My folders...";
     samples::Query q;
     q.text = input.value ("query", std::string());
     q.role = input.value ("role", std::string());
@@ -3121,7 +3347,7 @@ std::string MainComponent::answerQuery (const std::string& name, const nlohmann:
 static std::string onlineKeyProblem (const juce::String& key, const SoundMatcher& matcher)
 {
     if (key.isEmpty())
-        return "There's no Freesound key yet: ask the musician to add one in Samples... > Online (free, from freesound.org/apiv2/apply).";
+        return "There's no Freesound key yet: ask the musician to add one: + Add a sound, then Freesound... > Add my key (free, from freesound.org/apiv2/apply).";
     if (matcher.problem().isNotEmpty())
         return "The analysis sidecar can't run, so Freesound can't be searched: " + matcher.problem().toStdString();
     return {};
@@ -3222,7 +3448,7 @@ bool MainComponent::startLater (int ticket, const std::string& name, const nlohm
     if (id == 0)
         return false;
     onlineJobs[id] = { true, name == "use_online_sound", ticket, input.value ("sound_id", 0), input };
-    refreshOnline();
+    refreshSampleBrowser();
     return true;
 }
 
@@ -3231,7 +3457,7 @@ void MainComponent::cancelLater (int ticket)
     // The sidecar finishes the job; its reply is then dropped. A sound already downloaded stays
     // in the song's folder, unused.
     std::erase_if (onlineJobs, [ticket] (const auto& j) { return j.second.claude && j.second.ticket == ticket; });
-    refreshOnline();
+    refreshSampleBrowser();
 }
 
 void MainComponent::finishOnline (const SoundMatcher::Reply& reply)
@@ -3247,7 +3473,7 @@ void MainComponent::finishOnline (const SoundMatcher::Reply& reply)
     if (job.use && ! failed && summary.is_object())
         for (const auto& r : onlineResults)  // what the search measured: tempo, key, loop or not
             if (r.is_object() && r.value ("id", 0) == job.soundId)
-                for (const auto* key : { "kind", "bpm", "key" })
+                for (const auto* key : { "kind", "bpm", "key", "seconds" })
                     if (r.contains (key) && ! summary.contains (key))
                         summary[key] = r[key];
 
@@ -3279,39 +3505,33 @@ void MainComponent::finishOnline (const SoundMatcher::Reply& reply)
     }
     else
     {
-        auto plan = samples::planUse (job.input, summary, store.projected(), editedSection());
+        samples::Sound sound;
+        sound.file = summary.value ("file", std::string());
+        sound.loop = summary.value ("kind", std::string()) == "loop";
+        if (const auto* r = onlineResult ("online:" + juce::String (job.soundId)))
+        {
+            sound.name = juce::File::createFileWithoutCheckingPath (juce::String::fromUTF8 (r->value ("name", std::string ("Sound")).c_str())).getFileNameWithoutExtension().toStdString();
+            for (const auto& [key, to] : { std::pair { "seconds", &sound.seconds }, std::pair { "bpm", &sound.bpm } })
+                if (r->contains (key) && (*r)[key].is_number())
+                    *to = (*r)[key].get<double>();
+            for (const auto& [key, to] : { std::pair { "key", &sound.key }, std::pair { "role", &sound.role } })
+                if (r->contains (key) && (*r)[key].is_string())
+                    *to = (*r)[key].get<std::string>();
+        }
+        sound.credit = samples::creditFrom (summary);
+        const auto now = store.projected();
+        auto plan = samples::planSound (sound, job.input.value ("track_id", std::string()), now, editSectionId (now));
         if (plan.kind != commands::ToolOutcome::Kind::edit)
             onlineStatus = juce::String::fromUTF8 (plan.message.c_str());
         else
         {
-            applyEdit (plan.commands, plan.label);
+            applyMine (plan.commands, plan.label);
             onlineStatus = "Added: " + juce::String::fromUTF8 (plan.label.c_str());
         }
     }
-    refreshOnline();
+    refreshSampleBrowser();
 }
 
-void MainComponent::refreshOnline()
-{
-    if (sampleWindow == nullptr)
-        return;
-    OnlineBrowser::State s;
-    s.hasKey = freesoundKey().isNotEmpty();
-    s.busy = std::any_of (onlineJobs.begin(), onlineJobs.end(), [] (const auto& j) { return ! j.second.claude; });
-    s.status = onlineStatus.isNotEmpty() ? onlineStatus
-             : s.hasKey ? juce::String ("Only CC0 and CC BY sounds are listed, so they're fine on stage.")
-                        : juce::String ("Get a free key: sign up at freesound.org, then apply at freesound.org/apiv2/apply.");
-    s.results = onlineResults;
-    s.resultsGeneration = onlineGeneration;
-    const auto song = store.projected();
-    for (const auto& t : song.tracks)
-        if (t.type == commands::TrackType::drum || t.type == commands::TrackType::audio)
-            s.tracks.emplace_back (t.id, t.name);
-    s.selectedTrack = browseForTrack;
-    for (const auto& c : song.credits)
-        s.credits.add (juce::String::fromUTF8 ((c.title + " by " + c.author + " (" + c.licence + ")  " + c.url + "  ->  " + c.file).c_str()));
-    sampleWindow->online().show (s);
-}
 
 void MainComponent::chooseSampleFile (const std::string& trackId)
 {

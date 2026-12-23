@@ -38,6 +38,7 @@ add_library(livedaw_core STATIC
     plugins/ipc/SharedMemory.cpp
     samples/SampleIndex.cpp
     samples/OnlineSounds.cpp
+    samples/UseSound.cpp
     recreate/Recreate.cpp
     record/ShowRecorder.cpp
     setlist/Setlist.cpp
@@ -114,8 +115,7 @@ if(LIVEDAW_BUILD_APP)
         app/SongOrder.cpp
         app/EffectsWindow.cpp
         app/SetlistWindow.cpp
-        app/SampleBrowser.cpp
-        app/OnlineBrowser.cpp
+        app/SoundFinder.cpp
         app/RecreateWindow.cpp
         app/MainComponent.cpp
         app/NoteEditor.cpp
