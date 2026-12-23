@@ -50,6 +50,14 @@ commands::ToolOutcome planUse (const json& input, const json& reply, const comma
         for (const auto* key : { "loop_bars", "section" })
             if (input.contains (key))
                 clip[key] = input[key];
+        // A loop follows the song's tempo from the start; a loop with no key found (drums) keeps its pitch.
+        if (reply.value ("kind", std::string()) == "loop")
+        {
+            if (reply.contains ("bpm") && reply["bpm"].is_number() && reply["bpm"].get<double>() >= 20.0)
+                clip["source_bpm"] = reply["bpm"];
+            if (! reply.contains ("key") || ! reply["key"].is_string() || reply["key"].get<std::string>().empty())
+                clip["follow_key"] = false;
+        }
         plan = commands::planToolCall ("add_clip", clip, song, editedSection);
     }
     if (plan.kind != Kind::edit)

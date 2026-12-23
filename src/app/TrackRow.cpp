@@ -67,6 +67,18 @@ void NoteStrip::paint (juce::Graphics& g)
                                             std::max (1.0f, static_cast<float> (n.length) * stepW - 1.0f), std::max (2.0f, keyH)));
 }
 
+void StepButton::paintButton (juce::Graphics& g, bool over, bool down)
+{
+    const auto r = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (findColour (buttonColourId).brighter (down ? 0.2f : over ? 0.1f : 0.0f));
+    g.fillRoundedRectangle (r, 4.0f);
+    if (! getToggleState())
+        return;
+    const bool accent = level > commands::normalLevel, soft = level < commands::normalLevel;
+    g.setColour (accent ? juce::Colours::white : findColour (buttonOnColourId).withMultipliedAlpha (soft ? 0.75f : 1.0f));
+    g.fillRoundedRectangle (soft ? r.withTrimmedTop (r.getHeight() * 0.5f) : r, 4.0f);
+}
+
 TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, MatchClipFn onMatchClip, OpenNotesFn onOpenNotes)
     : edit (std::move (onEdit)), clipState (std::move (state)), addClip (std::move (onAddClip)), matchClip (std::move (onMatchClip)),
       openNotes (std::move (onOpenNotes))
@@ -75,6 +87,9 @@ TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, Match
     noteStrip.setTooltip ("The synth's notes. Click to edit them");
     noteStrip.onClick = [this] { openNotes (id); };
 
+    addChildComponent (soundButton);
+    soundButton.setTooltip ("Open the synth's own window to change this track's sound. Closing it keeps the sound with the song");
+    soundButton.onClick = [this] { if (onEditSound) onEditSound (id); };
     addChildComponent (addClipButton);
     addClipButton.setTooltip ("Add an audio file to this track, starting after its last clip");
     addClipButton.onClick = [this] {
@@ -94,7 +109,8 @@ TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, Match
         addAndMakeVisible (b);
         b.setColour (juce::TextButton::buttonColourId, i % 4 == 0 ? stepOffBeat : stepOff);
         b.setColour (juce::TextButton::buttonOnColourId, stepOn);
-        b.setTooltip ("Step " + juce::String (i + 1));
+        b.setTooltip ("Step " + juce::String (i + 1) + ". Right-click to make it softer or accented");
+        b.onMenu = [this, i] { showStepMenu (i); };
         b.onClick = [this, i] {
             const int step = viewBar * commands::stepsPerBar + i;
             edit (commands::ToggleStep { id, step, sectionId }, name + " step " + juce::String (step + 1), std::nullopt);
@@ -153,8 +169,9 @@ TrackRow::TrackRow (EditFn onEdit, ClipStateFn state, AddClipFn onAddClip, Match
     pan.setWantsKeyboardFocus (false);
 }
 
-void TrackRow::show (const commands::Track& track, const std::string& section, int sectionIndex)
+void TrackRow::show (const commands::Track& track, const std::string& section, int sectionIndex, double bpm)
 {
+    songBpm = bpm;
     const auto& part = track.parts[static_cast<std::size_t> (std::clamp (sectionIndex, 0, static_cast<int> (track.parts.size()) - 1))];
     sectionId = section;
     id = track.id;
@@ -178,6 +195,7 @@ void TrackRow::show (const commands::Track& track, const std::string& section, i
         }
     }
     partSteps = part.steps;
+    partLevels = part.levels;
     nameLabel.setTooltip ("id: " + juce::String (track.id) + ", "
                           + (audio ? juce::String ("audio")
                              : synth ? juce::String ("synth, ") + juce::String (patternBars) + (patternBars == 1 ? " bar" : " bars")
@@ -189,12 +207,14 @@ void TrackRow::show (const commands::Track& track, const std::string& section, i
                           + " (right-click for the track menu)");
     nameLabel.setColour (juce::Label::textColourId, track.reverb > 0 || track.delay > 0 || track.duck > 0 ? juce::Colour (0xff9fd8ff) : juce::Colours::white);
     noteStrip.setVisible (synth);
+    soundButton.setVisible (synth);
     if (synth)
         noteStrip.show (part);
     for (std::size_t i = 0; i < steps.size(); ++i)
     {
         steps[i].setVisible (! audio && ! synth);
         steps[i].setToggleState (part.steps[static_cast<std::size_t> (viewBar * commands::stepsPerBar) + i], juce::dontSendNotification);
+        steps[i].setLevel (part.levels[static_cast<std::size_t> (viewBar * commands::stepsPerBar) + i]);
     }
     addClipButton.setVisible (audio);
     if (audio && (part.clips != clips || clipButtons.size() != part.clips.size()))
@@ -235,8 +255,14 @@ void TrackRow::refreshClipStates()
         auto text = juce::String (c.file).fromLastOccurrenceOf ("/", false, false) + "  @" + juce::String (c.bar);
         if (c.loopBars > 0)
             text << "  loop " << c.loopBars;
+        if (c.sourceBpm > 0.0)
+            text << "  in time";
+        if (c.transpose != 0)
+            text << "  " << (c.transpose > 0 ? "+" : "") << c.transpose;
         juce::String tip = juce::String (c.file) + "\nStarts at bar " + juce::String (c.bar)
-                         + (c.loopBars > 0 ? ", restarts every " + juce::String (c.loopBars) + " bars" : juce::String (", plays once"));
+                         + (c.loopBars > 0 ? ", restarts every " + juce::String (c.loopBars) + " bars" : juce::String (", plays once"))
+                         + (c.sourceBpm > 0.0 ? "\nFollows the song's tempo (recorded at " + juce::String (c.sourceBpm, 1) + " BPM)"
+                                              : juce::String ("\nPlays at its own speed: click to make it follow the tempo"));
         auto colour = juce::Colour (0xff2f7673);
         switch (state.kind)
         {
@@ -279,6 +305,63 @@ void TrackRow::showClipMenu (std::size_t index)
     juce::PopupMenu menu;
     menu.addSubMenu ("Loop", loop);
     menu.addSubMenu ("Start at", start);
+
+    const auto change = [this, index, label] (const juce::String& what, auto apply) {
+        return [this, index, label, what, apply] {
+            auto changed = clips;
+            if (index >= changed.size())
+                return;
+            apply (changed[index]);
+            edit (commands::SetClips { id, changed, sectionId }, label + " " + what, std::nullopt);
+        };
+    };
+    juce::PopupMenu tempo;
+    tempo.addItem ("Play at its own speed", true, clip.sourceBpm <= 0.0, change ("at its own speed", [] (commands::Clip& c) { c.sourceBpm = 0.0; }));
+    if (clip.sourceBpm > 0.0)
+        tempo.addItem ("Follow the song (recorded at " + juce::String (clip.sourceBpm, 1) + " BPM)", true, true, [] {});
+    tempo.addSeparator();
+    tempo.addSectionHeader ("Fit it to the song: it lasts exactly");
+    const double seconds = clipState (clip).originalSeconds;
+    bool any = false;
+    for (int bars : { 1, 2, 3, 4, 6, 8, 12, 16, 32 })
+    {
+        const double bpm = seconds > 0.0 ? bars * 240.0 / seconds : 0.0;
+        if (bpm < 20.0 || bpm > 400.0 || songBpm / bpm > 1.42 || songBpm / bpm < 0.71)
+            continue;  // it would have to change speed too far to sound right
+        any = true;
+        tempo.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), change ("fits " + juce::String (bars) + (bars == 1 ? " bar" : " bars"), [bpm, bars] (commands::Clip& c) {
+            c.sourceBpm = bpm;
+            if (c.loopBars > 0)
+                c.loopBars = bars;
+        }));
+    }
+    if (! any)
+        tempo.addItem (seconds > 0.0 ? "(no whole number of bars is close)" : "(still loading)", false, false, [] {});
+    tempo.addSeparator();
+    tempo.addItem ("Type its tempo...", [this, index, label, clip] {
+        auto* w = new juce::AlertWindow ("The recording's tempo", "In beats per minute. The clip then follows the song's tempo.", juce::MessageBoxIconType::NoIcon, this);
+        w->addTextEditor ("bpm", clip.sourceBpm > 0.0 ? juce::String (clip.sourceBpm, 2) : juce::String (songBpm, 0));
+        w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<TrackRow> (this), index, label, clip, w] (int result) {
+            const double bpm = w->getTextEditorContents ("bpm").getDoubleValue();
+            if (result != 1 || safe == nullptr || bpm < 20.0 || bpm > 400.0 || index >= safe->clips.size() || safe->clips[index] != clip)
+                return;
+            auto changed = safe->clips;
+            changed[index].sourceBpm = bpm;
+            safe->edit (commands::SetClips { safe->id, changed, safe->sectionId }, label + " recorded at " + juce::String (bpm, 1) + " BPM", std::nullopt);
+        }), true);
+    });
+    menu.addSubMenu ("Tempo", tempo);
+
+    juce::PopupMenu pitch;
+    for (int n = commands::maxTranspose; n >= -commands::maxTranspose; --n)
+        pitch.addItem (n == 0 ? juce::String ("As recorded") : (n > 0 ? "+" : "") + juce::String (n) + (std::abs (n) == 1 ? " semitone" : " semitones"), true, n == clip.transpose,
+                       change ("pitch " + juce::String (n), [n] (commands::Clip& c) { c.transpose = n; }));
+    pitch.addSeparator();
+    pitch.addItem ("Move with the song's key", true, clip.followKey,
+                   change (clip.followKey ? "keeps its own key" : "moves with the key", [on = ! clip.followKey] (commands::Clip& c) { c.followKey = on; }));
+    menu.addSubMenu ("Pitch", pitch);
     menu.addItem ("Find a matching synth sound", [this, file = clip.file] { matchClip (file); });
     menu.addSeparator();
     menu.addItem ("Remove clip", [this, index, label] {
@@ -287,6 +370,19 @@ void TrackRow::showClipMenu (std::size_t index)
         edit (commands::SetClips { id, changed, sectionId }, label + " removed", std::nullopt);
     });
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (clipButtons[index].get()));
+}
+
+void TrackRow::showStepMenu (int button)
+{
+    const int step = viewBar * commands::stepsPerBar + button;
+    juce::PopupMenu menu;
+    menu.addSectionHeader (name + " step " + juce::String (step + 1));
+    const int now = partSteps[static_cast<std::size_t> (step)] ? partLevels[static_cast<std::size_t> (step)] : 0;
+    for (const auto& [text, level] : { std::pair { "Accent", commands::accentLevel }, std::pair { "Normal", commands::normalLevel }, std::pair { "Soft", commands::softLevel }, std::pair { "Off", 0 } })
+        menu.addItem (text, true, level == now, [this, step, level = level, text = juce::String (text)] {
+            edit (commands::SetStepLevel { id, step, level, sectionId }, name + " step " + juce::String (step + 1) + " " + text.toLowerCase(), std::nullopt);
+        });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&steps[static_cast<std::size_t> (button)]));
 }
 
 void TrackRow::layoutClips()
@@ -369,7 +465,9 @@ void TrackRow::resized()
     r.removeFromRight (8);
     // The steps share what's left, in four groups.
     clipArea = r;
-    noteStrip.setBounds (clipArea);
+    auto notesArea = clipArea;
+    soundButton.setBounds (notesArea.removeFromLeft (58));
+    noteStrip.setBounds (notesArea.withTrimmedLeft (6));
     const float stepWidth = static_cast<float> (r.getWidth() - 3 * 6) / 16.0f;
     for (int i = 0; i < commands::stepsPerBar; ++i)
     {

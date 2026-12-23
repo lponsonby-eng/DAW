@@ -43,6 +43,25 @@ public:
     };
     PresetStatus presetStatus() const;
 
+    /** Opens the plugin's own window (or brings it to the front), or closes it. */
+    void requestEditor (bool open, const std::string& title = {}) noexcept;
+    struct EditorStatus
+    {
+        bool settled = true;  // the host has done what was last asked
+        bool open = false;
+        std::string error;
+    };
+    EditorStatus editorStatus() const;
+    /** Asks the host to save the plugin's sound to a file; see saveStatus(). Returns the request's number. */
+    std::uint64_t requestSave (const std::string& path) noexcept;
+    struct SaveStatus
+    {
+        std::uint64_t done = 0;
+        ipc::SaveResult result = ipc::SaveResult::failed;
+        std::string error;
+    };
+    SaveStatus saveStatus() const;
+
     // --- Watchdog / control thread.
     void setOnline (bool) noexcept;
     bool isOnline() const noexcept { return online.load (std::memory_order_acquire); }

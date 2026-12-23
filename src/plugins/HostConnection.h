@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace livedaw
 {
@@ -35,7 +36,22 @@ public:
         then regularly. */
     bool servicePreset (Renderer&, bool startup = false);
 
+    /** What shows the plugin's window; the host's main program implements it (it needs a GUI). */
+    class Editor
+    {
+    public:
+        virtual ~Editor() = default;
+        virtual bool open (const std::string& title, std::string& error) = 0;  // or brings it to the front
+        virtual void close() = 0;
+        virtual bool isOpen() const = 0;
+    };
+    /** Host main thread, regularly: opens or closes the plugin's window as the app asks, and saves
+        its sound when asked. Returns true if it did either. */
+    bool serviceEditor (Renderer&, Editor*);
+
 private:
+    std::string keptPath;                  // the sound the plugin has is the one in this file: no need to load it
+    std::vector<std::uint8_t> baseline;    // the sound when the window opened or was last saved
     void applyConfigIfChanged (Renderer&);
 
     std::unique_ptr<ipc::SharedMemory> memory;

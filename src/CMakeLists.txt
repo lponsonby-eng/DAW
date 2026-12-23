@@ -90,7 +90,7 @@ if(LIVEDAW_BUILD_APP)
             juce::juce_audio_processors
         PUBLIC
             juce::juce_recommended_config_flags
-            juce::juce_recommended_lto_flags
+            $<$<BOOL:${LIVEDAW_LTO}>:juce::juce_recommended_lto_flags>
             juce::juce_recommended_warning_flags)
 endif()
 
@@ -149,7 +149,7 @@ if(LIVEDAW_BUILD_APP)
             juce::juce_audio_utils
         PUBLIC
             juce::juce_recommended_config_flags
-            juce::juce_recommended_lto_flags
+            $<$<BOOL:${LIVEDAW_LTO}>:juce::juce_recommended_lto_flags>
             juce::juce_recommended_warning_flags)
 
     # The app starts the plugin host from its own folder.

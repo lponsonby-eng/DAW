@@ -15,6 +15,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(LIVEDAW_BUILD_APP "Build the JUCE application" ON)
 option(LIVEDAW_BUILD_TESTS "Build the unit tests" ON)
+option(LIVEDAW_LTO "Optimise the app across files when linking (slow; turn off while developing)" ON)
 
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)

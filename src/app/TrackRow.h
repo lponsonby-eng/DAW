@@ -31,6 +31,38 @@ private:
     int playhead = -1;
 };
 
+/** A drum step: lit when it's on, with its height showing how hard it hits. Right-click for soft,
+    normal or accented. */
+class StepButton final : public juce::TextButton
+{
+public:
+    std::function<void()> onMenu;
+    void setLevel (int newLevel)
+    {
+        if (newLevel != level)
+        {
+            level = newLevel;
+            repaint();
+        }
+    }
+    void paintButton (juce::Graphics&, bool over, bool down) override;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu())
+            juce::TextButton::mouseDown (e);
+        else if (onMenu)
+            onMenu();
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! e.mods.isPopupMenu())
+            juce::TextButton::mouseUp (e);
+    }
+
+private:
+    int level = commands::normalLevel;
+};
+
 /** One track: name, then 16 step buttons (drum tracks), its clips (audio tracks) or its notes
     (the synth track), then volume,
     pan, mute and solo. It shows a song and reports edits as commands; it never changes the song
@@ -55,7 +87,7 @@ public:
     TrackRow (EditFn onEdit, ClipStateFn clipState, AddClipFn onAddClip, MatchClipFn onMatchClip, OpenNotesFn onOpenNotes);
 
     /** Shows the track's part in one section (sectionIndex into the song's sections). */
-    void show (const commands::Track&, const std::string& sectionId, int sectionIndex);
+    void show (const commands::Track&, const std::string& sectionId, int sectionIndex, double bpm);
     /** The step in the bar (-1 for none) and the bar within the playing section, counted from 1;
         pass -1 for the step when the section shown isn't playing. */
     void setPlayhead (int step, int bar);
@@ -64,7 +96,7 @@ public:
     /** Drum tracks' sample menu (phase 13): choose a file, open the browser for this track. */
     std::function<void (const std::string& trackId)> onChooseSample, onBrowseSamples;
     /** Synth tracks (phase 16b): a click on the name selects the track for the keys. */
-    std::function<void (const std::string& trackId)> onSelectSynth;
+    std::function<void (const std::string& trackId)> onSelectSynth, onEditSound;
     /** Whether this synth track is the one the keys play: it shows a KEYS badge. */
     void setKeys (bool);
     /** Updates the clips' loading status (cheap; call from a timer). */
@@ -89,6 +121,7 @@ private:
     std::string sectionId;  // the section shown and edited
     int wantedBar = 0;      // the bar the window asks for
     commands::Pattern partSteps {};
+    commands::Levels partLevels = commands::normalLevels();
     juce::String sampleName;  // drum tracks playing a sample: its file name, else empty
     commands::Instrument instrument = commands::Instrument::kick;
     void showLengthMenu();
@@ -99,9 +132,12 @@ private:
     bool audio = false, synth = false, keys = false;
     int patternBars = 1;
     NoteStrip noteStrip;
+    juce::TextButton soundButton { "Sound" };
     std::vector<commands::Clip> clips;
     juce::Label nameLabel;
-    std::array<juce::TextButton, commands::stepsPerBar> steps;
+    std::array<StepButton, commands::stepsPerBar> steps;
+    void showStepMenu (int button);
+    double songBpm = 120.0;
     std::vector<std::unique_ptr<juce::TextButton>> clipButtons;
     juce::TextButton addClipButton { "+ clip" };
     juce::Rectangle<int> clipArea;

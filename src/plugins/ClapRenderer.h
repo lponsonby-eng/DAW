@@ -8,6 +8,7 @@
 #include <atomic>
 #include <bitset>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -42,6 +43,8 @@ public:
     /** A Surge XT .fxp gives its patch data as the state; any other file is passed as it is, as a
         state the plugin saved. "" restores the state the plugin had straight after loading. */
     bool loadPreset (const std::string& path, std::string& error) override;
+    bool saveSound (std::vector<std::uint8_t>& bytes, std::string& error) override;
+    std::string soundId() const override { return "CLAP " + pluginName(); }
     void idle() override;
     void audioThreadEnding() noexcept override;
 
@@ -50,6 +53,12 @@ public:
     bool usesClapNotes() const noexcept { return clapNotes; }
     /** For tests: the plugin itself, to ask it for test-only extensions. */
     const clap_plugin_t* plugin() const noexcept { return instance; }
+
+    /** The plugin's window (its CLAP gui extension), or null. The host program embeds it, on the main
+        thread, and hears through these when the plugin resizes or closes it (from any thread). */
+    const clap_plugin_gui_t* gui() const noexcept { return guiExtension; }
+    std::function<bool (std::uint32_t width, std::uint32_t height)> onGuiResize;
+    std::function<void()> onGuiClosed;
 
     ClapRenderer (const ClapRenderer&) = delete;
     ClapRenderer& operator= (const ClapRenderer&) = delete;
@@ -85,6 +94,7 @@ private:
     const clap_plugin_note_ports_t* notePorts = nullptr;
     const clap_plugin_state_t* stateExtension = nullptr;
     const clap_plugin_params_t* params = nullptr;
+    const clap_plugin_gui_t* guiExtension = nullptr;
     std::string fileName;
     std::vector<std::uint8_t> initialState;
 

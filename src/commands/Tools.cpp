@@ -59,6 +59,27 @@ namespace
     {
         return { "loop_bars", Type::integer, false, 0, maxLoopBars, {}, "Restart the clip every this many bars; 0 or left out plays it once" };
     }
+
+    Field sourceBpmField()
+    {
+        return { "source_bpm", Type::number, false, 0, 400, {},
+                 "The recording's own tempo, if known: the clip is then stretched to follow the song's tempo. 0 plays it at its own speed" };
+    }
+
+    Field transposeField()
+    {
+        return { "transpose", Type::integer, false, -maxTranspose, maxTranspose, {}, "Semitones to move the clip's pitch by, keeping its length" };
+    }
+
+    Field followKeyField()
+    {
+        return { "follow_key", Type::boolean, false, 0, 0, {}, "Whether the clip also moves with set_song_feel's transpose (default true; false suits drum loops)" };
+    }
+
+    Field levelStepsField (const char* name, const char* what)
+    {
+        return { name, Type::stepList, false, 1, stepsPerBar * maxPatternBars, {}, what };
+    }
 }
 
 const std::vector<ToolDefinition>& toolDefinitions()
@@ -77,7 +98,16 @@ const std::vector<ToolDefinition>& toolDefinitions()
             { "mode", Type::choice, true, 0, 0, { "replace", "add", "remove" },
               "replace: exactly these steps sound; add: also turn these on; remove: turn these off" },
             drumBarsField(),
+            levelStepsField ("accents", "Which of these steps hit harder"),
+            levelStepsField ("soft", "Which of these steps hit softer (ghost notes)"),
             sectionField() } },
+        { "set_song_feel", "Change the song's swing, or move the whole song to another key.",
+          { { "swing", Type::number, false, 0, 1, {}, "How late the offbeat 16ths play: 0 straight, 0.3-0.6 a house shuffle, 1 full triplets" },
+            { "transpose", Type::integer, false, -maxTranspose, maxTranspose, {},
+              "Semitones from the key the song was written in: moves the synth parts, the keys and clips with follow_key. 0 is the original key" } } },
+        { "set_section_words", "Set what the Play screen shows large while a section plays: lyrics, chords or a reminder. Replaces what was there; empty text clears it.",
+          { { "section", Type::string, true, 1, 64, {}, "Section id" },
+            { "words", Type::string, true, 0, static_cast<double> (maxWordsLength), {}, "With line breaks as they should show" } } },
         { "set_track_mix", "Change a track's volume, pan, mute, solo, effect sends or duck. Leave out what should stay the same.",
           { { "track_id", Type::string, true, 1, 64, {}, "" },
             { "volume", Type::number, false, 0, 1, {}, "Linear gain 0-1" },
@@ -141,11 +171,13 @@ const std::vector<ToolDefinition>& toolDefinitions()
           { { "track_id", Type::string, true, 1, 64, {}, "" },
             { "file", Type::string, false, 1, 1024, {}, "The sample's path as search_samples gave it" } } },
         { "add_audio_track",
-          "Add an audio track that plays a file (a stem, loop or one-shot) in time with the bars. Audio plays at its own speed: tempo changes don't stretch it.",
-          { { "name", Type::string, true, 1, 40, {}, "" }, fileField(), barField (false), loopField(), sectionField() } },
+          "Add an audio track that plays a file (a stem, loop or one-shot) in time with the bars. Give source_bpm for it to follow the song's tempo.",
+          { { "name", Type::string, true, 1, 40, {}, "" }, fileField(), barField (false), loopField(), sourceBpmField(), transposeField(), followKeyField(), sectionField() } },
         { "add_clip",
           "Place an audio file on an audio track. A track plays one clip at a time: a clip starting cuts off the one before. A clip already starting on that bar is replaced.",
-          { { "track_id", Type::string, true, 1, 64, {}, "" }, fileField(), barField (true), loopField(), sectionField() } },
+          { { "track_id", Type::string, true, 1, 64, {}, "" }, fileField(), barField (true), loopField(), sourceBpmField(), transposeField(), followKeyField(), sectionField() } },
+        { "update_clip", "Change how a clip already on an audio track plays: its loop, tempo, pitch or key-following. Leave out what should stay the same.",
+          { { "track_id", Type::string, true, 1, 64, {}, "" }, barField (true), loopField(), sourceBpmField(), transposeField(), followKeyField(), sectionField() } },
         { "remove_clip", "Remove the clip that starts on a given bar of an audio track.",
           { { "track_id", Type::string, true, 1, 64, {}, "" }, barField (true), sectionField() } },
         { "add_synth_track",
@@ -398,7 +430,17 @@ namespace
     std::string clipText (const Clip& c)
     {
         return c.file + " at bar " + std::to_string (c.bar)
-             + (c.loopBars > 0 ? ", looping every " + std::to_string (c.loopBars) + (c.loopBars == 1 ? " bar" : " bars") : "");
+             + (c.loopBars > 0 ? ", looping every " + std::to_string (c.loopBars) + (c.loopBars == 1 ? " bar" : " bars") : "")
+             + (c.sourceBpm > 0.0 ? ", following the tempo from " + bpmText (c.sourceBpm) + " BPM" : "")
+             + (c.transpose != 0 ? ", pitch " + std::string (c.transpose > 0 ? "+" : "") + std::to_string (c.transpose) : "");
+    }
+
+    void readClipFit (const json& input, Clip& c)
+    {
+        if (input.contains ("loop_bars")) c.loopBars = input["loop_bars"].get<int>();
+        if (input.contains ("source_bpm")) c.sourceBpm = input["source_bpm"].get<double>();
+        if (input.contains ("transpose")) c.transpose = input["transpose"].get<int>();
+        if (input.contains ("follow_key")) c.followKey = input["follow_key"].get<bool>();
     }
 
     std::optional<Clip> clipFromInput (const json& input, std::string& problem)
@@ -406,7 +448,7 @@ namespace
         Clip c;
         c.file = input["file"].get<std::string>();
         c.bar = input.contains ("bar") ? input["bar"].get<int>() : 1;
-        c.loopBars = input.contains ("loop_bars") ? input["loop_bars"].get<int>() : 0;
+        readClipFit (input, c);
         if (! isSafeClipPath (c.file))
         {
             problem = "file must be a path inside the song's folder, like audio/bass.wav (no .., no drive letter or leading /, no backslashes)";
@@ -521,8 +563,41 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
                 pattern[i] = mode == "add" ? (current[i] || wanted[i]) : (current[i] && ! wanted[i]);
         }
         const std::string verb = mode == "replace" ? "pattern" : mode == "add" ? "add steps" : "remove steps";
-        return edit (SetSteps { id, pattern, bars, secId },
+        auto levels = mode == "replace" ? normalLevels() : resizeLevels (part.levels, part.bars, bars);
+        for (const auto& [field, level] : { std::pair { "accents", accentLevel }, std::pair { "soft", softLevel } })
+            if (input.contains (field))
+                for (const int s : stepNumbers (input[field]))
+                {
+                    if (! pattern[static_cast<std::size_t> (s)])
+                        return error ("Invalid input for set_pattern: " + std::string (field) + " has step " + std::to_string (s + 1) + ", which isn't on.");
+                    levels[static_cast<std::size_t> (s)] = static_cast<unsigned char> (level);
+                }
+        return edit (SetSteps { id, pattern, bars, secId, levels },
                      track->name + " " + verb + " " + stepsText (steps) + (bars != part.bars ? " (" + barsText (bars) + ")" : "") + inSection);
+    }
+    if (name == "set_song_feel")
+    {
+        ToolOutcome o;
+        o.kind = ToolOutcome::Kind::edit;
+        if (input.contains ("swing"))
+        {
+            o.commands.push_back (SetSwing { input["swing"].get<float>() });
+            o.label = "Swing " + number (input["swing"].get<double>() * 100.0, 0) + "%";
+        }
+        if (input.contains ("transpose"))
+        {
+            const int n = input["transpose"].get<int>();
+            o.commands.push_back (SetTranspose { n });
+            o.label += (o.label.empty() ? "Key " : ", key ") + (n == 0 ? std::string ("as written") : (n > 0 ? "+" : "") + std::to_string (n));
+        }
+        if (o.commands.empty())
+            return error ("Nothing to change: give swing or transpose.");
+        return o;
+    }
+    if (name == "set_section_words")
+    {
+        const auto words = input["words"].get<std::string>();
+        return edit (SetWords { secId, words }, (words.empty() ? "Clear the words for " : "Words for ") + song.sections[secIndex].name);
     }
     if (name == "set_track_mix")
     {
@@ -652,7 +727,7 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
         t.parts[secIndex].clips = { *clip };
         return edit (AddTrack { t }, "Add audio track " + t.name + " (id " + t.id + "): " + clipText (*clip) + inSection);
     }
-    if (name == "add_clip" || name == "remove_clip")
+    if (name == "add_clip" || name == "remove_clip" || name == "update_clip")
     {
         const auto id = input["track_id"].get<std::string>();
         const auto* track = song.findTrack (id);
@@ -673,7 +748,17 @@ ToolOutcome planToolCall (std::string_view name, const json& input, const Song& 
             return edit (SetClips { id, clips, secId }, track->name + " clip " + clipText (*clip) + inSection);
         }
         const auto bar = input["bar"].get<int>();
-        if (std::erase_if (clips, [bar] (const Clip& c) { return c.bar == bar; }) == 0)
+        if (name == "update_clip")
+            for (auto& c : clips)
+                if (c.bar == bar)
+                {
+                    const auto before = c;
+                    readClipFit (input, c);
+                    if (c == before)
+                        return error ("Nothing to change: the clip is already like that.");
+                    return edit (SetClips { id, clips, secId }, track->name + " clip " + clipText (c) + inSection);
+                }
+        if (name == "update_clip" || std::erase_if (clips, [bar] (const Clip& c) { return c.bar == bar; }) == 0)
         {
             std::string bars;
             for (const auto& c : track->parts[secIndex].clips)

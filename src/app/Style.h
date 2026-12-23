@@ -4,7 +4,7 @@
 
 namespace livedaw::style
 {
-// The app's one palette (docs/phase21-screens.md).
+// The app's one palette (docs/phase21-redesign.md).
 inline const juce::Colour background { 0xff1f1927 }, panel { 0xff2a2135 }, control { 0xff3b3148 }, controlHigh { 0xff4a3e5a },
     text { 0xfff5f0f8 }, muted { 0xffb3a8bf }, accent { 0xffcbb8ff }, accentInk { 0xff1b1424 }, on { 0xff7a5fd0 },
     danger { 0xffe5483f }, good { 0xff2e8b57 }, waiting { 0xffe8a33d };

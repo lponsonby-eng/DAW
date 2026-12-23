@@ -5,6 +5,8 @@
 #include "clips/TimeStretch.h"
 #include "commands/Command.h"
 #include "commands/SongFile.h"
+#include "commands/Tools.h"
+#include "claude/Prompt.h"
 #include "engine/Engine.h"
 
 #include <cmath>
@@ -217,4 +219,44 @@ TEST_CASE ("accents are louder, soft hits quieter, and swing moves the offbeat 1
     CHECK (soft / normal == Catch::Approx (0.55 * 0.55).epsilon (0.02));
     CHECK (peak (out, 5760 * 13, 1919) < 0.001f);           // the 14th 16th is an offbeat...
     CHECK (peak (out, 5760 * 13 + 1920, 200) > normal * 0.8f);  // ...a third of a step late: triplets
+}
+
+TEST_CASE ("Claude's tools for tempo, pitch, feel, accents and words", "[tools]")
+{
+    using nlohmann::json;
+    auto s = audioSong ({ .file = "a.wav", .bar = 1, .loopBars = 2 });
+    Track kick = defaultSong().tracks[0];
+    s = apply (s, AddTrack { kick });
+    const auto run = [&s] (const char* name, const json& input) {
+        const auto plan = planToolCall (name, input, s, "");
+        INFO (plan.message);
+        REQUIRE (plan.kind == ToolOutcome::Kind::edit);
+        s = applyAll (s, plan.commands);
+        return plan.label;
+    };
+    run ("update_clip", { { "track_id", "loop" }, { "bar", 1 }, { "source_bpm", 120 }, { "transpose", -2 }, { "follow_key", false } });
+    const auto& clip = s.tracks[0].parts[0].clips.at (0);
+    CHECK (clip.sourceBpm == 120.0);
+    CHECK (clip.transpose == -2);
+    CHECK_FALSE (clip.followKey);
+    CHECK (clip.loopBars == 2);  // left as it was
+    CHECK (planToolCall ("update_clip", { { "track_id", "loop" }, { "bar", 3 }, { "transpose", 1 } }, s, "").kind == ToolOutcome::Kind::error);
+
+    CHECK (run ("set_song_feel", { { "swing", 0.5 }, { "transpose", 2 } }) == "Swing 50%, key +2");
+    CHECK (s.swing == 0.5f);
+    CHECK (s.transpose == 2);
+    CHECK (planToolCall ("set_song_feel", json::object(), s, "").kind == ToolOutcome::Kind::error);
+
+    run ("set_pattern", { { "track_id", kick.id }, { "steps", { 1, 5, 7 } }, { "mode", "replace" }, { "accents", { 1 } }, { "soft", { 7 } } });
+    CHECK (s.findTrack (kick.id)->parts[0].levels[0] == accentLevel);
+    CHECK (s.findTrack (kick.id)->parts[0].levels[6] == softLevel);
+    CHECK (planToolCall ("set_pattern", { { "track_id", kick.id }, { "steps", { 1 } }, { "mode", "replace" }, { "accents", { 2 } } }, s, "").kind == ToolOutcome::Kind::error);
+
+    run ("set_section_words", { { "section", "a" }, { "words", "Am  F\nline two" } });
+    CHECK (s.sections[0].words == "Am  F\nline two");
+    const auto text = claude::describeSong (s, {});
+    CHECK (text.find ("Swing: 0.50") != std::string::npos);
+    CHECK (text.find ("recorded at 120 BPM") != std::string::npos);
+    CHECK (text.find ("1v127 7v55") != std::string::npos);
+    CHECK (text.find ("line two") != std::string::npos);
 }

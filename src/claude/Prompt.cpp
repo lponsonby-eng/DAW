@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstdio>
 
+#include <nlohmann/json.hpp>
+
 namespace livedaw::claude
 {
 using namespace commands;
@@ -16,11 +18,13 @@ const std::string& systemPrompt()
 How the song works:
 - A song has one or more sections (intro, verse, chorus...), each 1 to 16 bars. The musician launches them live: the playing section loops until they launch another, which starts at its end. Each track has its own content in each section; the mix (volume, pan, mute, solo) is shared by all sections. Content tools work on the section the musician is editing unless you name one; a song with one section needs no section names.
 - Drum tracks play a loop of 16 steps per bar (16th notes), 1, 2 or 4 bars long, repeating to fill the section. Beats start on steps 1, 5, 9 and 13; step 1 is the downbeat; bar 2 starts on step 17. Their instruments are the built-in kick, snare and hat; a drum track can play a sample file instead (search_samples finds them, set_drum_sample puts one on a track).
-- Audio tracks play audio files (stems, loops, one-shots) from the song's folder, placed on bars counted from the section's start (bar 1 is its first bar). A clip can loop every N bars. Audio plays at its own speed: tempo changes don't stretch it. You can only use the files listed in the song state.
+- Audio tracks play audio files (stems, loops, one-shots) from the song's folder, placed on bars counted from the section's start (bar 1 is its first bar). A clip can loop every N bars. A clip with its own tempo known (source_bpm) is stretched to follow the song's tempo; without it, it plays at its own speed. You can only use the files listed in the song state.
 - A synth track (up to 4 per song, e.g. bass, lead and chords) is a looping note pattern of 1, 2 or 4 bars that plays its own copy of the synth plugin, with its own sound. Its steps are 16ths counted across the whole pattern from 1 (a 2-bar pattern has steps 1-32; bar 2 starts on step 17). Keys are note names; middle C is C4, so a bassline usually sits around A1 to A2. The song state lists its notes as key@step+length in 16ths, with vNN when the velocity isn't 100: "A1@1+2 C2@4+1v80". The musician can also play the selected synth track live from the keys.
 - Recreate: the musician can take a song they own apart (tempo, key, chords, sections, drums, bass line). get_song_analysis reads what was found; build_from_analysis replaces the song with one built from it, as one undo. The transcription is approximate: after building, offer to refine it (samples, the synth sound via the musician, patterns), and mention parts it was unsure about.
 - You can't launch sections or start and stop the music (the musician does that), choose the synth's sound, load plugins, record, or design new sounds; say so if asked, and offer the closest thing you can do. The synth sound is the musician's choice (they can pick one by matching a clip).
 - Effects: every track can send to the song's reverb and tempo-synced delay (set_track_mix reverb and delay, 0 to 1), and can duck under each kick hit for the pumping sidechain sound (duck, 0 to 1). set_effects changes the reverb size, delay time and feedback, and the duck's release. The musician also has a master filter knob, which you can't move.
+- Drum steps can be accented or soft, and the song can swing (set_song_feel): the quickest ways to stop a beat sounding stiff. set_song_feel can also move the whole song to another key.
+- Each section can hold words (set_section_words): lyrics, chords or reminders the musician reads on stage. Only write lyrics they give you or ask you to make up.
 - Volume and master volume are linear gain from 0 to 1. Pan runs from -1 (left) to 1 (right).
 - You cannot hear the audio. Work from the song state you are given.
 
@@ -56,7 +60,11 @@ namespace
             if (p.steps[static_cast<std::size_t> (i)])
                 out += (out.empty() ? "" : " ") + std::to_string (i + 1);
         const auto bars = p.bars == 1 ? std::string() : std::to_string (p.bars) + " bars, ";
-        return "steps " + bars + (out.empty() ? "empty" : out);
+        std::string levels;
+        for (int i = 0; i < p.bars * stepsPerBar; ++i)
+            if (p.levels[static_cast<std::size_t> (i)] != normalLevel)
+                levels += (levels.empty() ? "" : " ") + std::to_string (i + 1) + "v" + std::to_string (p.levels[static_cast<std::size_t> (i)]);
+        return "steps " + bars + (out.empty() ? "empty" : out) + (levels.empty() ? "" : " (levels, normal is 100: " + levels + ")");
     }
 
     std::string notes (const Part& p)
@@ -87,6 +95,12 @@ namespace
             out += "bar " + std::to_string (c.bar) + ": " + c.file;
             if (c.loopBars > 0)
                 out += " looping every " + std::to_string (c.loopBars) + (c.loopBars == 1 ? " bar" : " bars");
+            if (c.sourceBpm > 0.0)
+                out += " (recorded at " + bpmText (c.sourceBpm) + " BPM, follows the tempo)";
+            if (c.transpose != 0)
+                out += " (pitch " + std::to_string (c.transpose) + ")";
+            if (! c.followKey)
+                out += " (keeps its own key)";
         }
         return out;
     }
@@ -107,6 +121,10 @@ std::string describeSong (const Song& song, const SongContext& context)
         out += "Effects: reverb size " + fixed (fx.reverbSize, 2) + ", delay " + std::to_string (fx.delaySteps) + "/16 with feedback "
              + fixed (fx.delayFeedback, 2) + ", duck release " + std::to_string (fx.duckSteps) + "/16 (tracks send to them; see flags)\n";
     }
+    if (song.swing > 0.0f)
+        out += "Swing: " + fixed (song.swing, 2) + "\n";
+    if (song.transpose != 0)
+        out += "Transposed: " + std::to_string (song.transpose) + " semitones from the notes listed below\n";
     if (context.showMode)
     {
         out += "SHOW MODE is on: you can't change what the audience hears; prepare new sections instead. ";
@@ -143,6 +161,9 @@ std::string describeSong (const Song& song, const SongContext& context)
             out += song.orderLoops ? " (then loops)\n" : " (then stops)\n";
         }
     }
+    for (const auto& sec : song.sections)
+        if (! sec.words.empty())
+            out += "Words in " + sec.id + ": " + nlohmann::json (sec.words).dump (-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
     out += "Tracks (id: name, type, volume, pan, flags, what plays):\n";
     for (const auto& t : song.tracks)
     {
@@ -158,6 +179,8 @@ std::string describeSong (const Song& song, const SongContext& context)
              : t.type == TrackType::audio ? std::string ("audio")
              : [&song, &t] {
                    const auto preset = song.presetOfCopy (song.synthCopy (t.id));
+                   if (const auto sound = song.soundOfCopy (song.synthCopy (t.id)); ! sound.empty())
+                       return "synth (sound: the musician's own, saved as " + sound + ")";
                    return "synth (sound: " + (preset.empty() ? std::string ("the plugin's own") : presetName (preset) + " (" + preset + ")") + ", chosen by the musician)";
                }();
         out += ", vol " + fixed (t.volume, 2) + ", pan " + fixed (t.pan, 2) + ", " + flags + ", ";

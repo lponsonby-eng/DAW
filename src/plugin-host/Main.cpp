@@ -110,6 +110,13 @@ namespace
             const auto bytes = presets::readFile (presets::pathFromUtf8 (path), error);
             if (! bytes)
                 return false;
+            if (presets::isSoundFile (*bytes))
+            {
+                const auto sound = presets::unwrapSound (*bytes, soundId(), error);
+                if (sound)
+                    plugin->setStateInformation (sound->data(), static_cast<int> (sound->size()));
+                return sound.has_value();
+            }
             const auto chunk = presets::surgeFxpChunk (*bytes, error);
             if (! chunk)
                 return false;
@@ -127,6 +134,23 @@ namespace
             plugin->setStateInformation (state.getData(), static_cast<int> (state.getSize()));
             return true;
         }
+
+        bool saveSound (std::vector<std::uint8_t>& bytes, std::string& error) override
+        {
+            juce::MemoryBlock state;
+            plugin->getStateInformation (state);
+            const auto* from = static_cast<const std::uint8_t*> (state.getData());
+            bytes.assign (from, from + state.getSize());
+            if (bytes.empty())
+                error = "The plugin didn't give its sound to save.";
+            return ! bytes.empty();
+        }
+        std::string soundId() const override
+        {
+            const auto d = plugin->getPluginDescription();
+            return (d.pluginFormatName + " " + d.name).toStdString();
+        }
+        juce::AudioProcessorEditor* createEditor() { return plugin->createEditorIfNeeded(); }
 
     private:
         std::unique_ptr<juce::AudioPluginInstance> plugin;
@@ -167,6 +191,163 @@ namespace
             error = "no plugin found in " + path;
         return {};
     }
+
+    /** The test synth's window: enough to try editing a sound without a plugin. */
+    class TestSynthEditor final : public juce::Component
+    {
+    public:
+        explicit TestSynthEditor (TestSynth& s)
+        {
+            setSize (320, 120);
+            addAndMakeVisible (square);
+            square.setToggleState (s.isSquare(), juce::dontSendNotification);
+            square.setBounds (20, 40, 280, 40);
+            square.onClick = [this, &s] { s.setSquare (square.getToggleState()); };
+        }
+        void paint (juce::Graphics& g) override { g.fillAll (juce::Colour (0xff1f1927)); }
+
+    private:
+        juce::ToggleButton square { "Square wave (off: sine)" };
+    };
+
+    /** A CLAP plugin's window, embedded in ours: the plugin draws in a native window it puts inside. */
+    class ClapEditor final : public juce::Component
+    {
+    public:
+#if JUCE_WINDOWS
+        static constexpr const char* api = CLAP_WINDOW_API_WIN32;
+#elif JUCE_MAC
+        static constexpr const char* api = CLAP_WINDOW_API_COCOA;
+#else
+        static constexpr const char* api = CLAP_WINDOW_API_X11;
+#endif
+        explicit ClapEditor (ClapRenderer& r) : renderer (r), gui (r.gui()), plugin (r.plugin())
+        {
+            created = gui != nullptr && gui->is_api_supported (plugin, api, false) && gui->create (plugin, api, false);
+            if (! created)
+                return;
+            std::uint32_t w = 0, h = 0;
+            if (gui->get_size (plugin, &w, &h) && w > 0 && h > 0)
+                setPhysicalSize (w, h);
+            else
+                setSize (900, 560);
+            renderer.onGuiResize = [safe = juce::Component::SafePointer<ClapEditor> (this)] (std::uint32_t width, std::uint32_t height) {
+                juce::MessageManager::callAsync ([safe, width, height] {
+                    if (safe != nullptr)
+                        safe->setPhysicalSize (width, height);
+                });
+                return true;
+            };
+        }
+        ~ClapEditor() override
+        {
+            renderer.onGuiResize = nullptr;
+            if (created)
+                gui->destroy (plugin);
+        }
+        bool isCreated() const noexcept { return created; }
+        /** Once our window is on screen: the plugin's goes inside it. */
+        bool attach()
+        {
+            auto* peer = getPeer();
+            if (peer == nullptr)
+                return false;
+            clap_window_t window {};
+            window.api = api;
+#if JUCE_WINDOWS
+            window.win32 = peer->getNativeHandle();
+#elif JUCE_MAC
+            window.cocoa = peer->getNativeHandle();
+#else
+            window.x11 = static_cast<clap_xwnd> (reinterpret_cast<std::uintptr_t> (peer->getNativeHandle()));
+#endif
+            return gui->set_parent (plugin, &window) && gui->show (plugin);
+        }
+
+    private:
+        void setPhysicalSize (std::uint32_t w, std::uint32_t h)
+        {
+#if JUCE_MAC
+            const double scale = 1.0;
+#else
+            const auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+            const double scale = getPeer() != nullptr ? getPeer()->getPlatformScaleFactor() : display != nullptr ? display->scale : 1.0;
+#endif
+            setSize (juce::roundToInt (w / scale), juce::roundToInt (h / scale));
+        }
+
+        ClapRenderer& renderer;
+        const clap_plugin_gui_t* gui;
+        const clap_plugin_t* plugin;
+        bool created = false;
+    };
+
+    /** The plugin's window, in this process: if its editor crashes, only this plugin goes quiet. */
+    class EditorWindow final : public HostConnection::Editor
+    {
+    public:
+        explicit EditorWindow (Renderer& r) : renderer (r) {}
+
+        bool open (const std::string& title, std::string& error) override
+        {
+            if (window != nullptr)
+            {
+                window->toFront (true);
+                return true;
+            }
+            std::unique_ptr<juce::Component> content;
+            ClapEditor* clapEditor = nullptr;
+            if (auto* test = dynamic_cast<TestSynth*> (&renderer))
+                content = std::make_unique<TestSynthEditor> (*test);
+            else if (auto* clap = dynamic_cast<ClapRenderer*> (&renderer))
+            {
+                auto e = std::make_unique<ClapEditor> (*clap);
+                clapEditor = e.get();
+                if (e->isCreated())
+                    content = std::move (e);
+            }
+            else if (auto* juceRenderer = dynamic_cast<PluginRenderer*> (&renderer))
+                content.reset (juceRenderer->createEditor());
+            if (content == nullptr)
+            {
+                error = "This plugin has no window of its own.";
+                return false;
+            }
+            auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (content.get());
+            window = std::make_unique<Window> (juce::String::fromUTF8 (title.c_str()));
+            window->setUsingNativeTitleBar (true);
+            window->setContentOwned (content.release(), true);
+            window->setResizable (editor != nullptr && editor->isResizable(), false);
+            window->centreWithSize (window->getWidth(), window->getHeight());
+            window->setVisible (true);
+            if (clapEditor != nullptr && ! clapEditor->attach())
+            {
+                window.reset();
+                error = "The plugin's window didn't open.";
+                return false;
+            }
+            window->toFront (true);
+            return true;
+        }
+        void close() override { window.reset(); }
+        bool isOpen() const override { return window != nullptr && window->isVisible(); }
+        /** Regularly: destroys a window the musician closed. */
+        void tidy()
+        {
+            if (window != nullptr && ! window->isVisible())
+                window.reset();
+        }
+
+    private:
+        struct Window final : juce::DocumentWindow
+        {
+            explicit Window (const juce::String& title)
+                : DocumentWindow (title, juce::Colour (0xff1f1927), DocumentWindow::closeButton | DocumentWindow::minimiseButton) {}
+            void closeButtonPressed() override { setVisible (false); }
+        };
+        Renderer& renderer;
+        std::unique_ptr<Window> window;
+    };
 
     class ProcessingThread final : public juce::Thread
     {
@@ -260,17 +441,24 @@ namespace
         connection->servicePreset (*renderer, true);  // a restarted host comes back with the same sound
         connection->markReady (*renderer);
 
+        EditorWindow editor (*renderer);
+        if (auto* clap = dynamic_cast<ClapRenderer*> (renderer.get()))
+            clap->onGuiClosed = [&editor] { juce::MessageManager::callAsync ([&editor] { editor.close(); }); };
+
         struct PresetTimer final : juce::Timer
         {
-            PresetTimer (HostConnection& c, Renderer& r) : connection (c), renderer (r) {}
+            PresetTimer (HostConnection& c, Renderer& r, EditorWindow& e) : connection (c), renderer (r), editor (e) {}
             void timerCallback() override
             {
                 renderer.idle();
                 connection.servicePreset (renderer);
+                editor.tidy();
+                connection.serviceEditor (renderer, &editor);
             }
             HostConnection& connection;
             Renderer& renderer;
-        } presetTimer (*connection, *renderer);
+            EditorWindow& editor;
+        } presetTimer (*connection, *renderer, editor);
         presetTimer.startTimer (20);
 
         ProcessingThread thread (*connection, *renderer,
@@ -282,6 +470,7 @@ namespace
 
         juce::MessageManager::getInstance()->runDispatchLoop();
         presetTimer.stopTimer();
+        editor.close();
         thread.stopThread (2000);
         return 0;
     }

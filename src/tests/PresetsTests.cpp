@@ -1,6 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "plugins/HostConnection.h"
+#include "plugins/PluginSlot.h"
 #include "plugins/Presets.h"
 #include "plugins/TestSynth.h"
 
@@ -115,4 +117,78 @@ TEST_CASE ("paths are read as UTF-8", "[presets]")
 {
     const auto path = pathFromUtf8 ("Pads/Über Pad.fxp");
     CHECK (path.filename().u8string() == u8"Über Pad.fxp");
+}
+
+TEST_CASE ("a saved sound goes back into the plugin it was made with, and no other", "[presets]")
+{
+    TestSynth synth;
+    synth.setSquare (true);
+    std::string error;
+    std::vector<std::uint8_t> bytes;
+    REQUIRE (synth.saveSound (bytes, error));
+    const auto path = std::filesystem::temp_directory_path() / "livedaw-sound-test" / "a.livedaw-sound";
+    REQUIRE (presets::writeFile (path, presets::wrapSound (synth.soundId(), bytes), error));  // makes the folder
+    synth.setSquare (false);
+    CHECK (synth.loadPreset (path.string(), error));
+    CHECK (synth.isSquare());
+    CHECK_FALSE (presets::unwrapSound (presets::wrapSound ("VST3 Surge XT", bytes), "Test synth", error));
+    CHECK (error == "This sound was made with VST3 Surge XT, but Test synth is loaded.");
+    CHECK_FALSE (presets::unwrapSound ({ 1, 2, 3 }, "Test synth", error));
+    std::filesystem::remove_all (path.parent_path());
+}
+
+TEST_CASE ("the plugin's window opens and closes on request, and its sound is saved only if it changed", "[presets]")
+{
+    struct FakeEditor final : HostConnection::Editor
+    {
+        bool open (const std::string& t, std::string&) override { title = t; shown = true; return true; }
+        void close() override { shown = false; }
+        bool isOpen() const override { return shown; }
+        bool shown = false;
+        std::string title;
+    } editor;
+    TestSynth synth;
+    PluginSlot slot;
+    HostConnection host (slot.name());
+    slot.requestEditor (true, "Bass");
+    CHECK_FALSE (slot.editorStatus().settled);
+    host.serviceEditor (synth, &editor);
+    CHECK (slot.editorStatus().settled);
+    CHECK (slot.editorStatus().open);
+    CHECK (editor.title == "Bass");
+
+    const auto path = std::filesystem::temp_directory_path() / "livedaw-sound-test2" / "b.livedaw-sound";
+    auto request = slot.requestSave (path.string());
+    host.serviceEditor (synth, &editor);
+    CHECK (slot.saveStatus().done == request);
+    CHECK (slot.saveStatus().result == ipc::SaveResult::unchanged);
+    CHECK_FALSE (std::filesystem::exists (path));
+
+    synth.setSquare (true);
+    editor.shown = false;  // the musician closes it
+    request = slot.requestSave (path.string());
+    host.serviceEditor (synth, &editor);
+    CHECK_FALSE (slot.editorStatus().open);
+    CHECK (slot.saveStatus().result == ipc::SaveResult::saved);
+
+    // The app now names the file as the sound: the plugin already has it, so it isn't loaded again.
+    synth.setSquare (false);
+    slot.requestPreset (path.string());
+    CHECK (host.servicePreset (synth));
+    CHECK_FALSE (synth.isSquare());
+    slot.requestPreset ("");
+    host.servicePreset (synth);
+    slot.requestPreset (path.string());
+    host.servicePreset (synth);
+    CHECK (synth.isSquare());
+
+    // A host that restarts doesn't reopen the window, and says a waiting save failed.
+    slot.requestEditor (true, "Bass");
+    request = slot.requestSave (path.string());
+    HostConnection again (slot.name());
+    CHECK (slot.editorStatus().settled);
+    CHECK_FALSE (slot.editorStatus().open);
+    CHECK (slot.saveStatus().done == request);
+    CHECK (slot.saveStatus().result == ipc::SaveResult::failed);
+    std::filesystem::remove_all (path.parent_path());
 }

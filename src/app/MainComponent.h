@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "app/WordsView.h"
 #include "app/AudioHost.h"
 #include "common/DeviceWatch.h"
 #include "app/KeepAwake.h"
@@ -65,7 +66,7 @@ private:
     void startLearning (controllers::Action, int track, const juce::String& what);
     void loadControllerMappings();
 
-    // The three screens (docs/phase21-screens.md): Make builds songs, Play performs them, Setup
+    // The three screens (docs/phase21-redesign.md): Make builds songs, Play performs them, Setup
     // holds everything technical. A component is visible only on its screens.
     enum class Page { make, play, setup };
     Page page = Page::make;
@@ -86,6 +87,11 @@ private:
     juce::TextButton songMenuButton { "Song" }, addSoundButton { "+ Add a sound" }, sectionMenuButton { "Section..." }, claudeButton { "Claude" };
     juce::TextButton healthButton { "Audio" };  // one light: green when ready to play, else what's wrong
     juce::Label positionLabel, stageLabel;
+    WordsView wordsView;  // the playing section's lyrics or notes, if the song has any
+    bool wordsShown = false;
+    void editWords (const std::string& sectionId);
+    juce::TextButton feelButton { "Swing and key" };
+    void showFeelMenu();
     std::vector<std::unique_ptr<juce::TextButton>> stageMutes;  // the Play screen's track buttons
     bool bannerShown = false;
 
@@ -105,6 +111,23 @@ private:
     juce::File patchesFolder() const;
     void syncSynthPreset();
     juce::String presetStatusText (int copy);
+    // The synth's own window (phase 21): opened by the host process; closing it saves the sound with the song.
+    struct SynthEditing
+    {
+        bool open = false;
+        std::string trackId;            // "" for the keys' synth in a song with no synth track
+        std::uint64_t saveRequest = 0;  // waiting for the host to save it
+        std::string file;               // where, relative to the song
+        double saveBy = 0.0;
+    };
+    std::array<SynthEditing, commands::maxSynthTracks> editing;
+    std::function<void()> afterSoundsKept;
+    void editSynthSound (const std::string& trackId);
+    void keepSound (int copy);
+    void tickSynthEditors();
+    void closeSynthEditors();
+    /** Saves what open synth windows have changed, then runs next. */
+    void whenSoundsKept (std::function<void()> next);
 
     /** Sends a song edit through the command store: now, or queued for the next bar. */
     void edit (const commands::Command&, const juce::String& label, const std::optional<std::string>& coalesceKey = {});
@@ -371,6 +394,7 @@ private:
         bool claude = false;   // Claude's tool call (ticket), or the Online tab's
         bool use = false;      // a download, or a search
         int ticket = 0;
+        int soundId = 0;       // use: which
         nlohmann::json input;  // use: the tool's input (track_id, bar...)
     };
     std::map<int, OnlineJob> onlineJobs;  // by sidecar request id

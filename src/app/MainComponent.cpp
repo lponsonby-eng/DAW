@@ -214,6 +214,11 @@ MainComponent::MainComponent()
     addAndMakeVisible (addSynthButton);
     addSynthButton.setTooltip ("A track of notes that play the synth plugin in time with the drums (one per song)");
     addSynthButton.onClick = [this] { addSynthTrack(); };
+    addAndMakeVisible (feelButton);
+    feelButton.setTooltip ("Swing, and moving the whole song to another key");
+    feelButton.setWantsKeyboardFocus (false);
+    feelButton.onClick = [this] { showFeelMenu(); };
+    addChildComponent (wordsView);
     addAndMakeVisible (effectsButton);
     effectsButton.setTooltip ("The song's reverb, delay and duck settings (each track's sends: right-click its name)");
     effectsButton.setWantsKeyboardFocus (false);
@@ -874,11 +879,15 @@ void MainComponent::syncSynthPreset()
         if (slots[i] == nullptr || supervisors[i] == nullptr)
             continue;
         const auto id = present.presetOfCopy (k);
-        if (presetSent[i] && *presetSent[i] == id)
-            continue;
-        presetSent[i] = id;
+        const auto sound = present.soundOfCopy (k);
         std::string path;
-        if (! id.empty())
+        if (! sound.empty())
+            path = songFolder().getChildFile (juce::String::fromUTF8 (sound.c_str())).getFullPathName().toStdString();
+        if (const auto wanted = sound.empty() ? id : path; presetSent[i] && *presetSent[i] == wanted)
+            continue;
+        else
+            presetSent[i] = wanted;
+        if (sound.empty() && ! id.empty())
         {
             const auto file = soundmatch::presetFile (presets::pathFromUtf8 (patchesFolder().getFullPathName().toStdString()), id).u8string();
             path.assign (file.begin(), file.end());
@@ -887,11 +896,130 @@ void MainComponent::syncSynthPreset()
     }
 }
 
+void MainComponent::editSynthSound (const std::string& trackId)
+{
+    if (lockedOnStage ("the synth's window"))
+        return;
+    if (songFile == juce::File())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Save the song first",
+                                                "The sound you make is kept next to the song file, so the song needs a folder. Save it, then edit the sound.");
+        return;
+    }
+    const auto song = store.projected();
+    const int copy = trackId.empty() ? 0 : song.synthCopy (trackId);
+    if (copy < 0)
+        return;
+    auto& s = slots[static_cast<std::size_t> (copy)];
+    if (s == nullptr || ! s->isReady())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "The synth isn't running",
+                                                "Load a plugin on the Setup screen first, or wait a moment if it's starting.");
+        return;
+    }
+    const auto* track = song.findTrack (trackId);
+    letProcessComeToFront (s->shared().hostProcessId.load());
+    s->requestEditor (true, (track != nullptr ? track->name : std::string ("Synth")) + ": edit the sound, then close this window to keep it");
+    editing[static_cast<std::size_t> (copy)] = { true, trackId, 0, {}, {} };
+    if (track != nullptr)
+        selectKeysTrack (trackId);  // the keys play what's being edited
+}
+
+void MainComponent::keepSound (int copy)
+{
+    auto& e = editing[static_cast<std::size_t> (copy)];
+    const auto song = store.projected();
+    const auto* track = song.findTrack (e.trackId);
+    if (songFile == juce::File() || (! e.trackId.empty() && track == nullptr))
+        return;
+    // A new file each time, so undo can go back to the last one.
+    const auto name = juce::File::createLegalFileName (track != nullptr ? juce::String::fromUTF8 (track->name.c_str()) : juce::String ("Synth"));
+    auto file = songFolder().getChildFile ("sounds").getChildFile ((name.isEmpty() ? juce::String ("Sound") : name) + ".livedaw-sound");
+    file = file.getNonexistentSibling (false);
+    e.file = file.getRelativePathFrom (songFolder()).replaceCharacter ('\\', '/').toStdString();
+    e.saveRequest = slots[static_cast<std::size_t> (copy)]->requestSave (file.getFullPathName().toStdString());
+    e.saveBy = juce::Time::getMillisecondCounterHiRes() + 5000.0;
+}
+
+void MainComponent::tickSynthEditors()
+{
+    for (int k = 0; k < commands::maxSynthTracks; ++k)
+    {
+        auto& e = editing[static_cast<std::size_t> (k)];
+        auto& s = slots[static_cast<std::size_t> (k)];
+        if (s == nullptr)
+            continue;
+        if (e.open)
+            if (const auto status = s->editorStatus(); status.settled && ! status.open)
+            {
+                e.open = false;
+                if (! status.error.empty())
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "No window", juce::String::fromUTF8 (status.error.c_str()));
+                else if (e.saveRequest == 0)
+                    keepSound (k);
+            }
+        if (e.saveRequest == 0)
+            continue;
+        const auto save = s->saveStatus();
+        if (save.done < e.saveRequest && juce::Time::getMillisecondCounterHiRes() < e.saveBy)
+            continue;
+        const bool done = save.done >= e.saveRequest;
+        e.saveRequest = 0;
+        if (done && save.result == ipc::SaveResult::saved)
+        {
+            const auto song = store.projected();
+            const auto* track = song.findTrack (e.trackId);
+            if (e.trackId.empty() || track != nullptr)
+            {
+                // At once, even while edits wait for the bar: it's what the synth already sounds like.
+                store.commit ({ commands::SetSynthSound { e.file, e.trackId } }, (track != nullptr ? track->name : std::string ("Synth")) + ": edited sound");
+                syncSong();
+                refreshSongControls();
+            }
+        }
+        else if (! done || save.result == ipc::SaveResult::failed)
+            note ("The synth's sound wasn't kept: " + (done ? juce::String::fromUTF8 (save.error.c_str()) : juce::String ("the plugin didn't answer")));
+    }
+    if (afterSoundsKept && std::none_of (editing.begin(), editing.end(), [] (const SynthEditing& e) { return e.saveRequest != 0; }))
+    {
+        const auto then = std::move (afterSoundsKept);
+        afterSoundsKept = nullptr;
+        then();
+    }
+}
+
+void MainComponent::whenSoundsKept (std::function<void()> then)
+{
+    bool waiting = false;
+    for (int k = 0; k < commands::maxSynthTracks; ++k)
+        if (auto& e = editing[static_cast<std::size_t> (k)]; e.open && slots[static_cast<std::size_t> (k)] != nullptr)
+        {
+            if (e.saveRequest == 0)
+                keepSound (k);
+            waiting = waiting || e.saveRequest != 0;
+        }
+    if (waiting)
+        afterSoundsKept = std::move (then);
+    else
+        then();
+}
+
+void MainComponent::closeSynthEditors()
+{
+    for (int k = 0; k < commands::maxSynthTracks; ++k)
+        if (auto& e = editing[static_cast<std::size_t> (k)]; e.open && slots[static_cast<std::size_t> (k)] != nullptr)
+        {
+            e.open = false;
+            slots[static_cast<std::size_t> (k)]->requestEditor (false);
+        }
+}
+
 juce::String MainComponent::presetStatusText (int copy)
 {
     const auto i = static_cast<std::size_t> (copy);
     const auto id = store.present().presetOfCopy (copy);
-    const juce::String name = id.empty() ? juce::String ("none (the plugin's own sound)") : juce::String::fromUTF8 (commands::presetName (id).c_str());
+    const auto sound = store.present().soundOfCopy (copy);
+    const juce::String name = ! sound.empty() ? "yours, saved with the song" : id.empty() ? juce::String ("none (the plugin's own sound)") : juce::String::fromUTF8 (commands::presetName (id).c_str());
     if (slots[i] == nullptr || presetRequest[i] == 0)
         return name;
     const auto status = slots[i]->presetStatus();
@@ -1012,7 +1140,7 @@ void MainComponent::refreshSongControls()
     for (std::size_t i = 0; i < trackRows.size(); ++i)
     {
         trackRows[i]->setViewBar (viewBar);
-        trackRows[i]->show (projected.tracks[i], editSection, shown);
+        trackRows[i]->show (projected.tracks[i], editSection, shown, projected.bpm);
     }
     engine.setKeysCopy (keysCopy (projected));  // also picks the first synth track if the selection went
     for (std::size_t i = 0; i < trackRows.size(); ++i)
@@ -1070,6 +1198,7 @@ void MainComponent::rebuildTrackRows (const commands::Song& song)
             [this] (const std::string& trackId) { openNotes (trackId); });
         row->onChooseSample = [this] (const std::string& trackId) { chooseSampleFile (trackId); };
         row->onBrowseSamples = [this] (const std::string& trackId) { openSampleBrowser (trackId); };
+        row->onEditSound = [this] (const std::string& trackId) { editSynthSound (trackId); };
         row->onSelectSynth = [this] (const std::string& trackId) { selectKeysTrack (trackId); };
         trackList.addAndMakeVisible (*row);
         trackRows.push_back (std::move (row));
@@ -1155,6 +1284,8 @@ void MainComponent::setPage (Page next)
     }
     if (page == Page::play && take != nullptr)
         endTake (false);
+    if (page == Page::play)
+        whenSoundsKept ([this] { closeSynthEditors(); });  // nothing floats over the stage screen
     if (page == Page::setup)
         setupView.refresh();
     updatePageVisibility();
@@ -1176,7 +1307,7 @@ void MainComponent::updatePageVisibility()
             c->setVisible (visible);
     };
     show (make, { &songMenuButton, &addSoundButton, &sectionMenuButton, &recordButton, &tempoSlider, &tempoLabel, &metronomeButton, &undoButton,
-                  &redoButton, &waitForBarToggle, &sectionStrip, &trackViewport, &effectsButton, &barViewLabel });
+                  &redoButton, &waitForBarToggle, &sectionStrip, &trackViewport, &effectsButton, &feelButton, &barViewLabel });
     show (play, { &stagePads, &stageLabel, &filterKnob, &filterLabel, &repeatButton, &throwButton, &nextSongButton, &setlistButton, &recordShowButton,
                   &switchAtBox, &followToggle });
     show (make || play, { &claudeButton, &gridButton, &orderButton });
@@ -1187,6 +1318,7 @@ void MainComponent::updatePageVisibility()
                    &saveAsButton, &addAudioButton, &addSynthButton });
     for (auto& b : barViewButtons)
         b.setVisible (make);
+    wordsView.setVisible (play && wordsShown);
     for (auto& b : stageMutes)
         b->setVisible (play);
     cancelQueuedButton.setVisible (make && store.hasPending());
@@ -1251,6 +1383,15 @@ void MainComponent::refreshHeader()
 
     if (page == Page::play)
     {
+        const bool any = std::any_of (song.sections.begin(), song.sections.end(), [] (const commands::Section& s) { return ! s.words.empty(); });
+        if (any != wordsShown)
+        {
+            wordsShown = any;
+            wordsView.setVisible (any);
+            resized();
+        }
+        if (any && playing >= 0)
+            wordsView.show (juce::String::fromUTF8 (song.sections[static_cast<std::size_t> (playing)].words.c_str()));
         juce::String stage = nameOf (playing);
         if (! engine.isPlaying())
             stage << "   ready";
@@ -1556,6 +1697,14 @@ void MainComponent::changeSetlist (setlist::Setlist changed)
 
 void MainComponent::whenSongSaved (std::function<void()> next)
 {
+    if (std::any_of (editing.begin(), editing.end(), [] (const SynthEditing& e) { return e.open; }))
+    {
+        whenSoundsKept ([this, next = std::move (next)] {
+            closeSynthEditors();
+            whenSongSaved (next);
+        });
+        return;
+    }
     if (store.version() == savedVersion)
     {
         next();
@@ -1938,7 +2087,7 @@ void MainComponent::saveSong (bool chooseFile)
 {
     if (! chooseFile && songFile != juce::File())
     {
-        writeSong (songFile);
+        whenSoundsKept ([this] { writeSong (songFile); });  // what an open synth window has changed goes in too
         return;
     }
     const auto suggested = songFolder().getChildFile (juce::File::createLegalFileName (juce::String (store.present().title)) + ".json");
@@ -1947,7 +2096,7 @@ void MainComponent::saveSong (bool chooseFile)
                               | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc) {
                               if (auto file = fc.getResult(); file != juce::File())
-                                  writeSong (file.withFileExtension ("json"));
+                                  whenSoundsKept ([this, file] { writeSong (file.withFileExtension ("json")); });
                           });
 }
 
@@ -2022,7 +2171,7 @@ TrackRow::ClipState MainComponent::clipStateFor (const commands::Clip& clip) con
         case ClipLoader::State::loading: return { TrackRow::ClipState::Kind::loading, {} };
         case ClipLoader::State::failed:  return { TrackRow::ClipState::Kind::failed, juce::String (status->error) };
         case ClipLoader::State::ready:
-            return { TrackRow::ClipState::Kind::ready, juce::String (static_cast<double> (status->bytes) / 1.0e6, 1) + " MB in memory" };
+            return { TrackRow::ClipState::Kind::ready, juce::String (static_cast<double> (status->bytes) / 1.0e6, 1) + " MB in memory", status->seconds * render.speed };
     }
     return {};
 }
@@ -2161,27 +2310,30 @@ void MainComponent::addClip (const std::string& trackId, int bar)
 
 void MainComponent::copyClipsTo (const juce::File& newFolder)
 {
-    // Save As to another folder: take the song's audio along, so it still plays from there.
+    // Save As to another folder: take the song's audio and sounds along, so it still plays from there.
     const auto oldFolder = songFile.getParentDirectory();
-    for (const auto& t : store.present().tracks)
-        for (const auto& file : [&t] {
-                 std::vector<std::string> all;
-                 for (const auto& p : t.parts)
-                     for (const auto& c : p.clips)
-                         all.push_back (c.file);
-                 if (! t.sample.empty())
-                     all.push_back (t.sample);  // drum samples go along too
-                 return all;
-             }())
+    const auto& song = store.present();
+    std::vector<std::string> files { song.synthSound };
+    for (const auto& t : song.tracks)
+    {
+        files.push_back (t.sample);
+        files.push_back (t.sound);
+        for (const auto& p : t.parts)
+            for (const auto& c : p.clips)
+                files.push_back (c.file);
+    }
+    for (const auto& file : files)
+    {
+        if (file.empty())
+            continue;
+        const auto from = oldFolder.getChildFile (juce::String::fromUTF8 (file.c_str()));
+        const auto to = newFolder.getChildFile (juce::String::fromUTF8 (file.c_str()));
+        if (from.existsAsFile() && ! to.exists())
         {
-            const auto from = oldFolder.getChildFile (juce::String (file));
-            const auto to = newFolder.getChildFile (juce::String (file));
-            if (from.existsAsFile() && ! to.exists())
-            {
-                to.getParentDirectory().createDirectory();
-                from.copyFileTo (to);
-            }
+            to.getParentDirectory().createDirectory();
+            from.copyFileTo (to);
         }
+    }
 }
 
 void MainComponent::togglePlay()
@@ -2558,6 +2710,41 @@ void MainComponent::renameSection (const std::string& id)
     }), true);
 }
 
+void MainComponent::editWords (const std::string& id)
+{
+    const auto song = store.projected();
+    const int index = song.sectionIndex (id);
+    if (index < 0)
+        return;
+    const auto& sec = song.sections[static_cast<std::size_t> (index)];
+    const juce::String name (sec.name);
+    juce::DialogWindow::LaunchOptions options;
+    options.dialogTitle = "Words for " + name;
+    options.dialogBackgroundColour = style::background;
+    options.componentToCentreAround = this;
+    options.content.setOwned (new WordsEditor (juce::String::fromUTF8 (sec.words.c_str()), static_cast<int> (commands::maxWordsLength),
+                                               [this, id, name] (const juce::String& text) { edit (commands::SetWords { id, text.toStdString() }, "Words for " + name); }));
+    options.launchAsync();
+}
+
+void MainComponent::showFeelMenu()
+{
+    const auto song = store.projected();
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Swing: the offbeats play a little late");
+    for (int percent : { 0, 20, 35, 50, 75, 100 })
+        menu.addItem (percent == 0 ? juce::String ("Straight") : juce::String (percent) + "%" + (percent == 100 ? " (triplets)" : ""), true,
+                      std::abs (song.swing * 100.0f - static_cast<float> (percent)) < 0.5f,
+                      [this, percent] { edit (commands::SetSwing { static_cast<float> (percent) / 100.0f }, "Swing " + juce::String (percent) + "%"); });
+    juce::PopupMenu key;
+    for (int n = commands::maxTranspose; n >= -commands::maxTranspose; --n)
+        key.addItem (n == 0 ? juce::String ("As written") : (n > 0 ? "+" : "") + juce::String (n) + (std::abs (n) == 1 ? " semitone" : " semitones"), true, n == song.transpose,
+                     [this, n] { edit (commands::SetTranspose { n }, n == 0 ? juce::String ("Key as written") : "Key " + juce::String (n > 0 ? "+" : "") + juce::String (n)); });
+    menu.addSeparator();
+    menu.addSubMenu ("Move the whole song's key", key);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&feelButton));
+}
+
 void MainComponent::showSectionMenu (int index)
 {
     const auto song = store.projected();
@@ -2571,6 +2758,7 @@ void MainComponent::showSectionMenu (int index)
     menu.addItem ("Edit without launching", [this, index] { showSection (index); });
     menu.addSeparator();
     menu.addItem ("Rename...", [this, id = sec.id] { renameSection (id); });
+    menu.addItem (sec.words.empty() ? "Add words for the stage..." : "Words for the stage...", [this, id = sec.id] { editWords (id); });
     juce::PopupMenu length;
     for (int bars : { 1, 2, 3, 4, 6, 8, 12, 16 })
         length.addItem (juce::String (bars) + (bars == 1 ? " bar" : " bars"), true, bars == sec.bars, [this, id = sec.id, name, bars] {
@@ -2687,6 +2875,7 @@ void MainComponent::openSampleBrowser (const std::string& trackId)
             if (id != 0)
             {
                 onlineJobs[id].use = true;
+                onlineJobs[id].soundId = sound.value ("id", 0);
                 onlineJobs[id].input = { { "track_id", track } };
                 onlineStatus = "Downloading " + juce::String::fromUTF8 (sound.value ("name", std::string()).c_str()) + "...";
             }
@@ -3032,7 +3221,7 @@ bool MainComponent::startLater (int ticket, const std::string& name, const nlohm
     const auto id = startOnline (name == "use_online_sound" ? "freesound-use" : "freesound-search", body);
     if (id == 0)
         return false;
-    onlineJobs[id] = { true, name == "use_online_sound", ticket, input };
+    onlineJobs[id] = { true, name == "use_online_sound", ticket, input.value ("sound_id", 0), input };
     refreshOnline();
     return true;
 }
@@ -3054,6 +3243,13 @@ void MainComponent::finishOnline (const SoundMatcher::Reply& reply)
     onlineJobs.erase (it);
     const bool failed = reply.error.isNotEmpty();
     const auto problem = samples::errorText (reply.errorKind, reply.error.toStdString());
+    auto summary = reply.summary;
+    if (job.use && ! failed && summary.is_object())
+        for (const auto& r : onlineResults)  // what the search measured: tempo, key, loop or not
+            if (r.is_object() && r.value ("id", 0) == job.soundId)
+                for (const auto* key : { "kind", "bpm", "key" })
+                    if (r.contains (key) && ! summary.contains (key))
+                        summary[key] = r[key];
 
     if (job.claude)
     {
@@ -3069,7 +3265,7 @@ void MainComponent::finishOnline (const SoundMatcher::Reply& reply)
             ++onlineGeneration;
         }
         else
-            outcome = samples::planUse (job.input, reply.summary, store.projected(), editedSection());
+            outcome = samples::planUse (job.input, summary, store.projected(), editedSection());
         claudePanel->finishLater (job.ticket, std::move (outcome));
     }
     else if (failed)
@@ -3083,7 +3279,7 @@ void MainComponent::finishOnline (const SoundMatcher::Reply& reply)
     }
     else
     {
-        auto plan = samples::planUse (job.input, reply.summary, store.projected(), editedSection());
+        auto plan = samples::planUse (job.input, summary, store.projected(), editedSection());
         if (plan.kind != commands::ToolOutcome::Kind::edit)
             onlineStatus = juce::String::fromUTF8 (plan.message.c_str());
         else
@@ -3414,6 +3610,7 @@ void MainComponent::timerCallback()
     }
     syncSong();
     syncPluginCopies();
+    tickSynthEditors();
     syncSynthPreset();
     sendClipBank();
     for (auto& row : trackRows)
@@ -3640,7 +3837,7 @@ void MainComponent::layoutMake (juce::Rectangle<int> area)
     for (auto it = barViewButtons.rbegin(); it != barViewButtons.rend(); ++it)
         it->setBounds (row.removeFromRight (32).reduced (1, 0));
     barViewLabel.setBounds (row.removeFromRight (36));
-    for (auto [button, width] : { std::pair<juce::Component*, int> { &sectionMenuButton, 84 }, { &orderButton, 70 }, { &gridButton, 62 }, { &effectsButton, 80 } })
+    for (auto [button, width] : { std::pair<juce::Component*, int> { &sectionMenuButton, 84 }, { &orderButton, 70 }, { &gridButton, 62 }, { &effectsButton, 80 }, { &feelButton, 124 } })
     {
         button->setBounds (row.removeFromLeft (width));
         row.removeFromLeft (6);
@@ -3700,6 +3897,11 @@ void MainComponent::layoutPlay (juce::Rectangle<int> area)
     }
     area.removeFromBottom (6);
     area.removeFromTop (6);
+    if (wordsShown)
+    {
+        wordsView.setBounds (area.removeFromRight (area.getWidth() * 9 / 20));
+        area.removeFromRight (10);
+    }
     stagePads.setBounds (area);
 }
 

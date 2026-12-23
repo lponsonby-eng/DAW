@@ -21,6 +21,15 @@ std::optional<std::vector<std::uint8_t>> readFile (const std::filesystem::path&,
     to its state loader, so it's also the plugin's state. */
 std::optional<std::vector<std::uint8_t>> surgeFxpChunk (const std::vector<std::uint8_t>& file, std::string& error);
 
+/** A sound edited in a plugin's own window and saved with the song: a header naming the plugin it
+    was made with (Renderer::soundId), then the bytes the plugin gave. */
+std::vector<std::uint8_t> wrapSound (std::string_view soundId, const std::vector<std::uint8_t>& bytes);
+bool isSoundFile (const std::vector<std::uint8_t>& file);
+/** The plugin's bytes, or nothing with `error` set if the file is for another plugin or damaged. */
+std::optional<std::vector<std::uint8_t>> unwrapSound (const std::vector<std::uint8_t>& file, std::string_view soundId, std::string& error);
+/** Writes beside the file, then moves it into place. */
+bool writeFile (const std::filesystem::path&, const std::vector<std::uint8_t>&, std::string& error);
+
 /** The test synth's preset format: lines of key=value; the only key is wave (sine or square).
     Blank lines and lines starting with # are ignored. */
 enum class TestWave : int { sine = 0, square = 1 };

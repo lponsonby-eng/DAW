@@ -20,6 +20,11 @@ public:
     void render (const ipc::MidiEvent* midi, int numMidi, float* const* output, int numChannels, int numSamples) override;
     bool loadPreset (const std::string& path, std::string& error) override;
 
+    bool saveSound (std::vector<std::uint8_t>& bytes, std::string& error) override;
+    std::string soundId() const override { return "Test synth"; }
+    bool isSquare() const noexcept { return wave.load() != 0; }
+    void setSquare (bool square) noexcept { wave.store (square ? 1 : 0); }
+
     int activeVoices() const noexcept;
 
 private:

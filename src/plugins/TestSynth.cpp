@@ -115,7 +115,9 @@ bool TestSynth::loadPreset (const std::string& path, std::string& error)
         wave.store (static_cast<int> (presets::TestWave::sine));
         return true;
     }
-    const auto bytes = presets::readFile (presets::pathFromUtf8 (path), error);
+    auto bytes = presets::readFile (presets::pathFromUtf8 (path), error);
+    if (bytes && presets::isSoundFile (*bytes))
+        bytes = presets::unwrapSound (*bytes, soundId(), error);
     if (! bytes)
         return false;
     if (bytes->size() >= 4 && std::equal (bytes->begin(), bytes->begin() + 4, "CcnK"))
@@ -127,6 +129,13 @@ bool TestSynth::loadPreset (const std::string& path, std::string& error)
     if (! parsed)
         return false;
     wave.store (static_cast<int> (*parsed));
+    return true;
+}
+
+bool TestSynth::saveSound (std::vector<std::uint8_t>& bytes, std::string&)
+{
+    const std::string_view text = isSquare() ? "wave=square\n" : "wave=sine\n";
+    bytes.assign (text.begin(), text.end());
     return true;
 }
 }

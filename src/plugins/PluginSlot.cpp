@@ -45,6 +45,52 @@ PluginSlot::PresetStatus PluginSlot::presetStatus() const
     return s;
 }
 
+void PluginSlot::requestEditor (bool open, const std::string& title) noexcept
+{
+    const auto n = std::min (title.size(), static_cast<std::size_t> (ipc::errorTextSize - 1));
+    std::memcpy (shm->editorTitle, title.data(), n);
+    shm->editorTitle[n] = '\0';
+    shm->editorWanted.store (open ? 1u : 0u);
+    shm->editorSeq.fetch_add (1, std::memory_order_acq_rel);
+}
+
+namespace
+{
+    std::string textFrom (const char (&from)[ipc::errorTextSize])
+    {
+        char copy[ipc::errorTextSize];
+        std::memcpy (copy, from, sizeof copy);
+        copy[ipc::errorTextSize - 1] = '\0';
+        return copy;
+    }
+}
+
+PluginSlot::EditorStatus PluginSlot::editorStatus() const
+{
+    EditorStatus s;
+    s.settled = shm->editorAck.load (std::memory_order_acquire) == shm->editorSeq.load (std::memory_order_acquire);
+    s.open = shm->editorOpen.load (std::memory_order_acquire) != 0;
+    s.error = textFrom (shm->editorError);
+    return s;
+}
+
+std::uint64_t PluginSlot::requestSave (const std::string& path) noexcept
+{
+    const auto n = std::min (path.size(), static_cast<std::size_t> (ipc::presetPathSize - 1));
+    std::memcpy (shm->savePath, path.data(), n);
+    shm->savePath[n] = '\0';
+    return shm->saveSeq.fetch_add (1, std::memory_order_acq_rel) + 1;
+}
+
+PluginSlot::SaveStatus PluginSlot::saveStatus() const
+{
+    SaveStatus s;
+    s.done = shm->saveAck.load (std::memory_order_acquire);
+    s.result = static_cast<ipc::SaveResult> (shm->saveResult.load());
+    s.error = textFrom (shm->saveError);
+    return s;
+}
+
 void PluginSlot::setOnline (bool shouldBeOnline) noexcept
 {
     online.store (shouldBeOnline, std::memory_order_release);

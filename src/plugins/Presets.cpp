@@ -113,4 +113,66 @@ std::optional<TestWave> parseTestSynthPreset (std::string_view text, std::string
     }
     return wave;
 }
+
+namespace
+{
+    constexpr std::string_view soundMagic = "livedaw-sound 1\n";
+}
+
+std::vector<std::uint8_t> wrapSound (std::string_view soundId, const std::vector<std::uint8_t>& bytes)
+{
+    std::vector<std::uint8_t> out (soundMagic.begin(), soundMagic.end());
+    out.insert (out.end(), soundId.begin(), soundId.end());
+    out.push_back ('\n');
+    out.insert (out.end(), bytes.begin(), bytes.end());
+    return out;
+}
+
+bool isSoundFile (const std::vector<std::uint8_t>& file)
+{
+    return file.size() >= soundMagic.size() && std::equal (soundMagic.begin(), soundMagic.end(), file.begin());
+}
+
+std::optional<std::vector<std::uint8_t>> unwrapSound (const std::vector<std::uint8_t>& file, std::string_view soundId, std::string& error)
+{
+    const auto start = file.begin() + static_cast<std::ptrdiff_t> (std::min (soundMagic.size(), file.size()));
+    const auto line = std::find (start, file.end(), static_cast<std::uint8_t> ('\n'));
+    if (! isSoundFile (file) || line == file.end())
+    {
+        error = "This isn't a sound saved by Live DAW, or it's damaged.";
+        return std::nullopt;
+    }
+    if (const std::string madeWith (start, line); madeWith != soundId)
+    {
+        error = "This sound was made with " + madeWith + ", but " + std::string (soundId) + " is loaded.";
+        return std::nullopt;
+    }
+    return std::vector<std::uint8_t> (line + 1, file.end());
+}
+
+bool writeFile (const std::filesystem::path& path, const std::vector<std::uint8_t>& bytes, std::string& error)
+{
+    std::error_code failed;
+    std::filesystem::create_directories (path.parent_path(), failed);
+    auto temporary = path;
+    temporary += ".part";
+    {
+        std::ofstream out (temporary, std::ios::binary | std::ios::trunc);
+        out.write (reinterpret_cast<const char*> (bytes.data()), static_cast<std::streamsize> (bytes.size()));
+        out.flush();
+        if (! out)
+        {
+            error = "Can't write " + utf8 (path);
+            return false;
+        }
+    }
+    std::filesystem::rename (temporary, path, failed);
+    if (failed)
+    {
+        error = "Can't write " + utf8 (path) + ": " + failed.message();
+        std::filesystem::remove (temporary, failed);
+        return false;
+    }
+    return true;
+}
 }

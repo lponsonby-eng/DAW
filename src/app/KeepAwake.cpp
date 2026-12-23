@@ -32,4 +32,11 @@ KeepAwake::~KeepAwake()
     juce::Desktop::setScreenSaverEnabled (true);
 #endif
 }
+
+void letProcessComeToFront ([[maybe_unused]] std::int64_t processId)
+{
+#ifdef _WIN32
+    AllowSetForegroundWindow (static_cast<DWORD> (processId));
+#endif
+}
 }

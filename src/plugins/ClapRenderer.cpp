@@ -132,6 +132,17 @@ const void* ClapRenderer::hostExtension (const clap_host_t*, const char* id)
         [] (const clap_host_t* h, std::uint32_t) { of (h).restartRequested.store (true); },
     };
 
+    static const clap_host_gui_t gui = {
+        [] (const clap_host_t*) {},
+        [] (const clap_host_t* h, std::uint32_t width, std::uint32_t height) { return of (h).onGuiResize && of (h).onGuiResize (width, height); },
+        [] (const clap_host_t*) { return false; },
+        [] (const clap_host_t*) { return false; },
+        [] (const clap_host_t* h, bool) {
+            if (of (h).onGuiClosed)
+                of (h).onGuiClosed();
+        },
+    };
+    if (std::strcmp (id, CLAP_EXT_GUI) == 0) return &gui;
     if (std::strcmp (id, CLAP_EXT_THREAD_CHECK) == 0) return &threadCheck;
     if (std::strcmp (id, CLAP_EXT_LOG) == 0) return &log;
     if (std::strcmp (id, CLAP_EXT_PARAMS) == 0) return &params;
@@ -249,6 +260,7 @@ bool ClapRenderer::open (const std::string& utf8Path, double sampleRate, int max
     notePorts = static_cast<const clap_plugin_note_ports_t*> (instance->get_extension (instance, CLAP_EXT_NOTE_PORTS));
     stateExtension = static_cast<const clap_plugin_state_t*> (instance->get_extension (instance, CLAP_EXT_STATE));
     params = static_cast<const clap_plugin_params_t*> (instance->get_extension (instance, CLAP_EXT_PARAMS));
+    guiExtension = static_cast<const clap_plugin_gui_t*> (instance->get_extension (instance, CLAP_EXT_GUI));
 
     if (! activate (sampleRate, maxSamplesPerBlock, error))
         return false;
@@ -620,6 +632,13 @@ bool ClapRenderer::loadPreset (const std::string& path, std::string& error)
                 return false;
             state = std::move (*chunk);
         }
+        else if (presets::isSoundFile (*bytes))
+        {
+            auto sound = presets::unwrapSound (*bytes, soundId(), error);
+            if (! sound)
+                return false;
+            state = std::move (*sound);
+        }
         else
         {
             state = std::move (*bytes);
@@ -641,5 +660,20 @@ bool ClapRenderer::loadPreset (const std::string& path, std::string& error)
         return false;
     }
     return true;
+}
+
+bool ClapRenderer::saveSound (std::vector<std::uint8_t>& bytes, std::string& error)
+{
+    bytes.clear();
+    const clap_ostream_t out { &bytes, [] (const clap_ostream_t* s, const void* buffer, std::uint64_t size) -> std::int64_t {
+        const auto* from = static_cast<const std::uint8_t*> (buffer);
+        auto& to = *static_cast<std::vector<std::uint8_t>*> (s->ctx);
+        to.insert (to.end(), from, from + size);
+        return static_cast<std::int64_t> (size);
+    } };
+    if (stateExtension != nullptr && stateExtension->save (instance, &out) && ! bytes.empty())
+        return true;
+    error = pluginName() + " didn't give its sound to save.";
+    return false;
 }
 }

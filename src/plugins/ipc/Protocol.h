@@ -14,7 +14,7 @@ namespace livedaw::ipc
       host: requestSeq.load(acquire) > doneSeq → render into output, then doneSeq.store(n, release)
       app:  doneSeq.load(acquire) == requestSeq → read output                                         */
 inline constexpr std::uint32_t protocolMagic = 0x4C444157;  // "LDAW"
-inline constexpr std::uint32_t protocolVersion = 2;  // 2: presets
+inline constexpr std::uint32_t protocolVersion = 3;  // 2: presets, 3: the plugin's window and saved sounds
 inline constexpr int maxBlockSize = 4096;
 inline constexpr int maxChannels = 2;
 inline constexpr int maxMidiEvents = 256;
@@ -34,6 +34,13 @@ enum class HostState : std::uint32_t
     starting = 1,
     ready = 2,
     failed = 3,  // the host wrote a reason into errorText and is exiting
+};
+
+enum class SaveResult : std::uint32_t
+{
+    failed = 0,
+    saved = 1,
+    unchanged = 2,  // the sound is as it was when the window opened: no file written
 };
 
 struct SlotShared
@@ -76,6 +83,23 @@ struct SlotShared
     std::atomic<std::uint64_t> presetSeq { 0 };
     std::atomic<std::uint64_t> presetAck { 0 };
     char presetError[errorTextSize] {};
+
+    // The plugin's own window (phase 21), opened by the host process so a crashing editor can't take
+    // the app down. The app sets editorWanted, then bumps editorSeq (again to bring it to the front);
+    // the host stores editorOpen (false when the musician closes it), then editorAck.
+    std::atomic<std::uint32_t> editorWanted { 0 };
+    std::atomic<std::uint64_t> editorSeq { 0 };
+    std::atomic<std::uint64_t> editorAck { 0 };
+    std::atomic<std::uint32_t> editorOpen { 0 };
+    char editorTitle[errorTextSize] {};
+    char editorError[errorTextSize] {};
+
+    // Saving the plugin's sound to a file, on the host's main thread: written as presetPath is.
+    char savePath[presetPathSize] {};
+    std::atomic<std::uint64_t> saveSeq { 0 };
+    std::atomic<std::uint64_t> saveAck { 0 };
+    std::atomic<std::uint32_t> saveResult { 0 };  // SaveResult
+    char saveError[errorTextSize] {};
 };
 
 static_assert (std::atomic<std::uint64_t>::is_always_lock_free, "shared atomics must be lock-free");

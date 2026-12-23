@@ -1,5 +1,7 @@
 #include "plugins/HostConnection.h"
 
+#include "plugins/Presets.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -16,6 +18,16 @@ HostConnection::HostConnection (const std::string& baseName)
         throw std::runtime_error ("slot " + baseName + " uses a different protocol version");
     shm->hostProcessId.store (ipc::currentProcessId());
     shm->hostState.store (ipc::HostState::starting);
+    // The window went with the last host, and isn't reopened by itself: it may be what crashed.
+    shm->editorOpen.store (0);
+    shm->editorAck.store (shm->editorSeq.load());
+    if (const auto seq = shm->saveSeq.load(); seq != shm->saveAck.load())
+    {
+        constexpr char why[] = "The plugin restarted before its sound was saved.";
+        std::memcpy (shm->saveError, why, sizeof why);
+        shm->saveResult.store (static_cast<std::uint32_t> (ipc::SaveResult::failed));
+        shm->saveAck.store (seq);
+    }
 }
 
 void HostConnection::applyConfigIfChanged (Renderer& renderer)
@@ -64,16 +76,87 @@ bool HostConnection::servicePreset (Renderer& renderer, bool startup)
             break;
         seq = again;
     }
-    std::string error;
+    std::string error, ignored;
     if (startup && path.empty())
         error.clear();  // nothing chosen: keep the plugin's own sound
+    else if (! path.empty() && path == keptPath)
+        error.clear();  // just saved from this plugin: it already sounds like this
     else if (! renderer.loadPreset (path, error) && error.empty())
         error = "the preset didn't load";
+    else
+        keptPath.clear();
+    if (! baseline.empty() && path != keptPath)
+        renderer.saveSound (baseline, ignored);  // a new starting point for what the window changes
     const auto n = std::min (error.size(), static_cast<std::size_t> (ipc::errorTextSize - 1));
     std::memcpy (shm->presetError, error.data(), n);
     shm->presetError[n] = '\0';
     shm->presetAck.store (seq, std::memory_order_release);
     return true;
+}
+
+namespace
+{
+    void writeText (char (&to)[ipc::errorTextSize], const std::string& text)
+    {
+        const auto n = std::min (text.size(), sizeof to - 1);
+        std::memcpy (to, text.data(), n);
+        to[n] = '\0';
+    }
+}
+
+bool HostConnection::serviceEditor (Renderer& renderer, Editor* editor)
+{
+    bool did = false;
+    if (const auto seq = shm->editorSeq.load (std::memory_order_acquire); seq != shm->editorAck.load (std::memory_order_relaxed))
+    {
+        std::string error, ignored;
+        if (editor == nullptr)
+            error = "This plugin has no window.";
+        else if (shm->editorWanted.load() != 0)
+        {
+            if (! editor->isOpen())
+                renderer.saveSound (baseline, ignored);
+            char title[ipc::errorTextSize];
+            std::memcpy (title, shm->editorTitle, sizeof title);
+            title[sizeof title - 1] = '\0';
+            if (! editor->open (title, error) && error.empty())
+                error = "The plugin's window didn't open.";
+        }
+        else
+            editor->close();
+        writeText (shm->editorError, error);
+        shm->editorOpen.store (editor != nullptr && editor->isOpen() ? 1u : 0u);
+        shm->editorAck.store (seq, std::memory_order_release);
+        did = true;
+    }
+    else if (editor != nullptr)
+        shm->editorOpen.store (editor->isOpen() ? 1u : 0u, std::memory_order_release);
+
+    if (const auto seq = shm->saveSeq.load (std::memory_order_acquire); seq != shm->saveAck.load (std::memory_order_relaxed))
+    {
+        char path[ipc::presetPathSize];
+        std::memcpy (path, shm->savePath, sizeof path);
+        path[sizeof path - 1] = '\0';
+        std::string error;
+        std::vector<std::uint8_t> bytes;
+        auto result = ipc::SaveResult::failed;
+        if (renderer.saveSound (bytes, error))
+        {
+            if (! baseline.empty() && bytes == baseline)
+                result = ipc::SaveResult::unchanged;
+            else if (presets::writeFile (presets::pathFromUtf8 (path), presets::wrapSound (renderer.soundId(), bytes), error))
+            {
+                result = ipc::SaveResult::saved;
+                keptPath = path;
+                baseline = std::move (bytes);
+            }
+        }
+        writeText (shm->saveError, error);
+        shm->saveResult.store (static_cast<std::uint32_t> (result));
+        shm->saveAck.store (seq, std::memory_order_release);
+        did = true;
+    }
+    return did;
 }
 
 bool HostConnection::serviceOnce (Renderer& renderer, int timeoutMs)
