@@ -277,6 +277,15 @@ MainComponent::MainComponent()
     throwButton.setTooltip ("Hold: the whole mix into the delay; let go and the echoes ring out");
     throwButton.setWantsKeyboardFocus (false);
     throwButton.onHold = [this] (bool held) { engine.setEchoThrow (held); };
+    addAndMakeVisible (inputButton);
+    inputButton.setTooltip ("Sing or play through the app: which input your microphone or instrument is on, its level and reverb");
+    inputButton.setWantsKeyboardFocus (false);
+    inputButton.onClick = [this] { showInputMenu(); };
+    addAndMakeVisible (micButton);
+    micButton.setTooltip ("Your microphone or instrument, on or off. PANIC switches it off");
+    micButton.setWantsKeyboardFocus (false);
+    micButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xff2f8f5b));
+    micButton.onClick = [this] { setMicOn (! engine.isInputOn()); };
     addAndMakeVisible (clockButton);
     clockButton.setTooltip ("Send MIDI clock (and Start/Stop) to lights or other gear");
     clockButton.setWantsKeyboardFocus (false);
@@ -395,6 +404,7 @@ MainComponent::MainComponent()
     else
         savedVersion = store.version();
 
+    applyInput();
     applyCue();
 
     // The last setlist, and where in it we were.
@@ -503,7 +513,7 @@ void MainComponent::initialiseAudio()
     const auto saved = settings->getXmlValue ("audioDevice");
     juce::AudioDeviceManager::AudioDeviceSetup preferred;
     preferred.bufferSize = preferredBufferSize;
-    const auto error = deviceManager.initialise (0, 2, saved.get(), true, {}, &preferred);
+    const auto error = deviceManager.initialise (inputsWanted(), 2, saved.get(), true, {}, &preferred);
     if (error.isNotEmpty())
     {
         DBG ("Audio device error: " << error);
@@ -1313,13 +1323,14 @@ void MainComponent::updatePageVisibility()
     show (play, { &stagePads, &stageLabel, &filterKnob, &filterLabel, &repeatButton, &throwButton, &nextSongButton, &setlistButton, &recordShowButton,
                   &switchAtBox, &followToggle });
     show (make || play, { &claudeButton, &gridButton, &orderButton });
-    show (setup, { &setupView, &toneButton, &levelSlider, &levelLabel, &testNoteButton, &killHostButton, &freezeButton, &testSynthButton, &cueButton,
+    show (setup, { &setupView, &toneButton, &levelSlider, &levelLabel, &testNoteButton, &killHostButton, &freezeButton, &testSynthButton, &cueButton, &inputButton,
                    &clockButton, &statusLabel, &statsLabel, &pluginLabel, &songLabel, &monitorLabel });
     // Reached through menus and Setup's steps now.
     show (false, { &audioSettingsButton, &loadPluginButton, &matchButton, &samplesButton, &recreateButton, &learnButton, &newButton, &openButton, &saveButton,
                    &saveAsButton, &addAudioButton, &addSynthButton });
     for (auto& b : barViewButtons)
         b.setVisible (make);
+    micButton.setVisible (play && inputsWanted() > 0);
     wordsView.setVisible (play && wordsShown);
     for (auto& b : stageMutes)
         b->setVisible (play);
@@ -1459,11 +1470,11 @@ std::vector<SetupView::Step> MainComponent::setupSteps()
                                        : juce::String (folders.size()) + (folders.size() == 1 ? " folder: " : " folders: ") + folders.joinIntoString (", ");
     steps.push_back (samples);
 
-    SetupView::Step extras { "Python and a plugin", {}, false, "Load plugin...", [this] { choosePlugin(); } };
-    const auto python = findPython (settings->getValue ("claudePython"));
+    SetupView::Step extras { "Your synth", {}, false, "Load plugin...", [this] { choosePlugin(); } };
+    const auto python = findPython (settings->getValue ("claudePython"), "sidecar");
     const auto plugin = settings->getValue ("pluginPath");
-    extras.status = python.isEmpty() ? juce::String ("Python 3.11 not found: install it from python.org (tick \"Add to PATH\") for Claude and the analysis. ")
-                                     : "Python: " + python + ". ";
+    extras.status = python.isEmpty() ? juce::String ("Python is missing, so Claude and Freesound can't run: install the app with its installer, which includes it. ")
+                                     : juce::String();
     extras.status << (plugin.isEmpty() ? juce::String ("No plugin loaded: Load plugin... and choose Surge XT (free) or another instrument.")
                                         : "Plugin: " + juce::File (plugin).getFileNameWithoutExtension() + ".");
     extras.done = python.isNotEmpty() && plugin.isNotEmpty();
@@ -1931,6 +1942,85 @@ void MainComponent::tickMacros()
 }
 
 // --- The cue output and recording the show (docs/phase17b-cue-and-recording.md) -----------------
+
+void MainComponent::showInputMenu()
+{
+    // The input side can be another device than the output (Windows' own drivers), or the same one (ASIO).
+    juce::StringArray names;
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        names = device->getInputChannelNames();
+    const int first = settings->getIntValue ("inputFirst", 0), count = inputsWanted();
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Microphone or instrument");
+    menu.addItem ("Off", true, count == 0, [this] { openInput (0, 0); });
+    for (int i = 0; i < std::clamp (names.size(), 1, 16); ++i)
+        menu.addItem ("Input " + juce::String (i + 1) + (i < names.size() ? "  (" + names[i] + ")" : juce::String()), true, count == 1 && first == i, [this, i] { openInput (i, 1); });
+    juce::PopupMenu pairs;
+    for (int i = 0; i + 1 < std::min (names.size(), 16); i += 2)
+        pairs.addItem ("Inputs " + juce::String (i + 1) + "+" + juce::String (i + 2), true, count == 2 && first == i, [this, i] { openInput (i, 2); });
+    if (pairs.getNumItems() > 0)
+        menu.addSubMenu ("Stereo, such as a keyboard", pairs);
+    menu.addSeparator();
+    const auto levels = [&] (const char* title, const char* key, double fallback, std::initializer_list<std::pair<const char*, double>> values) {
+        juce::PopupMenu sub;
+        const double now = settings->getDoubleValue (key, fallback);
+        for (const auto& [name, v] : values)
+            sub.addItem (name, true, std::abs (now - v) < 0.01, [this, key, v = v] {
+                settings->setValue (key, v);
+                applyInput();
+            });
+        menu.addSubMenu (title, sub, count > 0);
+    };
+    levels ("Level", "inputLevel", 1.0, { { "-12 dB", 0.25 }, { "-6 dB", 0.5 }, { "As it comes in", 1.0 }, { "+6 dB", 2.0 } });
+    levels ("Reverb", "inputReverb", 0.2, { { "None", 0.0 }, { "A little", 0.2 }, { "Medium", 0.4 }, { "A lot", 0.7 } });
+    menu.addSeparator();
+    menu.addItem ("Switch it on with the Mic button on the Play screen. Use headphones or face the speakers away.", false, false, [] {});
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (inputButton));
+}
+
+void MainComponent::openInput (int first, int channels)
+{
+    setMicOn (false);
+    auto setup = deviceManager.getAudioDeviceSetup();
+    setup.useDefaultInputChannels = false;
+    setup.inputChannels.clear();
+    if (channels > 0)
+    {
+        setup.inputChannels.setRange (first, channels, true);
+        if (auto* type = deviceManager.getCurrentDeviceTypeObject(); type != nullptr && setup.inputDeviceName.isEmpty())
+            setup.inputDeviceName = type->hasSeparateInputsAndOutputs() ? type->getDeviceNames (true)[type->getDefaultDeviceIndex (true)] : setup.outputDeviceName;
+    }
+    settings->setValue ("inputFirst", first);
+    settings->setValue ("inputCount", channels);
+    auto error = deviceManager.setAudioDeviceSetup (setup, true);
+    auto* device = deviceManager.getCurrentAudioDevice();
+    if (error.isEmpty() && channels > 0 && (device == nullptr || device->getActiveInputChannels().countNumberOfSetBits() < channels))
+        error = "The audio device has no such input.";
+    if (error.isNotEmpty() && channels > 0)
+    {
+        openInput (0, 0);  // the show's output matters more than the input
+        tellUser ("Couldn't open that input", error);
+        return;
+    }
+    saveAudioSettings();
+    applyInput();
+}
+
+void MainComponent::applyInput()
+{
+    engine.setInput (static_cast<float> (settings->getDoubleValue ("inputLevel", 1.0)), static_cast<float> (settings->getDoubleValue ("inputReverb", 0.2)));
+    const int first = settings->getIntValue ("inputFirst", 0) + 1, count = inputsWanted();
+    inputButton.setButtonText (count == 0 ? juce::String ("Input: off") : "Input: " + juce::String (first) + (count > 1 ? "+" + juce::String (first + 1) : juce::String()));
+    updatePageVisibility();
+    resized();
+}
+
+void MainComponent::setMicOn (bool on)
+{
+    engine.setInputOn (on && inputsWanted() > 0);
+    micButton.setToggleState (engine.isInputOn(), juce::dontSendNotification);
+    micButton.setButtonText (engine.isInputOn() ? "Mic ON" : "Mic off");
+}
 
 void MainComponent::showCueMenu()
 {
@@ -2404,7 +2494,7 @@ bool MainComponent::reopenAudioDevice()
     for (auto* type : deviceManager.getAvailableDeviceTypes())
         if (type->getTypeName() == typeName)
             type->scanForDevices();
-    const auto error = deviceManager.initialise (0, 2, xml.get(), false);
+    const auto error = deviceManager.initialise (inputsWanted(), 2, xml.get(), false);
     auto* device = deviceManager.getCurrentAudioDevice();
     return error.isEmpty() && device != nullptr && device->isPlaying();
 }
@@ -3905,6 +3995,11 @@ void MainComponent::timerCallback()
          << "   most " << juce::String (juce::Decibels::gainToDecibels (s.limiterLowestGain), 1) << " dB";
     if (s.badBlocks > 0)
         text << "\nBad audio from the plugin, silenced: " << juce::String (static_cast<juce::int64> (s.badBlocks)) << " blocks";
+    if (engine.isInputOn() != micButton.getToggleState())
+        setMicOn (engine.isInputOn());  // PANIC switched it off
+    if (const float peak = engine.takeInputPeak(); inputsWanted() > 0)
+        text << "\nInput: " << (peak > 0.0001f ? juce::String (juce::Decibels::gainToDecibels (peak), 0) + " dB" : juce::String ("silent"))
+             << (peak >= 0.99f ? "  TOO LOUD: turn it down on the interface" : "") << (engine.isInputOn() ? "" : "  (Mic is off)");
     if (const int cue = engine.cueChannel(); cue >= 0)
         text << "\nCue: outputs " << juce::String (cue + 1) << "+" << juce::String (cue + 2)
              << (engine.cueActive() ? juce::String ("  (click on the cue only)") : juce::String ("  NOT ON THIS INTERFACE: the click is on the main outputs"));
@@ -4081,6 +4176,11 @@ void MainComponent::layoutPlay (juce::Rectangle<int> area)
     claudeButton.setBounds (row.removeFromRight (76).reduced (0, 4));
     row.removeFromRight (8);
     recordShowButton.setBounds (row.removeFromRight (120).reduced (0, 4));
+    if (inputsWanted() > 0)
+    {
+        row.removeFromRight (8);
+        micButton.setBounds (row.removeFromRight (100).reduced (0, 4));
+    }
     row.removeFromRight (8);
     stageLabel.setBounds (row);
 
@@ -4130,7 +4230,7 @@ void MainComponent::layoutSetup (juce::Rectangle<int> area)
     auto left = area.removeFromLeft (std::min (620, area.getWidth() * 55 / 100));
     area.removeFromLeft (24);
     setupView.setBounds (left.removeFromTop (setupView.neededHeight()));
-    left.removeFromTop (28);
+    left.removeFromTop (6);
     const auto cells = [&left] (std::initializer_list<juce::Component*> components) {
         auto row = left.removeFromTop (32);
         const int width = (row.getWidth() + 8) / static_cast<int> (components.size());
@@ -4138,9 +4238,10 @@ void MainComponent::layoutSetup (juce::Rectangle<int> area)
             c->setBounds (row.removeFromLeft (width).withTrimmedRight (8));
         left.removeFromTop (6);
     };
+    cells ({ &inputButton, &cueButton, &clockButton });
+    left.removeFromTop (24);
     cells ({ &toneButton, &levelLabel, &levelSlider, &testNoteButton });
     cells ({ &testSynthButton, &killHostButton, &freezeButton });
-    cells ({ &cueButton, &clockButton });
 
     statusLabel.setBounds (area.removeFromTop (76).reduced (8, 0));
     statsLabel.setBounds (area.removeFromTop (110).reduced (8, 0));

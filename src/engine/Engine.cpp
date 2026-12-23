@@ -53,6 +53,7 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     phase = 0.0;
     gain = 0.0f;
     masterGain = muted.load() ? 0.0f : 1.0f;
+    inputGain = 0.0f;
     limiter.prepare (sampleRate);
     cueLimiter.prepare (sampleRate);
     try
@@ -102,7 +103,7 @@ void Engine::prepare (double newSampleRate, int maxBlockSize) noexcept
     }
 }
 
-void Engine::process (float* const* output, int numChannels, int numSamples) noexcept
+void Engine::process (const float* const* input, int numInputs, float* const* output, int numChannels, int numSamples) noexcept
 {
     const rt::ScopedAudioThread audioThread;
     const auto started = std::chrono::steady_clock::now();
@@ -141,6 +142,7 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     if (panicRequested.exchange (false))
     {
         toneEnabled.store (false);
+        inputOn.store (false);
         muted.store (true);
         panicCount.fetch_add (1, std::memory_order_relaxed);
         releaseSynthNotes();
@@ -286,6 +288,12 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
     }
     float lowestGain = 1.0f;
 
+    const float* micLeft = numInputs > 0 && input != nullptr ? input[0] : nullptr;
+    const float* micRight = numInputs > 1 && input != nullptr && input[1] != nullptr ? input[1] : micLeft;
+    const float inputTarget = micLeft != nullptr && inputOn.load() && ! isMuted ? inputLevel.load() : 0.0f;
+    const float inputReverbNow = inputReverb.load();
+    float heard = 0.0f;
+
     // Effects for this block: the delay follows the tempo, the duck its release.
     masterFilter.setAmount (filterKnob.load (std::memory_order_relaxed));
     if (song != nullptr)
@@ -298,6 +306,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         duckRelease = std::max (1.0, song->effects.duckSteps * samplesPerStep);
         if (throwWanted)
             sendsActive = true;  // an echo throw starts the delay even when no track sends
+        if (inputReverbNow > 0.0f && (inputTarget > 0.0f || inputGain > 0.0f))
+            sendsActive = true;
         if (sendsActive && effectsReady)
         {
             // After the last send stops: long enough for the reverb, and for the delay's repeats to fall below -80 dB.
@@ -332,6 +342,20 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         float left = 0.0f, right = 0.0f;
         float sends[4] = { 0.0f, 0.0f, 0.0f, 0.0f };  // reverb L, R, delay L, R
         mixTracks (left, right, i, sends);
+        float voiceLeft = 0.0f, voiceRight = 0.0f;
+        if (micLeft != nullptr)
+        {
+            const float l = micLeft[i], r = micRight[i];
+            inputGain = inputGain < inputTarget ? std::min (inputTarget, inputGain + gainStep) : std::max (inputTarget, inputGain - gainStep);
+            if (std::isfinite (l) && std::isfinite (r))  // a bad sample from the driver is dropped, not the whole mix
+            {
+                heard = std::max ({ heard, std::abs (l), std::abs (r) });
+                voiceLeft = l * inputGain;
+                voiceRight = r * inputGain;
+                sends[0] += voiceLeft * inputReverbNow;
+                sends[1] += voiceRight * inputReverbNow;
+            }
+        }
         // Echo throw: the whole mix into the delay while held (ramped, so it never clicks).
         {
             const float throwTarget = throwWanted && effectsOn ? 1.0f : 0.0f;
@@ -339,8 +363,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
                 throwGain = throwTarget > throwGain ? std::min (throwTarget, throwGain + gainStep) : std::max (throwTarget, throwGain - gainStep);
             if (throwGain > 0.0f)
             {
-                sends[2] += left * throwGain;
-                sends[3] += right * throwGain;
+                sends[2] += (left + voiceLeft) * throwGain;
+                sends[3] += (right + voiceRight) * throwGain;
                 sendsActive = true;
             }
         }
@@ -369,8 +393,8 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
             clickAmplitude *= clickDecay;
             --clickRemaining;
         }
-        left = left * songGain + tone;
-        right = right * songGain + tone;
+        left = left * songGain + voiceLeft + tone;
+        right = right * songGain + voiceRight + tone;
         if (previewAudio != nullptr && previewPos < previewAudio->length())
         {
             const auto k = static_cast<std::size_t> (previewPos++);
@@ -416,6 +440,10 @@ void Engine::process (float* const* output, int numChannels, int numSamples) noe
         }
     }
 
+    if (micLeft == nullptr)
+        inputGain = 0.0f;
+    if (heard > inputPeak.load (std::memory_order_relaxed))
+        inputPeak.store (heard, std::memory_order_relaxed);
     if (gain == 0.0f)
         phase = 0.0;  // reset so the next tone starts cleanly
     if (effectsOn && ! sendsActive)

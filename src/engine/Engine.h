@@ -90,7 +90,9 @@ public:
     void prepare (double sampleRate, int maxBlockSize) noexcept;
 
     /** Audio thread. Writes numChannels x numSamples of output. */
-    void process (float* const* output, int numChannels, int numSamples) noexcept;
+    void process (float* const* output, int numChannels, int numSamples) noexcept { process (nullptr, 0, output, numChannels, numSamples); }
+    /** The same, with the device's open inputs: a microphone or instrument (see setInput). */
+    void process (const float* const* input, int numInputs, float* const* output, int numChannels, int numSamples) noexcept;
 
     // --- Controls (any thread) --------------------------------------------
     void setToneEnabled (bool enabled) noexcept { toneEnabled.store (enabled); }
@@ -138,6 +140,21 @@ public:
     int cueChannel() const noexcept { return cueFirst.load(); }
     /** Whether the last block had a cue (the device has the chosen pair). Any thread. */
     bool cueActive() const noexcept { return cueActiveNow.load (std::memory_order_relaxed); }
+
+    // --- A microphone or instrument (docs/phase21-redesign.md) ------------------------------
+    /** How the device's open inputs join the mix: at level (0..2), with this much reverb (0..1).
+        One open input plays in the middle; two are left and right. It joins after the filter and
+        beat repeat, before the limiter; an echo throw catches it too. Any thread. */
+    void setInput (float level, float reverbSend) noexcept
+    {
+        inputLevel.store (std::isfinite (level) ? std::clamp (level, 0.0f, 2.0f) : 0.0f);
+        inputReverb.store (std::isfinite (reverbSend) ? std::clamp (reverbSend, 0.0f, 1.0f) : 0.0f);
+    }
+    /** Off until switched on, and PANIC switches it off: Unmute never reopens a howling microphone. */
+    void setInputOn (bool on) noexcept { inputOn.store (on); }
+    bool isInputOn() const noexcept { return inputOn.load(); }
+    /** The loudest input sample since the last call, before the level, whether it's on or not. One reader. */
+    float takeInputPeak() noexcept { return inputPeak.exchange (0.0f); }
 
     /** Where the main outputs go to be recorded (the show recorder's ring), or null. Set it before
         audio starts and keep the ring alive while the engine runs. */
@@ -367,6 +384,9 @@ private:
     std::atomic<int> cueFirst { -1 };
     std::atomic<float> cueSongLevel { 0.5f }, cueClickLevel { 1.0f };
     std::atomic<bool> cueActiveNow { false };
+    std::atomic<float> inputLevel { 1.0f }, inputReverb { 0.0f }, inputPeak { 0.0f };
+    std::atomic<bool> inputOn { false };
+    float inputGain = 0.0f;  // ramps
     std::atomic<record::RecordRing*> recordRing { nullptr };
 
     // MIDI clock (docs/phase17c-clock-and-macros.md).

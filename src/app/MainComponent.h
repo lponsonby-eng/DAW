@@ -175,6 +175,12 @@ private:
 
     // The cue output and recording the show (docs/phase17b-cue-and-recording.md).
     void showCueMenu();
+    // A microphone or instrument (settings: inputFirst, inputCount, inputLevel, inputReverb).
+    void showInputMenu();
+    void openInput (int firstChannel, int channels);  // channels 0: none
+    void applyInput();
+    int inputsWanted() const { return settings->getIntValue ("inputCount", 0); }
+    void setMicOn (bool);
     void setCueOutput (int firstChannel);
     void applyCue();
     void toggleShowRecording();
@@ -280,7 +286,7 @@ private:
     juce::TextButton effectsButton { "Effects..." };
     std::unique_ptr<EffectsWindow> effectsWindow;
     juce::TextButton setlistButton { "Setlist..." };
-    juce::TextButton cueButton { "Cue: off" };
+    juce::TextButton cueButton { "Cue: off" }, inputButton { "Input: off" }, micButton { "Mic off" };
     juce::TextButton recordShowButton { "Record show" };
     bool showRecordingWanted = false;  // the button is on (a new file follows a sample rate change)
     std::string showRecordingError;    // shown once

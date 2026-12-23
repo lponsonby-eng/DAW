@@ -38,6 +38,10 @@ jobs:
       - name: Test
         # A test that hangs fails after 2 minutes, by name, instead of holding the job for hours.
         run: ctest --test-dir build --build-config Release --output-on-failure --timeout 120
+      - name: Bundle Python for the installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: installer/bundle-python.ps1
       - name: Build the installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -49,6 +53,20 @@ jobs:
             $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           }
           & $iscc /Q /DAppVersion=0.1.0 "/DSourceDir=$PWD\build\src\LiveDAW_artefacts\Release" installer\LiveDAW.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install it and check the installed Python
+        # The installed copy, in Program Files: its Python must have everything both helpers import.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $setup = (Get-ChildItem installer/Output/*.exe)[0].FullName
+          "Installer: {0:N0} MB" -f ((Get-Item $setup).Length / 1MB)
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          $app = "$env:ProgramFiles\Live DAW"
+          foreach ($f in 'Live DAW.exe','LiveDAWPluginHost.exe','sidecar\run.py','analysis\run.py') { if (-not (Test-Path "$app\$f")) { throw "$f wasn't installed" } }
+          & "$app\python\python.exe" -s -c "import sys, anthropic, librosa, soundfile, scipy, numpy as np; librosa.beat.beat_track(y=np.random.rand(22050).astype('float32'), sr=22050); print(sys.executable, sys.version)"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Keep the installer
         if: runner.os == 'Windows'

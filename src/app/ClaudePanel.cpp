@@ -31,13 +31,13 @@ struct ClaudePanel::Link final : claude::Transport
 
 ClaudePanel::ClaudePanel (claude::SessionHost& h, juce::PropertiesFile& s) : host (h), settings (s), link (std::make_unique<Link>())
 {
-    const auto python = findPython (settings.getValue ("claudePython"));
+    const auto python = findPython (settings.getValue ("claudePython"), "sidecar");
     const auto runPy = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getSiblingFile ("sidecar").getChildFile ("run.py");
     std::vector<std::string> command { python.toStdString(), runPy.getFullPathName().toStdString() };
     if (const auto script = settings.getValue ("claudeScript"); script.isNotEmpty())
         command.insert (command.end(), { "--script", script.toStdString() });  // canned replies, no API calls
     if (python.isEmpty())
-        sidecarProblem = "Python 3.11 wasn't found. Install it, or set claudePython in the settings file to its full path.";
+        sidecarProblem = "Python is missing. Install the app with its installer, which includes it (or set claudePython in the settings file).";
     else if (! runPy.existsAsFile())
         sidecarProblem = "The sidecar isn't next to the app (" + runPy.getFullPathName() + ").";
 

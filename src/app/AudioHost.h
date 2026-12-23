@@ -14,11 +14,11 @@ class AudioHost final : public juce::AudioIODeviceCallback
 public:
     explicit AudioHost (Engine& e) : engine (e) {}
 
-    void audioDeviceIOCallbackWithContext (const float* const*, int,
+    void audioDeviceIOCallbackWithContext (const float* const* inputs, int numInputs,
                                            float* const* outputs, int numOutputs, int numSamples,
                                            const juce::AudioIODeviceCallbackContext&) override
     {
-        engine.process (outputs, numOutputs, numSamples);
+        engine.process (inputs, numInputs, outputs, numOutputs, numSamples);
     }
 
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override

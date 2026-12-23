@@ -8,25 +8,14 @@ namespace livedaw
 namespace
 {
     juce::File appFolder() { return juce::File::getSpecialLocation (juce::File::currentExecutableFile).getParentDirectory(); }
-
-    juce::String analysisPython (const juce::String& configured)
-    {
-        if (configured.isNotEmpty())
-            return configured;
-        const auto venv = appFolder().getChildFile ("analysis").getChildFile (".venv");
-        for (const auto& f : { venv.getChildFile ("Scripts").getChildFile ("python.exe"), venv.getChildFile ("bin").getChildFile ("python") })
-            if (f.existsAsFile())
-                return f.getFullPathName();
-        return findPython ({});
-    }
 }
 
 SoundMatcher::SoundMatcher (juce::PropertiesFile& settings)
 {
-    const auto python = analysisPython (settings.getValue ("analysisPython"));
+    const auto python = findPython (settings.getValue ("analysisPython"), "analysis");
     const auto runPy = appFolder().getChildFile ("analysis").getChildFile ("run.py");
     if (python.isEmpty())
-        setupProblem = "Python 3.11 wasn't found. Install it with analysis/requirements.txt, or set analysisPython in the settings file.";
+        setupProblem = "Python is missing. Install the app with its installer, which includes it (or set analysisPython in the settings file).";
     else if (! runPy.existsAsFile())
         setupProblem = "The analysis sidecar isn't next to the app (" + runPy.getFullPathName() + ").";
 

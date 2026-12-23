@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <random>
+#include <limits>
 #include <vector>
 
 using namespace livedaw;
@@ -181,4 +182,49 @@ TEST_CASE ("engine skips null output channels and copes with none", "[engine]")
 
     e.process (nullptr, 0, 256);  // a device with no outputs open
     CHECK (e.stats().blocks == 5);
+}
+
+TEST_CASE ("a microphone joins the mix only when switched on, and PANIC switches it off", "[engine][input]")
+{
+    PreparedEngine e;
+    constexpr int n = 512;
+    std::vector<float> mic (n, 0.25f);
+    const float* in[] = { mic.data() };
+    Buffers buf (n);
+    const auto block = [&] {
+        auto ch = buf.channels();
+        e.process (in, 1, ch.data(), 2, n);
+        return std::pair { buf.left[n - 1], buf.right[n - 1] };
+    };
+    e.setInput (1.0f, 0.0f);
+    CHECK (block() == std::pair { 0.0f, 0.0f });
+    CHECK (e.takeInputPeak() == 0.25f);  // the meter shows it even while off
+    CHECK (e.takeInputPeak() == 0.0f);
+
+    e.setInputOn (true);
+    block();
+    auto [l, r] = block();
+    CHECK (std::abs (l - 0.25f) < 1e-4f);
+    CHECK (std::abs (r - 0.25f) < 1e-4f);  // one input: in the middle
+
+    mic[100] = std::numeric_limits<float>::quiet_NaN();
+    block();
+    CHECK (std::isfinite (buf.left[n - 1]));
+    CHECK (e.stats().badBlocks == 0);
+    mic[100] = 0.25f;
+
+    e.setInput (2.0f, 0.0f);
+    std::fill (mic.begin(), mic.end(), 1.0f);
+    for (int i = 0; i < 4; ++i)
+        block();
+    CHECK (peak (buf.left) <= 0.892f);  // through the limiter
+
+    e.panic();
+    block();
+    CHECK (buf.left[n - 1] == 0.0f);
+    e.unmute();
+    for (int i = 0; i < 4; ++i)
+        block();
+    CHECK (peak (buf.left) == 0.0f);  // Unmute doesn't reopen it
+    CHECK_FALSE (e.isInputOn());
 }

@@ -1,4 +1,5 @@
 ; The Windows installer (docs/phase20-ready-for-real-use.md), built with Inno Setup 6:
+; First: installer\bundle-python.ps1, which makes installer\python. Then:
 ;   iscc /DAppVersion=0.1.0 /DSourceDir=<the app's build folder> installer\LiveDAW.iss
 ; SourceDir is the folder holding "Live DAW.exe" (build\src\LiveDAW_artefacts\Release), with the
 ; plugin host, sidecars, songs and mappings the build copies next to it.
@@ -8,6 +9,10 @@
 #endif
 #ifndef SourceDir
   #define SourceDir "..\build\src\LiveDAW_artefacts\Release"
+#endif
+
+#ifndef PythonDir
+  #define PythonDir "python"
 #endif
 
 [Setup]
@@ -31,12 +36,20 @@ UninstallDisplayIcon={app}\Live DAW.exe
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"
-Name: "pythonpackages"; Description: "Install the Python packages Claude needs (needs Python 3.11 on the PATH; uses the internet)"; GroupDescription: "Claude:"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\Live DAW.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\LiveDAWPluginHost.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.exe,*.pdb,*.ilk,__pycache__,*.pyc,.venv,.pytest_cache"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Python with everything the helpers need (bundle-python.ps1), so there's nothing else to install.
+Source: "{#PythonDir}\*"; DestDir: "{app}\python"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[InstallDelete]
+; An older version's Python, so its packages never mix with the new ones.
+Type: filesandordirs; Name: "{app}\python"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\python"
 
 [Icons]
 Name: "{group}\Live DAW"; Filename: "{app}\Live DAW.exe"
@@ -44,5 +57,4 @@ Name: "{group}\Uninstall Live DAW"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Live DAW"; Filename: "{app}\Live DAW.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{cmd}"; Parameters: "/k python -m pip install --user -r ""{app}\sidecar\requirements.txt"" && echo. && echo Done: close this window."; Description: "Install the Python packages Claude needs"; Tasks: pythonpackages; Flags: postinstall
 Filename: "{app}\Live DAW.exe"; Description: "Start Live DAW"; Flags: postinstall nowait skipifsilent
